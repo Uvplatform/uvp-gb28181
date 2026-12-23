@@ -20,6 +20,7 @@ import (
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/play"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/scheduler"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/middleware"
 	"uvplatform.com/uvp-gb28181/app/utils/common"
@@ -178,7 +179,7 @@ func (pc *PlayController) Start(c *gin.Context) {
 	}
 	if err != nil {
 		audit["result"] = playAuthorizationAuditResult(err)
-		if errors.Is(err, play.ErrPlayTimeout) {
+		if errors.Is(err, play.ErrPlayTimeout) || errors.Is(err, play.ErrStreamNotReady) {
 			pc.FailAndAbort(c, mapPlayErr(err), err, http.StatusGatewayTimeout)
 			return
 		}
@@ -472,8 +473,10 @@ func mapPlayErr(err error) string {
 		return "设备离线,无法点播"
 	case errors.Is(err, play.ErrChannelNotFound):
 		return "通道不存在"
+	case errors.Is(err, scheduler.ErrNoActiveNode):
+		return "没有可用的媒体节点，请检查节点状态和收流容量"
 	case errors.Is(err, play.ErrStreamNotReady):
-		return "流就绪超时,设备未推流"
+		return "收流超时，请检查设备推流和 RTP 端口映射"
 	case errors.Is(err, play.ErrPlayTimeout):
 		return "点播超时"
 	case errors.Is(err, play.ErrInviteRejected):

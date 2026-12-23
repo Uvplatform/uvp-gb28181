@@ -254,9 +254,11 @@ export const regenerateChannelVideoShare = (channelId: number, revision: number)
 /** 发起点播 */
 export const startPlay = (deviceId: string, channelId: string, options: { silent?: boolean } = {}) => {
   const url = baseUrlApi(`gb28181/play/${deviceId}/${channelId}`);
-  return options.silent
-    ? http.request<PlayApiResult>("post", url, undefined, silentRequestConfig)
-    : http.request<PlayApiResult>("post", url);
+  // 默认 HTTP 处理期限为 30 秒，另留出回收 RTP、发送 BYE 和响应传输的时间。
+  return http.request<PlayApiResult>("post", url, undefined, {
+    timeout: 40000,
+    ...(options.silent ? silentRequestConfig : {})
+  });
 };
 
 /**

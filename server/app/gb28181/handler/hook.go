@@ -840,10 +840,11 @@ func (h *HookController) hookNodeID(c *gin.Context, mediaServerID string) (int64
 
 // onRtpServerTimeoutBody on_rtp_server_timeout 回调载荷
 type onRtpServerTimeoutBody struct {
-	StreamID      string   `json:"stream_id"`
-	App           string   `json:"app"`
-	SSRC          hookSSRC `json:"ssrc"`
-	MediaServerID string   `json:"mediaServerId"`
+	LocalPort     json.Number `json:"local_port"`
+	StreamID      string      `json:"stream_id"`
+	App           string      `json:"app"`
+	SSRC          hookSSRC    `json:"ssrc"`
+	MediaServerID string      `json:"mediaServerId"`
 }
 
 type hookSSRC string
@@ -865,7 +866,10 @@ func (s *hookSSRC) UnmarshalJSON(data []byte) error {
 // OnRtpServerTimeout RTP 收流超时 → 设备实际没推流,清理会话
 func (h *HookController) OnRtpServerTimeout(c *gin.Context) {
 	var body onRtpServerTimeoutBody
-	_ = c.ShouldBindJSON(&body)
+	if err := c.ShouldBindJSON(&body); err != nil {
+		hookOK(c)
+		return
+	}
 	if !hookPayloadNodeMatches(c, playauth.HookOnRTPServerTimeout, body.MediaServerID) {
 		hookOK(c)
 		return
@@ -884,6 +888,17 @@ func (h *HookController) OnRtpServerTimeout(c *gin.Context) {
 
 	_, _, fixedErr := play.ParseFixedStreamID(body.StreamID)
 	isFixedLive := body.App == "rtp" && fixedErr == nil
+	if body.App == "rtp" && !isFixedLive && body.StreamID != "" {
+		if pending, ok := h.stopper.(interface {
+			HandlePendingRTPTimeout(string, string, int, string) bool
+		}); ok {
+			port, _ := strconv.Atoi(body.LocalPort.String())
+			if pending.HandlePendingRTPTimeout(body.StreamID, body.MediaServerID, port, string(body.SSRC)) {
+				hookOK(c)
+				return
+			}
+		}
+	}
 	if isFixedLive {
 		stopper, stopperOK := h.stopper.(GenerationPlayStopper)
 		nodeID, nodeOK := int64(0), false

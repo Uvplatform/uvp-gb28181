@@ -1070,3 +1070,49 @@ func TestInviteWindowKeepsLateAnswerGrace(t *testing.T) {
 		t.Fatal("五秒内没有进入 INVITE 阶段")
 	}
 }
+
+func TestRTPTimeoutWakesPendingPlayWithSingleCleanup(t *testing.T) {
+	z := &mockZLM{port: 51030}
+	inv := &mockInviter{}
+	s, _, _ := newSvc(t, z, inv, onlineDevice(), aChannel())
+	s.SetReadyTimings(5*time.Second, time.Second)
+	var streamID string
+	inv.onInvite = func(sess *uac.Session) {
+		streamID = sess.StreamID
+		if !s.HandlePendingRTPTimeout(streamID, "", 51030, "0000000000") {
+			t.Error("timeout missed")
+		}
+	}
+	started := time.Now()
+	_, err := s.Start(context.Background(), "34020000001320000002", "12345678911116666661")
+	if !errors.Is(err, ErrStreamNotReady) || time.Since(started) > time.Second {
+		t.Fatalf("late or wrong failure %v", err)
+	}
+	if inv.byeCalls.Load() != 1 || z.closeCalls.Load() != 1 {
+		t.Fatalf("bye=%d close=%d", inv.byeCalls.Load(), z.closeCalls.Load())
+	}
+	if s.HandlePendingRTPTimeout(streamID, "", 51030, "0000000000") {
+		t.Fatal("waiter leaked")
+	}
+}
+
+func TestPendingRTPTimeoutIgnoresOtherListeners(t *testing.T) {
+	s := &Service{}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	s.pendingRTP.Store("id", &pendingRTP{server: "owner", port: 51030, ssrc: "0200000011", cancel: cancel})
+	for _, tc := range []struct {
+		server string
+		port   int
+		ssrc   string
+	}{
+		{"other", 51030, "0200000011"}, {"owner", 51032, "0200000011"}, {"owner", 51030, "0200000012"}, {"owner", 0, "0000000000"},
+	} {
+		if !s.HandlePendingRTPTimeout("id", tc.server, tc.port, tc.ssrc) || ctx.Err() != nil {
+			t.Fatalf("wrong listener %+v", tc)
+		}
+	}
+	if !s.HandlePendingRTPTimeout("id", "owner", 51030, "0200000011") || !errors.Is(context.Cause(ctx), ErrStreamNotReady) {
+		t.Fatal("matching listener did not wake")
+	}
+}

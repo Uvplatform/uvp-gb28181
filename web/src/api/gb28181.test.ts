@@ -33,10 +33,18 @@ describe("国标服务配置 API", () => {
     request.mockResolvedValue({ code: 0, message: "", data: { enabled: true, retentionDays: 7 } });
   });
 
+  it("实时点播等待后端全局超时及回收完成", async () => {
+    await startPlay("device-1", "channel-1");
+    expect(request).toHaveBeenCalledWith("post", "/api/gb28181/play/device-1/channel-1", undefined, { timeout: 40000 });
+  });
+
   it("点播请求可关闭公共错误消息", async () => {
     await startPlay("device-1", "channel-1", { silent: true });
 
-    expect(request).toHaveBeenCalledWith("post", "/api/gb28181/play/device-1/channel-1", undefined, { showErrorMessage: false });
+    expect(request).toHaveBeenCalledWith("post", "/api/gb28181/play/device-1/channel-1", undefined, {
+      showErrorMessage: false,
+      timeout: 40000
+    });
   });
 
   it("客户端播放事实使用独立反馈凭据并静默失败", async () => {

@@ -185,13 +185,14 @@ func InviteRejectionDetail(err error) string {
 //
 // 模式自动:NewWithScheduler 装载多节点;New 走单节点。
 type Service struct {
-	cfg      gbconfig.Config
-	zlm      ZLM // 单节点 client,deprecated 路径用
-	inviter  Inviter
-	sessions *uac.SessionManager
-	notifier *stream.Notifier
-	devices  DeviceRepo
-	channels ChannelRepo
+	cfg        gbconfig.Config
+	zlm        ZLM // 单节点 client,deprecated 路径用
+	inviter    Inviter
+	sessions   *uac.SessionManager
+	notifier   *stream.Notifier
+	pendingRTP sync.Map // dynamic stream ID -> *pendingRTP
+	devices    DeviceRepo
+	channels   ChannelRepo
 
 	// 多节点 — 都为 nil 表示走 deprecated 单节点路径
 	picker      NodePicker
@@ -937,6 +938,24 @@ func (s *Service) startDirectTransaction(ctx context.Context, req Request) (*Res
 	app.Log(playCtx).Named("play").Info("点播 RTP 接收资源已分配", zap.String("event", "gb28181.play.rtp_allocated"), zap.String("stage", "rtp_allocation"), zap.String("outcome", "succeeded"), zap.String("device_id", deviceID), zap.String("channel_id", channelID), zap.Int64("node_id", pickedNodeID), zap.String("stream_id", streamID))
 	s.recordLifecycle(playCtx, req, LifecycleEvent{Stage: StageRTP, EventName: EventRTPAllocated, FactState: FactConfirmed, Source: SourcePlayService, StreamID: streamID, NodeID: pickedNodeID, SSRC: ssrc})
 
+	// Only the starting transaction may roll back its own listener. Register
+	// before INVITE so a timeout arriving before WaitReady is not lost.
+	mediaCtx := playCtx
+	var pending *pendingRTP
+	if mode == LiveModeDynamic && (pickedNode == nil || pickedNode.EffectiveRTPReceiveMode() == "multi") {
+		var cancelMedia context.CancelCauseFunc
+		mediaCtx, cancelMedia = context.WithCancelCause(playCtx)
+		pending = &pendingRTP{server: s.cfg.ZLM.MediaServerID, port: recvPort, ssrc: ssrc, cancel: cancelMedia}
+		if pickedNode != nil {
+			pending.server = pickedNode.MediaServerUUID
+		}
+		s.pendingRTP.Store(streamID, pending)
+		defer func() {
+			s.pendingRTP.CompareAndDelete(streamID, pending)
+			cancelMedia(nil)
+		}()
+	}
+
 	// 6. 构造 SDP + 发 INVITE(任何失败要回滚 RTP 端口 + Unbind)
 	body := sdp.BuildPlaySDP(sdp.PlayParams{
 		ServerID:             s.cfg.SIP.ServerID,
@@ -1026,6 +1045,12 @@ func (s *Service) startDirectTransaction(ctx context.Context, req Request) (*Res
 		if correctionErr != nil {
 			app.Log(playCtx).Named("play").Warn("按对端 SSRC 校正收流端失败", zap.String("event", "gb28181.play.ssrc_correction_failed"), zap.String("stream_id", streamID), zap.String("requested_ssrc", ssrc), zap.String("peer_ssrc", answerSSRC), zap.Error(correctionErr))
 		} else {
+			if pending != nil {
+				replacement := &pendingRTP{server: pending.server, port: recvPort, ssrc: answerSSRC, cancel: pending.cancel}
+				if s.pendingRTP.CompareAndSwap(streamID, pending, replacement) {
+					pending = replacement
+				}
+			}
 			app.Log(playCtx).Named("play").Info("已按对端 SSRC 重开收流端", zap.String("event", "gb28181.play.ssrc_corrected"), zap.String("stream_id", streamID), zap.String("requested_ssrc", ssrc), zap.String("peer_ssrc", answerSSRC), zap.Int("port", recvPort))
 		}
 	}
@@ -1043,10 +1068,10 @@ func (s *Service) startDirectTransaction(ctx context.Context, req Request) (*Res
 
 	// 7. WaitReady:the hook only wakes the waiter. The exact generation and
 	// target node must still own the stream and report the media online.
-	readyCtx := playCtx
+	readyCtx := mediaCtx
 	readyCancel := func() {}
 	if s.readyWait > 0 {
-		readyCtx, readyCancel = context.WithTimeout(playCtx, s.readyWait)
+		readyCtx, readyCancel = context.WithTimeout(mediaCtx, s.readyWait)
 	}
 	defer readyCancel()
 	poll := func(ctx context.Context, expected stream.LiveRef) (bool, error) {
@@ -1064,7 +1089,12 @@ func (s *Service) startDirectTransaction(ctx context.Context, req Request) (*Res
 		}
 		return client.IsMediaOnline(ctx, zlmApp, expected.StreamID)
 	}
-	if err := stream.WaitReadyRef(readyCtx, s.notifier, liveRef, poll, s.pollEvery); err != nil {
+	readyErr := stream.WaitReadyRef(readyCtx, s.notifier, liveRef, poll, s.pollEvery)
+	if errors.Is(context.Cause(mediaCtx), ErrStreamNotReady) {
+		s.emitPlayStuck(playCtx, sess, outcome, diagnosis.CodeMediaTimeout)
+		return s.rollbackFailedStart(playCtx, req, result, liveRef, client, ErrStreamNotReady, true, &releaseSSRC)
+	}
+	if err := readyErr; err != nil {
 		totalExpired := errors.Is(playCtx.Err(), context.DeadlineExceeded)
 		if code, ok := classifyPlayStuck(outcome, err, false, totalExpired); ok {
 			s.emitPlayStuck(playCtx, sess, outcome, code)
@@ -1320,6 +1350,32 @@ func (s *Service) rollbackFailedStart(
 	}
 	s.unbindLocation(ref)
 	return nil, errors.Join(cause, byeErr)
+}
+
+type pendingRTP struct {
+	server string
+	port   int
+	ssrc   string
+	cancel context.CancelCauseFunc
+}
+
+// HandlePendingRTPTimeout consumes timeout callbacks during a dynamic start.
+// Stale callbacks must not fall through to unconditional Stop. A TCP listener
+// can report SSRC zero before its first packet; match its actual port instead.
+func (s *Service) HandlePendingRTPTimeout(streamID, server string, port int, ssrc string) bool {
+	value, ok := s.pendingRTP.Load(streamID)
+	if !ok {
+		return false
+	}
+	pending := value.(*pendingRTP)
+	if pending.server != server || pending.port != port || port <= 0 {
+		return true
+	}
+	if ssrc != "" && ssrc != "0000000000" && pending.ssrc != ssrc {
+		return true
+	}
+	pending.cancel(ErrStreamNotReady)
+	return true
 }
 
 // Stop 停播:通过协调器执行 Stopping 栅栏，再发 BYE + 关 RTP 端口 + Unbind。

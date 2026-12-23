@@ -688,3 +688,28 @@ func TestHookFixedOfflineChecksCapturedOwnerOnce(t *testing.T) {
 		})
 	}
 }
+
+type pendingTimeoutStopper struct {
+	mockStopper
+	streamID, server, ssrc string
+	port                   int
+}
+
+func (s *pendingTimeoutStopper) HandlePendingRTPTimeout(streamID, server string, port int, ssrc string) bool {
+	s.streamID, s.server, s.port, s.ssrc = streamID, server, port, ssrc
+	return true
+}
+
+func TestHookRTPTimeoutDelegatesStartingStreamToOwner(t *testing.T) {
+	stopper := &pendingTimeoutStopper{}
+	h := handler.NewHookController(stream.NewNotifier())
+	h.SetPlayStopper(stopper)
+	e := newHookEngine(t, h)
+	for _, port := range []any{51030, "51030"} {
+		stopper.port = 0
+		rr := postJSON(t, e, "/index/hook/on_rtp_server_timeout", gin.H{"app": "rtp", "stream_id": "0200000011", "mediaServerId": "zlm-1", "local_port": port, "ssrc": 0})
+		if rr.Code != 200 || stopper.streamID != "0200000011" || stopper.server != "zlm-1" || stopper.port != 51030 || stopper.ssrc != "0000000000" || stopper.calls.Load() != 0 {
+			t.Fatalf("unexpected callback port=%v status=%d stream=%s listener=%d", port, rr.Code, stopper.streamID, stopper.port)
+		}
+	}
+}

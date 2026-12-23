@@ -44,6 +44,16 @@ func TestPlayControllerStartMapsGlobalTimeoutToGatewayTimeout(t *testing.T) {
 	assert.Equal(t, "点播超时", body["message"])
 }
 
+func TestPlayControllerReportsRTPTimeout(t *testing.T) {
+	service := &stopTestPlayService{startErr: play.ErrStreamNotReady}
+	router := buildStopRouter(t, service)
+	router.POST("/start/:deviceId/:channelId", gbcontrollers.NewPlayController(service).Start)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/start/device/channel", nil))
+	require.Equal(t, http.StatusGatewayTimeout, recorder.Code)
+	require.Equal(t, "收流超时，请检查设备推流和 RTP 端口映射", unmarshal(t, recorder)["message"])
+}
+
 func (s *stopTestPlayService) Stop(context.Context, string, string, string) error {
 	s.stopCalls.Add(1)
 	return s.stopErr

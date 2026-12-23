@@ -7,6 +7,7 @@ import (
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/play"
 	"uvplatform.com/uvp-gb28181/app/gb28181/uac"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/scheduler"
 )
 
 // TestMapPlayErrPassesThroughPeerRejection 回归 2026-10-25 级联验收缺陷:
@@ -35,7 +36,8 @@ func TestMapPlayErrKeepsKnownBranches(t *testing.T) {
 		{"设备不存在", play.ErrDeviceNotFound, "设备不存在"},
 		{"设备离线", play.ErrDeviceOffline, "设备离线,无法点播"},
 		{"通道不存在", play.ErrChannelNotFound, "通道不存在"},
-		{"流未就绪", play.ErrStreamNotReady, "流就绪超时,设备未推流"},
+		{"节点不可用", fmt.Errorf("无可用 ZLM 节点: %w", scheduler.ErrNoActiveNode), "没有可用的媒体节点，请检查节点状态和收流容量"},
+		{"流未就绪", play.ErrStreamNotReady, "收流超时，请检查设备推流和 RTP 端口映射"},
 		{"总超时", play.ErrPlayTimeout, "点播超时"},
 		{"无原因的对端拒绝", &uac.InviteRejectedError{Status: 403}, "对端拒绝点播: 403"},
 		{"未知错误", errors.New("boom"), "点播失败"},
