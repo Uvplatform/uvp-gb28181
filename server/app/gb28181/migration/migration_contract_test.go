@@ -18,6 +18,23 @@ import (
 // 三方言齐全 + up/down 成对。存量文件(阈值前)豁免,只约束新文件。
 const contractThreshold = "2026-08-14"
 
+// MySQL 8 默认的 utf8mb4_0900_ai_ci 会让新表与旧表按字符串关联时报 1267。
+func TestMySQLNewTablesSpecifyCollation(t *testing.T) {
+	names, texts := migrationTexts(t)
+	create := regexp.MustCompile("^create table .*\\)([^;]*)")
+	collate := regexp.MustCompile(`\bcollate\s*=?\s*utf8mb4_\w+`)
+	for i, name := range names {
+		if name < "2026-12-21" {
+			continue
+		}
+		for _, stmt := range splitStatements(texts[i]) {
+			if m := create.FindStringSubmatch(sqlWithoutComments(stmt)); m != nil {
+				require.Regexp(t, collate, m[1], "%s 建表必须显式指定排序规则", name)
+			}
+		}
+	}
+}
+
 // 6.1/6.2:阈值日期及以后的每个 MySQL up 迁移,配套
 // -postgresql.sql / -sqlserver.sql / -down.sql 必须齐全。
 func TestMigrationFileContract(t *testing.T) {

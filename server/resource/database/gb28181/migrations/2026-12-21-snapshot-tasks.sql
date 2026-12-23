@@ -11,13 +11,26 @@ CREATE TABLE IF NOT EXISTS gb_snapshot_task (
  notified_ids TEXT NOT NULL, token_digest VARCHAR(64) NOT NULL,
  failure_reason VARCHAR(256) NOT NULL,
  created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
- deadline_at DATETIME(3) NULL, completed_at DATETIME(3) NULL
- , KEY idx_snap_task_registry (registry_session_id),
+ deadline_at DATETIME(3) NULL, completed_at DATETIME(3) NULL,
+ KEY idx_snap_task_registry (registry_session_id),
  KEY idx_snap_task_client (client_id,created_at),
  KEY idx_snap_task_channel (channel_id,created_at),
  KEY idx_snap_task_deadline (state,deadline_at),
  KEY idx_snap_task_token (token_digest)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- 旧版可能在 CREATE 提交后、回填完成前中断。重试时同时修复表默认值和已有列，
+-- 使图像库、设备和通道查询也能直接按会话 ID 或国标编码关联。
+SET @snapshot_ddl := IF(
+ EXISTS (SELECT 1 FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_snapshot_task'
+           AND COLLATION_NAME <> 'utf8mb4_general_ci'),
+ 'ALTER TABLE gb_snapshot_task CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci',
+ 'SELECT 1'
+);
+PREPARE snapshot_stmt FROM @snapshot_ddl;
+EXECUTE snapshot_stmt;
+DEALLOCATE PREPARE snapshot_stmt;
 
 -- Existing image rows keep the device-facing session key. Missing notifications
 -- cannot be inferred from the number of files on disk.
@@ -27,10 +40,14 @@ INSERT INTO gb_snapshot_task (session_id,registry_session_id,source,client_id,us
 SELECT r.session_id,r.registry_session_id,'openapi',r.client_id,0,r.internal_device_id,r.internal_channel_id,
  r.device_id,r.channel_id,r.operation_id,r.snap_num,r.interval_seconds,
  CASE WHEN r.state='failed' THEN 'failed' ELSE 'unknown' END,
- (SELECT COUNT(*) FROM gb_channel_snapshot s WHERE s.session_id=r.registry_session_id AND s.channel_id=r.internal_channel_id AND s.device_id=r.internal_device_id AND s.source='device' AND s.deleted_at IS NULL),
+ (SELECT COUNT(*) FROM gb_channel_snapshot s
+  WHERE s.session_id=CONVERT(r.registry_session_id USING utf8mb4) COLLATE utf8mb4_general_ci
+    AND s.channel_id=r.internal_channel_id AND s.device_id=r.internal_device_id
+    AND s.source='device' AND s.deleted_at IS NULL),
  0,'[]','','',r.created_at,r.updated_at
 FROM sys_openapi_device_capture_session r
-WHERE NOT EXISTS (SELECT 1 FROM gb_snapshot_task t WHERE t.session_id=r.session_id);
+WHERE NOT EXISTS (SELECT 1 FROM gb_snapshot_task t
+                  WHERE t.session_id=CONVERT(r.session_id USING utf8mb4) COLLATE utf8mb4_general_ci);
 
 INSERT INTO sys_api (title,path,method,api_group,created_at,updated_at,created_by)
 SELECT v.title,v.path,'GET','图像库',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1
@@ -38,7 +55,8 @@ FROM (
  SELECT '抓拍任务列表' title,'/api/gb28181/device-mgmt/snapshot-tasks' path
  UNION ALL SELECT '抓拍任务详情','/api/gb28181/device-mgmt/snapshot-tasks/:sessionId'
 ) v
-WHERE NOT EXISTS (SELECT 1 FROM sys_api a WHERE a.path=v.path AND a.method='GET');
+WHERE NOT EXISTS (SELECT 1 FROM sys_api a
+                  WHERE a.path=CONVERT(v.path USING utf8mb4) COLLATE utf8mb4_general_ci AND a.method='GET');
 
 INSERT INTO sys_menu_api (menu_id,api_id)
 SELECT m.id,a.id FROM sys_menu m CROSS JOIN sys_api a
@@ -50,4 +68,7 @@ SELECT p.ptype,p.v0,a.path,p.v2,p.v3,p.v4,p.v5
 FROM sys_casbin_rule p CROSS JOIN sys_api a
 WHERE p.ptype='p' AND p.v1='/api/gb28181/device-mgmt/snapshots' AND p.v2='GET'
  AND a.path IN ('/api/gb28181/device-mgmt/snapshot-tasks','/api/gb28181/device-mgmt/snapshot-tasks/:sessionId') AND a.method='GET'
- AND NOT EXISTS (SELECT 1 FROM sys_casbin_rule r WHERE r.ptype=p.ptype AND r.v0=p.v0 AND r.v1=a.path AND r.v2=p.v2 AND r.v3=p.v3);
+ AND NOT EXISTS (SELECT 1 FROM sys_casbin_rule r
+                 WHERE r.ptype=p.ptype AND r.v0=p.v0
+                   AND r.v1=CONVERT(a.path USING utf8mb4) COLLATE utf8mb4_general_ci
+                   AND r.v2=p.v2 AND r.v3=p.v3);

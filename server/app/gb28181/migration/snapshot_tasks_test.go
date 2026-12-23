@@ -2,6 +2,7 @@ package migration
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -9,6 +10,24 @@ import (
 	"gorm.io/gorm"
 	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
+
+func TestSnapshotTasksMySQLInterruptedUpgrade(t *testing.T) {
+	const name = "2026-12-21-snapshot-tasks.sql"
+	body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+	require.NoError(t, err)
+	pending, err := needsBaselineUpgrade(name, allTablesExistProbe())
+	require.NoError(t, err)
+	require.True(t, pending, "已有任务表也要继续回填")
+
+	// MySQL DDL 已提交时，重试的 CREATE IF NOT EXISTS 不会修复旧列。
+	ddl, backfill, ok := strings.Cut(sqlWithoutComments(string(body)), "insert into gb_snapshot_task")
+	require.True(t, ok)
+	require.Contains(t, ddl, "alter table gb_snapshot_task convert to character set utf8mb4 collate utf8mb4_general_ci")
+	require.NotContains(t, ddl, "drop table")
+	for _, column := range []string{"r.registry_session_id", "r.session_id", "v.path", "a.path"} {
+		require.Contains(t, backfill, "convert("+column+" using utf8mb4) collate utf8mb4_general_ci")
+	}
+}
 
 func TestSnapshotTasksSQLiteBootstrapAndUpgrade(t *testing.T) {
 	const name = "2026-12-21-snapshot-tasks-sqlite.sql"
