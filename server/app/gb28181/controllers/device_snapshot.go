@@ -86,7 +86,7 @@ func (dc *DeviceMgmtController) CreateSnapshotSession(c *gin.Context) {
 		dc.FailAndAbort(c, "创建抓拍任务失败", err)
 		return
 	}
-	uploadURL, err := devicecapture.UploadURL(session.UploadToken)
+	uploadURL, err := devicecapture.UploadURL(c.Request.Context(), db, session.UploadToken)
 	if err != nil {
 		registry.MarkFailed(session.ID, err)
 		_ = devicecapture.RecordDispatch(db, session.ID, "", "设备上传地址不可用")

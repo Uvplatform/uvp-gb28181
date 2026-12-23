@@ -897,13 +897,6 @@ onUnmounted(() => {
       aria-labelledby="service-config-tab-gb"
       data-tab-panel="gb"
     >
-      <SnapshotUploadPanel
-        v-model:manual="snapshotUploadManual"
-        v-model:address="snapshotUploadAddress"
-        :effective-address="snapshotUpload.effectiveAddress"
-        :disabled="!configReady || configSaving"
-        :unsaved="snapshotUploadChanged"
-      />
       <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
         <a-form class="uvp-system-form" :layout="formLayout" :model="draft" auto-label-width>
           <a-row :gutter="24">
@@ -1239,6 +1232,17 @@ onUnmounted(() => {
           </a-row>
         </a-form>
       </a-card>
+      <SnapshotUploadPanel
+        v-model:manual="snapshotUploadManual"
+        v-model:address="snapshotUploadAddress"
+        :effective-address="snapshotUpload.effectiveAddress"
+        :automatic-address="snapshotUpload.automaticAddress"
+        :automatic-error="snapshotUpload.automaticError"
+        :saved-manual="!!snapshotUpload.address"
+        :layout="formLayout"
+        :disabled="!configReady || configSaving"
+        :unsaved="snapshotUploadChanged"
+      />
     </section>
 
     <section
@@ -1754,6 +1758,27 @@ onUnmounted(() => {
 
 :deep(.channel-type-filter-select) {
   width: min(100%, 560px);
+}
+
+:deep(.channel-type-filter-select.arco-select-view-multiple .arco-select-view-tag) {
+  color: var(--uvp-brand-strong);
+  background-color: var(--uvp-brand-soft);
+  border-color: color-mix(in srgb, var(--uvp-brand) 27%, transparent);
+  border-radius: 6px;
+}
+
+:deep(.channel-type-filter-select .arco-tag-close-btn) {
+  color: inherit;
+}
+
+:deep(.channel-type-filter-select .arco-select-view-tag .arco-tag-close-btn:hover::before) {
+  background-color: color-mix(in srgb, var(--uvp-brand) 20%, transparent);
+}
+
+:deep(.channel-type-filter-select.arco-select-view-disabled .arco-select-view-tag) {
+  color: var(--uvp-text-secondary);
+  background-color: var(--uvp-dialog-bg);
+  border-color: var(--uvp-dialog-border);
 }
 
 .mb-4 {

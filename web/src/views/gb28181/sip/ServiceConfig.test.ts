@@ -154,6 +154,7 @@ const dictionaryApi = vi.hoisted(() => ({
 
 vi.mock("@/api/gb28181", () => api);
 vi.mock("@/api/dictionary", () => dictionaryApi);
+vi.mock("@/hooks/usePermission", () => ({ hasPermission: () => true }));
 vi.mock("@arco-design/web-vue", () => ({
   Message: { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
 }));
@@ -431,6 +432,59 @@ describe("ServiceConfig edit mode", () => {
     expect(wrapper.find("[data-field='sipLogEnabled']").attributes("data-tooltip")).toContain("保存后会热重载 SIP 服务");
     expect(wrapper.find("[data-field='qrProvisionBaseUrl']").exists()).toBe(false);
     expect(wrapper.find("[data-field='snapshotUploadBaseUrl']").exists()).toBe(false);
+  });
+
+  it("keeps the capture address compact and uses the page reset and save actions", async () => {
+    const oldAddress = "http://capture.internal:51065";
+    const newAddress = "http://backup.internal:51065";
+    const fetch = api.fetchServiceConfig.getMockImplementation()!;
+    api.fetchServiceConfig.mockImplementationOnce(async () => {
+      const response = await fetch();
+      return {
+        ...response,
+        data: { ...response.data, snapshotUpload: { address: oldAddress, effectiveAddress: oldAddress } }
+      };
+    });
+    const update = api.updateServiceConfig.getMockImplementation()!;
+    api.updateServiceConfig.mockImplementationOnce(async payload => {
+      const response = await update(payload);
+      return {
+        ...response,
+        data: { ...response.data, snapshotUpload: { address: newAddress, effectiveAddress: newAddress } }
+      };
+    });
+
+    const wrapper = mountPage();
+    await flushPromises();
+
+    const gbPanel = wrapper.get("[data-tab-panel='gb']");
+    expect(gbPanel.element.lastElementChild?.querySelector("h3")?.textContent).toBe("抓拍上传地址");
+    const summary = wrapper.get("[aria-label='当前生效配置']");
+    const toggle = wrapper.findAll("button").find(button => button.text() === "配置")!;
+    const editor = wrapper.get(`[id='${toggle.attributes("aria-controls")}']`);
+    const reset = wrapper.findAll("button").find(button => button.text() === "重置")!;
+    const save = wrapper.findAll("button").find(button => button.text() === "保存配置")!;
+    expect(summary.text()).toBe(`手动 · ${oldAddress}`);
+    expect(editor.attributes("style")).toContain("display: none");
+    await toggle.trigger("click");
+    expect(editor.attributes("style") ?? "").not.toContain("display: none");
+
+    const input = editor.get("input");
+    await input.setValue(newAddress);
+    await toggle.trigger("click");
+    expect(editor.attributes("style")).toContain("display: none");
+    expect(summary.text()).toContain(oldAddress);
+    expect(summary.text()).toContain("未保存");
+    await reset.trigger("click");
+    await toggle.trigger("click");
+    expect(input.element.value).toBe(oldAddress);
+    expect(summary.text()).not.toContain("未保存");
+
+    await input.setValue(newAddress);
+    await save.trigger("click");
+    await flushPromises();
+    expect(api.updateServiceConfig).toHaveBeenCalledWith(expect.objectContaining({ snapshotUpload: { address: newAddress } }));
+    expect(summary.text()).toBe(`手动 · ${newAddress}`);
   });
 
   it("loads and saves the recording cache tail tolerance", async () => {

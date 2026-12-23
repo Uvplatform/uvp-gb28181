@@ -2084,6 +2084,8 @@ export interface DeviceTimeSyncConfig {
 export interface SnapshotUploadConfig {
   address: string;
   effectiveAddress?: string;
+  automaticAddress?: string;
+  automaticError?: string;
 }
 
 export interface ServiceConfigAggregate {

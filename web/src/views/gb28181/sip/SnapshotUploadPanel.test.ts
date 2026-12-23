@@ -14,12 +14,34 @@ vi.mock("@/hooks/usePermission", () => ({ hasPermission: () => true }));
 it("tests the saved address and waits for a stored image", async () => {
   vi.useFakeTimers();
   const button = { template: "<button v-bind='$attrs'><slot /></button>" };
-  const modal = { props: ["visible"], template: "<div v-if='visible'><slot /></div>" };
+  const modal = {
+    props: ["visible", "modalClass"],
+    template: "<div v-if='visible' :class='modalClass'><slot /><footer><slot name='footer' /></footer></div>"
+  };
   const select = { template: "<select @change='$emit(\"update:modelValue\", Number($event.target.value))'><slot /></select>" };
   const option = { props: ["value"], template: "<option :value='value'><slot /></option>" };
   const wrapper = mount(SnapshotUploadPanel, {
-    props: { effectiveAddress: "http://capture.internal:51065", manual: false, address: "", disabled: false, unsaved: true },
-    global: { stubs: { AButton: button, AModal: modal, ASelect: select, AOption: option } }
+    props: {
+      effectiveAddress: "http://capture.internal:51065",
+      savedManual: false,
+      manual: false,
+      address: "",
+      disabled: false,
+      unsaved: true
+    },
+    global: {
+      stubs: {
+        "a-button": button,
+        "a-modal": modal,
+        "a-select": select,
+        "a-option": option,
+        "a-card": { template: "<div><slot /></div>" },
+        "a-form": { template: "<form><slot /></form>" },
+        "a-form-item": { template: "<div><slot /></div>" },
+        "a-radio-group": true,
+        "a-radio": true
+      }
+    }
   });
   try {
     const testButton = wrapper.findAll("button").find(item => item.text() === "测试抓拍")!;
@@ -33,8 +55,9 @@ it("tests the saved address and waits for a stored image", async () => {
     await testButton.trigger("click");
     await flushPromises();
     expect(mocks.listChannels).toHaveBeenCalledWith(expect.objectContaining({ status: "online" }));
+    const footer = wrapper.get(".uvp-system-dialog footer");
     await wrapper.get("select").setValue("4");
-    await wrapper
+    await footer
       .findAll("button")
       .find(item => item.text() === "抓拍一张")!
       .trigger("click");

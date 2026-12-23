@@ -409,6 +409,7 @@ func startControlPlane(cfg gbconfig.Config, authority *processauthority.Authorit
 	setupController := gbcontrollers.NewSetupController(app.DB(), sipRuntimeStatus, nil, sipReload)
 	setupController.SetPlatformMediaDefaultsReloader(mediaDefaultsReload)
 	gbroutes.SetSetupController(setupController)
+	gbroutes.SetServiceConfigSnapshotUploadDB(app.DB())
 	gbroutes.SetServiceConfigSIPTraceReloader(reload)
 	logcleanup.SetSIPReloader(reload)
 	gbroutes.SetServiceConfigSIPTraceRuntimeProvider(SIPTraceRuntimeEnabled)
@@ -1452,7 +1453,7 @@ func startSIPDependenciesWithFactory(cfg gbconfig.Config, authority *processauth
 			openapiadapters.NewDeviceSessionLibraryAdapterRegistrations(openAPILibrary)...)
 		// Console and OpenAPI captures share the configured device upload endpoint.
 		openAPICaptures := openapidevicesessions.NewService(openapidevicesessions.Config{
-			DB: deviceDB, Captures: deviceCaptureRegistry, Commands: newPTZService, UploadURL: openapidevicesessions.RequestUploadURL,
+			DB: deviceDB, Captures: deviceCaptureRegistry, Commands: newPTZService, UploadURL: openapidevicesessions.RequestUploadURL(deviceDB),
 		})
 		openAPIAdapterRegistrations = append(openAPIAdapterRegistrations,
 			openapiadapters.NewDeviceSessionCaptureAdapterRegistrations(openAPICaptures)...)

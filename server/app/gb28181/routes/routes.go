@@ -147,6 +147,10 @@ func SetMetricsProvider(p gbcontrollers.AggregatorProvider, snapshots ...gbcontr
 
 func SetSetupController(controller *gbcontrollers.SetupController) { setupController = controller }
 
+func SetServiceConfigSnapshotUploadDB(db *gorm.DB) {
+	serviceConfigController.SetSnapshotUploadDB(db)
+}
+
 func SetServiceConfigSIPTraceReloader(reload gbcontrollers.SIPTraceReloader) {
 	serviceConfigController.SetSIPTraceReloader(reload)
 }

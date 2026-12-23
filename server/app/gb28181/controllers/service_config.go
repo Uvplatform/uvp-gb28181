@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/controllers"
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
@@ -286,7 +287,9 @@ func (sc *ServiceConfigController) GetServiceConfig(c *gin.Context) {
 		unlock := sc.playbackCompatibility.Lock()
 		defer unlock()
 	}
-	sc.Success(c, sc.currentServiceConfig())
+	config := sc.currentServiceConfig()
+	config.SnapshotUpload = sc.snapshotUploadSettings(c.Request.Context())
+	sc.Success(c, config)
 }
 
 func (sc *ServiceConfigController) currentServiceConfig() ServiceConfig {
@@ -307,7 +310,6 @@ func (sc *ServiceConfigController) currentServiceConfig() ServiceConfig {
 	}
 	cascade := gbconfig.CurrentCascadeSettings()
 	return ServiceConfig{
-		SnapshotUpload:  snapshotUploadSettings(),
 		PositionHistory: position, CloudRecordingRetention: CloudRecordingRetentionConfig{RetentionDays: cloud},
 		SDPExtension:         SDPExtensionConfig{Enabled: gbconfig.SDPExtensionEnabled()},
 		DeviceTimeSync:       currentDeviceTimeSyncConfig(),
@@ -376,6 +378,7 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 	defer sc.playbackSettingsMu.Unlock()
 	unlock := logcleanup.LockConfig()
 	previous := sc.currentServiceConfig()
+	previous.SnapshotUpload = sc.snapshotUploadSettings(c.Request.Context())
 	if request.SnapshotUpload == nil {
 		request.SnapshotUpload = previous.SnapshotUpload
 	}
@@ -408,7 +411,7 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 		}
 	}
 	request.FixedAddressPlayback = sc.fixedPlaybackSettings()
-	request.SnapshotUpload = snapshotUploadSettings()
+	request.SnapshotUpload = sc.snapshotUploadSettings(c.Request.Context())
 	// 校时配置有变化（或调用方带了 ?sync=1）时立刻取一次时：用户改完服务器
 	// 点「保存」就能知道通不通，不必等后台 10 分钟那一轮。
 	forceSync := forceTimeSyncRequested(c)
@@ -535,8 +538,8 @@ func applyServiceConfig(v ServiceConfig) {
 	app.ConfigYml.Set(gbconfig.SIPTraceEnabledConfigKey, v.SIPLog.Enabled)
 }
 
-func snapshotUploadSettings() *gbconfig.SnapshotUploadSettings {
-	settings := gbconfig.CurrentSnapshotUploadSettings()
+func (sc *ServiceConfigController) snapshotUploadSettings(ctx context.Context) *gbconfig.SnapshotUploadSettings {
+	settings := gbconfig.CurrentSnapshotUploadSettings(ctx, sc.snapshotUploadDB.Load())
 	return &settings
 }
 
@@ -589,11 +592,16 @@ func triggerDeviceTimeSync(baseCtx context.Context, enabled bool, rawServer stri
 // 这里不复用 /api/config/update，避免页面提交时覆盖系统和安全配置。
 type ServiceConfigController struct {
 	controllers.Common
+	snapshotUploadDB      atomic.Pointer[gorm.DB]
 	reload                SIPTraceReloader
 	runtimeEnabled        SIPTraceRuntimeProvider
 	playAuthTTLUpdater    PlayAuthTTLUpdater
 	playbackSettingsMu    sync.Mutex
 	playbackCompatibility *PlaybackCompatibility
+}
+
+func (sc *ServiceConfigController) SetSnapshotUploadDB(db *gorm.DB) {
+	sc.snapshotUploadDB.Store(db)
 }
 
 func (sc *ServiceConfigController) SetPlaybackCompatibility(policy *PlaybackCompatibility) {

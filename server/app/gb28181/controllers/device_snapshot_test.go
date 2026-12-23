@@ -20,6 +20,7 @@ import (
 	gbcontrollers "uvplatform.com/uvp-gb28181/app/gb28181/controllers"
 	"uvplatform.com/uvp-gb28181/app/gb28181/devicecapture"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	gbsetup "uvplatform.com/uvp-gb28181/app/gb28181/setup"
 	globalapp "uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/global/consts"
 	"uvplatform.com/uvp-gb28181/app/middleware"
@@ -299,8 +300,13 @@ func TestUploadDeviceSnapshotRejectsUnknownTokenAndBadImage(t *testing.T) {
 }
 
 func TestCreateSnapshotSessionDispatchesCapabilityUploadURL(t *testing.T) {
-	t.Setenv("UVP_SNAPSHOT_UPLOAD_BASE_URL", "http://192.168.10.120:51065")
+	t.Setenv("UVP_SNAPSHOT_UPLOAD_BASE_URL", "")
+	t.Setenv("UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT", "51065")
 	controller, db, channel, _ := newPTZResourceController(t)
+	require.NoError(t, db.AutoMigrate(&gbsetup.SIPConfig{}))
+	require.NoError(t, db.Create(&gbsetup.SIPConfig{
+		ID: gbsetup.SingletonID, DeploymentMode: gbsetup.DeploymentPublic, AdvertiseIP: "62.234.152.39",
+	}).Error)
 	require.NoError(t, db.AutoMigrate(&devicecapture.Task{}, &basemodels.SysDepartment{}, &basemodels.SysRole{}, &basemodels.SysUserRole{}, &basemodels.User{}))
 	seedDeptScopedUser(t, db, 12, 10)
 	require.NoError(t, db.Model(&gbmodels.GbDevice{}).Where("device_id = ?", channel.DeviceID).Updates(map[string]interface{}{"effective_version": gbmodels.ProtocolVersion2022, "owner_dept_id": 10}).Error)
@@ -340,7 +346,7 @@ func TestCreateSnapshotSessionDispatchesCapabilityUploadURL(t *testing.T) {
 	require.Contains(t, operation.PayloadJSON, "/api/gb28181/device-snapshots/uploads/",
 		"上传地址必须由平台生成并写进配置")
 	require.Contains(t, operation.PayloadJSON,
-		`"uploadUrl":"http://192.168.10.120:51065/api/gb28181/device-snapshots/uploads/`)
+		`"uploadUrl":"http://62.234.152.39:51065/api/gb28181/device-snapshots/uploads/`)
 	// ⛔ 这里**不断言 SIP 报文正文**：`response_required=true` 的命令由 scheduler 下发
 	// （`Execute` 只落一条 queued），而 scheduler 是 app 主循环驱动的，单元测试里不跑。
 	// 报文形态由协议层锚点覆盖：`manscdp.TestBuildSnapShotConfigUsesDeviceConfigCmdType`

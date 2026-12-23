@@ -1411,6 +1411,11 @@ function Start-Backend {
     # 级联抓拍没有浏览器 HTTP 请求可推导入口；运行期只提供 nginx 明文端口，
     # 具体地址由后端按 SIP 本地接入地址生成。
     $env:UVP_DEVICE_HTTP_PORT = [string]$Ports.NGINX_HTTP
+    foreach ($captureSetting in @('UVP_SNAPSHOT_UPLOAD_BASE_URL', 'UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT')) {
+        if ($envMap.ContainsKey($captureSetting) -and $envMap[$captureSetting]) {
+            [Environment]::SetEnvironmentVariable($captureSetting, $envMap[$captureSetting], 'Process')
+        }
+    }
     # ⛔⛔ 引导页的 SIP 默认端口必须由**部署层**下发，不能只信前端烤进去的常量。
     #   实测（1.1.20 Windows 全量包）：出包时复用了 Linux 构建的 web\dist，
     #   引导页预填 51064 —— 正好落在 Windows 动态端口保留区（netsh excludedportrange），

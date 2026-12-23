@@ -1,12 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, useId } from "vue";
 import { createDeviceSnapshotSession, getDeviceSnapshotSession } from "@/api/gb28181";
 import { hasPermission } from "@/hooks/usePermission";
 import { listChannels, type ChannelVO } from "../device-mgmt/api";
 
-const props = defineProps<{ effectiveAddress?: string; disabled: boolean; unsaved: boolean }>();
+const props = defineProps<{
+  effectiveAddress?: string;
+  automaticAddress?: string;
+  automaticError?: string;
+  savedManual: boolean;
+  layout?: "horizontal" | "vertical";
+  disabled: boolean;
+  unsaved: boolean;
+}>();
 const manual = defineModel<boolean>("manual", { required: true });
 const address = defineModel<string>("address", { required: true });
+const expanded = ref(false);
+const editorId = useId();
+const summaryAddress = computed(() => props.effectiveAddress || (!props.savedManual && props.automaticError) || "未配置");
 const visible = ref(false);
 const channels = ref<ChannelVO[]>([]);
 const selected = ref<number>();
@@ -93,25 +104,43 @@ onBeforeUnmount(cancelTest);
 </script>
 
 <template>
-  <a-card title="抓拍上传地址" :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-    <a-form class="uvp-system-form" auto-label-width>
-      <a-form-item label="地址模式">
-        <a-radio-group v-model="manual" :disabled="disabled">
-          <a-radio :value="false">自动</a-radio>
-          <a-radio :value="true">手动</a-radio>
-        </a-radio-group>
-      </a-form-item>
-      <a-form-item v-if="manual" label="上传地址" extra="填写设备可访问的协议、域名或 IP、端口。">
-        <a-input v-model="address" :disabled="disabled" placeholder="http://capture.example.com:51065" />
-      </a-form-item>
-      <a-form-item label="当前生效地址">
-        <div class="snapshot-upload-actions">
-          <span>{{ effectiveAddress || "未配置" }}</span>
-          <a-button size="small" :disabled="!canTest" @click="openTest">测试抓拍</a-button>
-        </div>
-      </a-form-item>
-    </a-form>
-    <a-modal v-model:visible="visible" title="测试抓拍" :footer="false" @close="cancelTest">
+  <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
+    <div class="snapshot-upload-summary">
+      <h3 class="snapshot-upload-title">抓拍上传地址</h3>
+      <div class="snapshot-upload-value" role="group" aria-label="当前生效配置">
+        <span>{{ savedManual ? "手动" : "自动" }} · {{ summaryAddress }}</span>
+        <span v-if="unsaved" class="snapshot-upload-unsaved">未保存</span>
+      </div>
+      <div class="snapshot-upload-actions">
+        <a-button
+          size="small"
+          :disabled="disabled"
+          :aria-expanded="expanded"
+          :aria-controls="editorId"
+          @click="expanded = !expanded"
+        >
+          {{ expanded ? "收起配置" : "配置" }}
+        </a-button>
+        <a-button size="small" :disabled="!canTest" @click="openTest">测试抓拍</a-button>
+      </div>
+    </div>
+    <div v-show="expanded" :id="editorId" class="snapshot-upload-editor">
+      <a-form class="uvp-system-form" :layout="layout" auto-label-width>
+        <a-form-item label="地址模式">
+          <a-radio-group v-model="manual" :disabled="disabled">
+            <a-radio :value="false">自动</a-radio>
+            <a-radio :value="true">手动</a-radio>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item v-if="manual" label="上传地址" extra="填写设备可访问的协议、域名或 IP、端口。">
+          <a-input v-model="address" :disabled="disabled" placeholder="http://capture.example.com:51065" />
+        </a-form-item>
+        <a-form-item v-else label="自动识别结果">
+          <span>{{ automaticAddress || automaticError || "未配置" }}</span>
+        </a-form-item>
+      </a-form>
+    </div>
+    <a-modal v-model:visible="visible" title="测试抓拍" modal-class="uvp-system-dialog" @close="cancelTest">
       <a-form layout="vertical">
         <a-form-item label="在线国标视频通道">
           <a-select
@@ -128,20 +157,55 @@ onBeforeUnmount(cancelTest);
             </a-option>
           </a-select>
         </a-form-item>
-        <div class="snapshot-upload-actions">
-          <a-button type="primary" :loading="testing" :disabled="!selected || !canTest" @click="testCapture">抓拍一张</a-button>
-          <span v-if="status" aria-live="polite">{{ status }}</span>
-        </div>
+        <span v-if="status" role="status">{{ status }}</span>
       </a-form>
+      <template #footer>
+        <a-button class="uvp-btn-neutral" @click="visible = false">关闭</a-button>
+        <a-button type="primary" :loading="testing" :disabled="!selected || !canTest" @click="testCapture">抓拍一张</a-button>
+      </template>
     </a-modal>
   </a-card>
 </template>
 
 <style scoped>
+.snapshot-upload-summary,
 .snapshot-upload-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
+}
+
+.snapshot-upload-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-1);
+}
+
+.snapshot-upload-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.snapshot-upload-unsaved {
+  margin-inline-start: 0.75rem;
+  color: rgb(var(--warning-6));
+}
+
+.snapshot-upload-editor {
+  padding-block-start: 0.75rem;
+  margin-block-start: 0.75rem;
+  border-block-start: 1px solid var(--color-border-2);
+}
+
+.snapshot-upload-editor :deep(.arco-input-wrapper) {
+  max-width: 36rem;
+}
+
+.snapshot-upload-editor :deep(.arco-form-item:last-child) {
+  margin-bottom: 0;
 }
 </style>

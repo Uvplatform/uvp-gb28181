@@ -2087,6 +2087,13 @@ start_backend() {
   # 级联抓拍没有浏览器 HTTP 请求可反推入口；这里仅告知后端设备应使用的
   # nginx 明文监听端口，具体地址仍由后端按已注册的 SIP 本地接入地址解析。
   export UVP_DEVICE_HTTP_PORT="$NGINX_HTTP_PORT"
+  local capture_setting capture_value
+  for capture_setting in UVP_SNAPSHOT_UPLOAD_BASE_URL UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT; do
+    capture_value="$(read_env_file "$capture_setting")"
+    if [ -n "$capture_value" ]; then
+      export "$capture_setting=$capture_value"
+    fi
+  done
   # ⛔ 必须把**包内**的 socket 路径告诉后端：它默认找 /run/uvp/firewall-agent.sock
   #   （那是 systemd/compose 交付的约定），绿色包把代理放在 run/ 下。
   #   漏了这一行 ⇒ 后端连不上代理 ⇒ 页面永远显示「主机防火墙 降级」，
