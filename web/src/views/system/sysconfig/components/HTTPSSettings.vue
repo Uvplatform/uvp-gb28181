@@ -1,46 +1,79 @@
 <template>
-  <a-card :bordered="false" class="uvp-system-panel https-settings">
-    <div class="https-settings__heading">
-      <div>
-        <h3>管理页面 HTTPS</h3>
-        <p v-if="canToggle">控制安装包内置 Nginx 的访问方式，并管理访问证书。</p>
-        <p v-else>管理访问证书；访问方式与端口由当前部署方式固定。</p>
-      </div>
-      <a-button data-testid="refresh" :loading="loading" @click="refresh">刷新状态</a-button>
-    </div>
-    <a-alert v-if="status && !status.supported" type="info">{{ status.reason }}</a-alert>
-    <!-- 容器版：说清楚"为什么这里是灰的"，否则现场会当成故障上报 -->
-    <a-alert v-if="status?.supported && status.restriction" type="info" class="https-settings__notice">
-      {{ status.restriction }}
+  <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4 https-settings">
+    <Teleport :to="actionsTarget || 'body'" :disabled="!actionsTarget">
+      <a-button class="uvp-refresh-btn" data-testid="refresh" :loading="loading" @click="refresh">
+        <template #icon><IconRefresh /></template>
+        刷新状态
+      </a-button>
+      <a-button
+        data-testid="apply"
+        type="primary"
+        :loading="busy"
+        :disabled="disabled || validating || !!((certificate || privateKey) && !uploaded)"
+        @click="confirmApply"
+      >
+        <template #icon><IconSave /></template>
+        {{ canToggle ? "应用 HTTPS 配置" : "更换证书并生效" }}
+      </a-button>
+    </Teleport>
+    <a-alert v-if="status && !status.supported" type="info" class="mb-4">{{ status.reason }}</a-alert>
+    <a-alert v-if="status?.supported && status.restriction" type="info" class="mb-4">{{ status.restriction }}</a-alert>
+    <a-alert v-if="error" type="error" class="mb-4">{{ error }}</a-alert>
+    <a-alert v-if="notice || targetAddress" type="info" class="mb-4" data-testid="https-notice">
+      <div v-if="notice">{{ notice }}</div>
+      <a v-if="targetAddress" :href="targetAddress" target="_blank" rel="noopener noreferrer">打开新入口：{{ targetAddress }}</a>
     </a-alert>
-    <a-alert v-if="error" type="error" class="https-settings__notice">{{ error }}</a-alert>
-    <a-alert v-if="notice" type="info" class="https-settings__notice">{{ notice }}</a-alert>
-    <a-alert v-if="status?.operation?.error" type="warning" class="https-settings__notice">
-      {{ status.operation.error }}
-    </a-alert>
-    <fieldset :disabled="disabled">
-      <a-form :model="draft" layout="vertical" class="uvp-system-form">
-        <a-form-item v-if="canToggle" label="是否启用 HTTPS">
-          <a-switch type="circle" v-model="draft.enabled" :disabled="disabled" />
-          <template #extra>切换后需点击“应用 HTTPS 配置”才会生效；ZLMediaKit 的 HTTPS/WSS 仍保持开启。</template>
-        </a-form-item>
-        <div v-if="canToggle && status?.supported" data-testid="access-preview" class="https-settings__access-preview">
-          <strong>应用后访问地址</strong>
-          <span>{{ draft.enabled ? "HTTPS 已选择开启" : "HTTPS 已选择关闭，将使用 HTTP" }}</span>
-          <code>{{ previewAddress }}</code>
-        </div>
-        <a-form-item v-if="canToggle" :label="draft.enabled ? 'HTTPS 端口' : 'HTTP 端口'">
-          <a-space>
-            <a-input-number v-model="displayPort" :min="1" :max="65535" :precision="0" :disabled="disabled || !draft.enabled" />
-            <a-button v-if="draft.enabled" :loading="checking" :disabled="disabled" @click="checkPort">检测端口</a-button>
-          </a-space>
-          <template #extra>
-            <span v-if="draft.enabled">关闭 HTTPS 后使用 HTTP 端口 {{ status?.httpPort || "—" }}。</span>
-            <span v-else>HTTP 端口由安装配置提供，此处只读；再次开启将恢复 HTTPS 端口 {{ draft.port }}。</span>
-          </template>
-        </a-form-item>
-        <div :key="uploadVersion" class="https-settings__files">
-          <a-form-item v-for="field in uploadFields" :key="field.key" :label="field.label">
+    <a-alert v-if="status?.operation?.error" type="warning" class="mb-4">{{ status.operation.error }}</a-alert>
+    <a-form class="uvp-system-form" :layout="layout" :model="draft" auto-label-width>
+      <a-row v-if="canToggle" :gutter="24">
+        <a-col :span="columnSpan">
+          <a-form-item field="enabled" label="启用 HTTPS">
+            <a-switch type="circle" v-model="draft.enabled" :disabled="disabled">
+              <template #checked>开启</template>
+              <template #unchecked>关闭</template>
+            </a-switch>
+            <template #extra>仅影响管理页面，ZLMediaKit 的 HTTPS/WSS 保持开启。</template>
+          </a-form-item>
+        </a-col>
+        <a-col :span="columnSpan">
+          <a-form-item field="port" :label="draft.enabled ? 'HTTPS 端口' : 'HTTP 端口'">
+            <div class="https-settings__port">
+              <s-number-field
+                :key="draft.enabled ? `https-${portVersion}` : 'http'"
+                ref="portField"
+                v-model="displayPort"
+                :min="1"
+                :max="65535"
+                required
+                placeholder="请输入 1–65535 之间的端口"
+                :disabled="disabled || !draft.enabled"
+              />
+              <a-button v-if="draft.enabled" data-testid="check-port" :loading="checking" :disabled="disabled" @click="checkPort"
+                >检测端口</a-button
+              >
+            </div>
+            <template #extra>
+              <span v-if="draft.enabled">关闭 HTTPS 后使用 HTTP 端口 {{ status?.httpPort || "—" }}。</span>
+              <span v-else>HTTP 端口由安装配置指定。再次开启将恢复 HTTPS 端口 {{ draft.port }}。</span>
+            </template>
+          </a-form-item>
+        </a-col>
+      </a-row>
+      <a-row v-if="status?.supported" :gutter="24">
+        <a-col v-if="canToggle" :span="columnSpan">
+          <a-form-item label="应用后地址">
+            <span data-testid="access-preview">{{ portError ? "—" : previewAddress }}</span>
+          </a-form-item>
+        </a-col>
+        <a-col v-if="status.certificate" :span="columnSpan">
+          <a-form-item label="当前证书">
+            <span>{{ status.certificate.subject }} · 有效期至 {{ formatDate(status.certificate.notAfter) }}</span>
+          </a-form-item>
+        </a-col>
+      </a-row>
+      <a-row :key="`upload-${uploadVersion}`" :gutter="24">
+        <a-col v-for="field in uploadFields" :key="field.key" :span="columnSpan">
+          <a-form-item :label="field.label">
             <div class="https-settings__upload">
               <label
                 :data-testid="`${field.key}-dropzone`"
@@ -59,8 +92,7 @@
                   @change="chooseFile($event, field.key)"
                 />
                 <IconUpload class="https-settings__upload-icon" aria-hidden="true" />
-                <span class="https-settings__upload-text">拖拽文件到此处 或 <strong>点击选择文件</strong></span>
-                <span class="https-settings__upload-hint">{{ field.hint }}，单文件最大 1 MiB</span>
+                <span class="https-settings__upload-text">拖入文件或<strong>点击选择</strong></span>
               </label>
               <div v-if="field.file" class="https-settings__selected-file">
                 <IconFile aria-hidden="true" />
@@ -77,78 +109,84 @@
                 >
               </div>
             </div>
+            <template #extra>{{ field.hint }}，单文件最大 1 MiB</template>
           </a-form-item>
-        </div>
-        <p v-if="validating">正在校验证书与私钥…</p>
-        <p v-if="uploaded">新证书：{{ uploaded.subject }} · 有效期至 {{ formatDate(uploaded.notAfter) }}</p>
-        <a-form-item v-if="canSyncZLM && (certificate || privateKey)" label="证书同步">
-          <div>
-            <label class="https-settings__checkbox">
-              <input v-model="syncZlm" data-testid="sync-zlm" type="checkbox" :disabled="disabled" />
-              同时同步到 ZLMediaKit
-            </label>
-            <p v-if="syncZlm" class="https-settings__warning">
-              同步需要重启 ZLMediaKit，正在进行的预览、回放、推流及对讲可能中断，需要重新连接。
-            </p>
-            <p v-else>仅更新 Nginx 证书，ZLMediaKit 保留原证书。</p>
-          </div>
-        </a-form-item>
-      </a-form>
-    </fieldset>
+        </a-col>
+      </a-row>
+      <a-form-item v-if="validating || uploaded" label="证书校验">
+        <span v-if="validating">正在校验证书与私钥…</span>
+        <span v-else-if="uploaded">新证书：{{ uploaded.subject }} · 有效期至 {{ formatDate(uploaded.notAfter) }}</span>
+      </a-form-item>
+      <a-form-item v-if="canSyncZLM && (certificate || privateKey)" label="证书同步">
+        <a-checkbox v-model="syncZlm" data-testid="sync-zlm" :disabled="disabled">同时同步到 ZLMediaKit</a-checkbox>
+        <template #extra>
+          <span v-if="syncZlm" class="https-settings__warning"
+            >同步需要重启 ZLMediaKit，正在进行的预览、回放、推流及对讲可能中断，需要重新连接。</span
+          >
+          <span v-else>仅更新 Nginx 证书，ZLMediaKit 保留原证书。</span>
+        </template>
+      </a-form-item>
+    </a-form>
     <div v-if="status?.supported" class="https-settings__status">
-      <span data-testid="nginx-status">Nginx 管理入口：{{ status.nginxHealthy ? "探测正常" : "尚未确认生效" }}</span>
-      <span v-if="status.operation">最近操作：{{ operationLabel(status.operation.state) }}</span>
-      <span v-if="status.certificate"
-        >当前证书：{{ status.certificate.subject }} · {{ formatDate(status.certificate.notAfter) }}</span
-      >
-      <span v-if="status.nginxFingerprint" class="https-settings__fingerprint">Nginx 指纹：{{ status.nginxFingerprint }}</span>
-      <span v-if="status.probeError">{{ status.probeError }}</span>
-      <span
-        v-if="status.zlmHealthy !== undefined"
-        data-testid="zlm-status"
-        :class="{ 'https-settings__warning': !status.zlmHealthy }"
-        >ZLMediaKit HTTPS/WSS：{{ status.zlmHealthy ? "探测正常" : "探测失败" }}</span
-      >
-      <div
-        v-for="endpoint in status.zlmEndpoints"
-        :key="endpoint.port"
-        :data-testid="`zlm-endpoint-${endpoint.port}`"
-        class="https-settings__zlm-endpoint"
-      >
-        <span :class="{ 'https-settings__warning': !endpoint.healthy }"
-          >ZLMediaKit TLS 端口 {{ endpoint.port }}：{{ endpoint.healthy ? "探测正常" : "探测失败" }}</span
+      <a-row :gutter="[24, 16]">
+        <a-col :span="columnSpan">
+          <div class="https-settings__service">
+            <span
+              data-testid="nginx-status"
+              class="https-settings__health"
+              :class="{ 'https-settings__warning': !status.nginxHealthy }"
+              >Nginx 管理入口：{{ status.nginxHealthy ? "探测正常" : "尚未确认生效" }}</span
+            >
+            <span v-if="status.probeError" class="https-settings__warning">{{ status.probeError }}</span>
+            <span v-if="status.nginxFingerprint" class="https-settings__fingerprint"
+              >Nginx 指纹：{{ status.nginxFingerprint }}</span
+            >
+          </div>
+        </a-col>
+        <a-col
+          v-if="status.zlmHealthy !== undefined || status.zlmEndpoints?.length || status.zlmFingerprint || status.zlmProbeError"
+          :span="columnSpan"
         >
-        <span v-if="endpoint.fingerprint" class="https-settings__fingerprint">证书指纹：{{ endpoint.fingerprint }}</span>
-        <span v-if="endpoint.error" class="https-settings__warning">{{ endpoint.error }}</span>
-      </div>
-      <span v-if="!status.zlmEndpoints?.length && status.zlmFingerprint" class="https-settings__fingerprint"
-        >ZLMediaKit 指纹：{{ status.zlmFingerprint }}</span
-      >
-      <span v-if="status.zlmProbeError" class="https-settings__warning">{{ status.zlmProbeError }}</span>
+          <div class="https-settings__service">
+            <span
+              v-if="status.zlmHealthy !== undefined"
+              data-testid="zlm-status"
+              class="https-settings__health"
+              :class="{ 'https-settings__warning': !status.zlmHealthy }"
+              >ZLMediaKit HTTPS/WSS：{{ status.zlmHealthy ? "探测正常" : "探测失败" }}</span
+            >
+            <span v-if="status.zlmProbeError" class="https-settings__warning">{{ status.zlmProbeError }}</span>
+            <div v-for="endpoint in status.zlmEndpoints" :key="endpoint.port" :data-testid="`zlm-endpoint-${endpoint.port}`">
+              <span :class="{ 'https-settings__warning': !endpoint.healthy }"
+                >ZLMediaKit TLS 端口 {{ endpoint.port }}：{{ endpoint.healthy ? "探测正常" : "探测失败" }}</span
+              >
+              <div v-if="endpoint.fingerprint" class="https-settings__fingerprint">证书指纹：{{ endpoint.fingerprint }}</div>
+              <div v-if="endpoint.error" class="https-settings__warning">{{ endpoint.error }}</div>
+            </div>
+            <span v-if="!status.zlmEndpoints?.length && status.zlmFingerprint" class="https-settings__fingerprint"
+              >ZLMediaKit 指纹：{{ status.zlmFingerprint }}</span
+            >
+          </div>
+        </a-col>
+      </a-row>
     </div>
-    <div class="https-settings__actions">
-      <a-button
-        data-testid="apply"
-        type="primary"
-        :loading="busy"
-        :disabled="disabled || validating || !!((certificate || privateKey) && !uploaded)"
-        @click="confirmApply"
-        >{{ canToggle ? "应用 HTTPS 配置" : "更换证书并生效" }}</a-button
-      >
-      <a v-if="targetAddress" :href="targetAddress" target="_blank" rel="noopener noreferrer">访问新入口：{{ targetAddress }}</a>
-    </div>
-    <p v-if="targetAddress">协议或端口变化后可能需要重新登录；请在新入口刷新状态，确认配置已生效。</p>
   </a-card>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import type { AxiosError } from "axios";
 import { Message, Modal } from "@arco-design/web-vue";
-import { IconFile, IconUpload } from "@arco-design/web-vue/es/icon";
+import SNumberField from "@/components/s-number-field/index.vue";
+import { IconFile, IconRefresh, IconSave, IconUpload } from "@arco-design/web-vue/es/icon";
 import { hasPermission } from "@/hooks/usePermission";
 import { applyHTTPS, checkHTTPSPort, getHTTPSStatus, validateHTTPSCertificate } from "@/api/https-management";
 import type { HTTPSCertificate, HTTPSOperation, HTTPSStatus } from "@/api/https-management";
 
+const props = withDefaults(defineProps<{ actionsTarget?: HTMLElement; layout?: "horizontal" | "vertical" }>(), {
+  layout: "horizontal"
+});
+const columnSpan = computed(() => (props.layout === "vertical" ? 24 : 12));
 const status = ref<HTTPSStatus>();
 // 与后端默认保持一致：新装的管理页是明文 HTTP，开关由管理员在这里打开。
 const draft = reactive({ enabled: false, port: 51000 });
@@ -192,10 +230,13 @@ const serviceLabel = (state: string) =>
   ({ pending: "等待应用", unchanged: "未变更", applied: "已应用", restored: "已恢复", recovery_required: "需要检查恢复" })[
     state
   ] || state;
+const portField = ref<InstanceType<typeof SNumberField>>();
+const portVersion = ref(0);
+const portError = computed(() => draft.enabled && portField.value?.error);
 const displayPort = computed({
   get: () => (draft.enabled ? draft.port : status.value?.httpPort),
-  set: (port: number | undefined) => {
-    if (draft.enabled && port !== undefined) draft.port = port;
+  set: (port: number | null | undefined) => {
+    if (draft.enabled && port != null) draft.port = port;
   }
 });
 const previewAddress = computed(() => {
@@ -212,9 +253,17 @@ async function refresh() {
     status.value = response.data;
     busy.value = response.data.operation?.state === "running";
     error.value = "";
-    if (response.data.supported && !busy.value) Object.assign(draft, response.data.settings);
+    if (response.data.supported && !busy.value) {
+      Object.assign(draft, response.data.settings);
+      ++portVersion.value;
+    }
     const operation = response.data.operation;
-    if (submitted && operation?.id === submitted.id && operation.state !== "running") {
+    if (submitted && operation?.id !== submitted.id) {
+      submitted = undefined;
+      targetAddress.value = "";
+    }
+    if (submitted && operation && operation.state !== "running") {
+      if (operation.nginx !== "applied") targetAddress.value = "";
       if (operation.nginx === "applied" && submitted.generation === validationGeneration) {
         certificate.value = undefined;
         privateKey.value = undefined;
@@ -224,20 +273,35 @@ async function refresh() {
       }
       submitted = undefined;
     }
-    if (!busy.value && response.data.operation) {
-      notice.value = `最近操作${operationLabel(response.data.operation.state)}；Nginx：${serviceLabel(response.data.operation.nginx)}，ZLMediaKit：${serviceLabel(response.data.operation.zlm)}`;
-    }
+    notice.value = busy.value
+      ? "配置正在应用，请稍候。"
+      : operation
+        ? `最近操作${operationLabel(operation.state)}；Nginx：${serviceLabel(operation.nginx)}，ZLMediaKit：${serviceLabel(operation.zlm)}`
+        : "";
     if (busy.value && !disposed) timer = setTimeout(refresh, 2000);
   } catch (e) {
     busy.value = false;
-    error.value = targetAddress.value
-      ? "连接已变化，尚未确认生效。请打开新入口，登录后刷新状态。"
-      : (e as Error).message || "读取 HTTPS 状态失败";
+    const failure = e as AxiosError<{ message?: string }>;
+    const disconnected = !failure.response && (failure.code === "ERR_NETWORK" || failure.message === "Network Error");
+    if (submitted && targetAddress.value && disconnected) {
+      // 旧入口断连只能说明无法继续轮询，不能据此认定新入口已生效。
+      error.value = "";
+      notice.value = targetAddress.value.startsWith("http:")
+        ? "关闭 HTTPS 的请求已提交。切换到 HTTP 时原连接会断开，请在新入口登录并确认配置。"
+        : "HTTPS 配置已提交。切换地址时原连接会断开，请在新入口登录并确认配置。";
+    } else {
+      notice.value = "";
+      error.value = failure.response?.data?.message || "读取 HTTPS 状态失败，请稍后刷新重试。";
+    }
   } finally {
     loading.value = false;
   }
 }
 async function checkPort() {
+  if (portError.value) {
+    Message.error(portError.value);
+    return;
+  }
   checking.value = true;
   try {
     await checkHTTPSPort(draft.port);
@@ -294,6 +358,10 @@ async function selectFile(file: File | undefined, field: UploadField) {
 }
 function confirmApply() {
   if (disabled.value || validating.value || ((certificate.value || privateKey.value) && !uploaded.value)) return;
+  if (portError.value) {
+    Message.error(portError.value);
+    return;
+  }
   if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) {
     Message.error("请输入 1—65535 之间的 HTTPS 端口");
     return;
@@ -303,6 +371,9 @@ function confirmApply() {
   const files = { certificate: certificate.value, privateKey: privateKey.value };
   const generation = validationGeneration;
   const nextAddress = previewAddress.value;
+  const current = status.value?.settings;
+  const switching =
+    canToggle.value && current && (current.enabled !== options.enabled || (options.enabled && current.port !== options.port));
   Modal.confirm({
     title: canToggle.value ? "应用 HTTPS 配置" : "更换访问证书",
     content: canToggle.value
@@ -314,18 +385,21 @@ function confirmApply() {
       if (disabled.value) return;
       busy.value = true;
       error.value = "";
-      // 容器版地址不变，不需要提示"去新入口"。
-      targetAddress.value = canToggle.value ? nextAddress : "";
+      notice.value = "";
+      targetAddress.value = "";
+      submitted = undefined;
       try {
         const response = await applyHTTPS(options, files.certificate, files.privateKey);
         submitted = { id: response.data.id, generation };
-        notice.value = canToggle.value
-          ? "配置正在应用，请等待状态确认；连接断开时请使用新入口。"
-          : "证书正在应用，Nginx 会在几秒内自动重载，请等待状态确认。";
+        if (status.value) status.value.operation = response.data;
+        if (switching) targetAddress.value = nextAddress;
+        notice.value = canToggle.value ? "配置正在应用，请稍候。" : "证书正在应用，Nginx 会在几秒内自动重载，请等待状态确认。";
         if (!disposed) timer = setTimeout(refresh, 1500);
       } catch (e) {
         busy.value = false;
-        error.value = `${(e as Error).message || "应用请求失败"}。尚未确认生效，请刷新状态或访问新入口核对。`;
+        const failure = e as AxiosError<{ message?: string }>;
+        if (switching && !failure.response) targetAddress.value = nextAddress;
+        error.value = failure.response?.data?.message || "未收到服务器响应，尚未确认生效。请刷新状态核对。";
       }
     }
   });
@@ -340,66 +414,41 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .https-settings {
-  max-width: 1000px;
-}
-.https-settings__heading {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 20px;
-}
-h3 {
-  margin: 0 0 8px;
-}
-p {
-  line-height: 1.6;
-  color: var(--uvp-text-secondary);
-}
-fieldset {
-  min-width: 0;
-  padding: 0;
-  margin: 20px 0 0;
-  border: 0;
-}
-.https-settings__access-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  margin-bottom: 20px;
-  color: var(--color-text-1);
-  background: var(--color-primary-light-1);
-  border: 1px solid rgb(var(--primary-6));
-  border-radius: 8px;
-}
-.https-settings__access-preview code {
-  font-size: 16px;
-  font-weight: 600;
   overflow-wrap: anywhere;
 }
-.https-settings__files {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+.mb-4 {
+  margin-bottom: 16px;
 }
-.https-settings__files > :deep(.arco-form-item),
+.https-settings a {
+  color: var(--uvp-brand);
+}
+.https-settings__port {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+}
+.https-settings__port .s-number-field {
+  flex: 1;
+  min-width: 0;
+}
 .https-settings__upload {
   width: 100%;
   min-width: 0;
 }
 .https-settings__dropzone {
   position: relative;
+  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
   gap: 8px;
   align-items: center;
   justify-content: center;
-  min-height: 160px;
-  padding: 24px 16px;
+  min-height: 76px;
+  padding: 12px;
   text-align: center;
   background: var(--uvp-list-panel-bg);
-  border: 1.5px dashed var(--uvp-panel-border);
+  border: 1px dashed var(--uvp-search-secondary-btn-border);
   border-radius: 10px;
   transition:
     background 0.2s,
@@ -431,7 +480,8 @@ fieldset {
   }
 }
 .https-settings__upload-icon {
-  font-size: 32px;
+  flex: none;
+  font-size: 20px;
   color: var(--uvp-text-tertiary);
 }
 .https-settings__upload-text {
@@ -442,11 +492,6 @@ fieldset {
     font-weight: 500;
     color: var(--uvp-brand);
   }
-}
-.https-settings__upload-hint,
-.https-settings__file-size {
-  font-size: 12px;
-  color: var(--uvp-text-tertiary);
 }
 .https-settings__selected-file {
   display: flex;
@@ -466,53 +511,44 @@ fieldset {
 }
 .https-settings__file-size {
   flex-shrink: 0;
-}
-.https-settings__notice {
-  margin-bottom: 12px;
-}
-.https-settings__checkbox {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-  cursor: pointer;
-}
-.https-settings__warning {
-  color: var(--color-warning-6);
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
 }
 .https-settings__status {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  margin-bottom: 20px;
-  background: var(--color-fill-1);
-  border-radius: 8px;
+  padding-top: 16px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--uvp-text-secondary);
+  border-top: 1px solid var(--uvp-panel-border);
+}
+.https-settings__service {
+  display: grid;
+  gap: 6px;
+}
+.https-settings__health {
+  font-weight: 500;
+  color: var(--uvp-text-primary);
+
+  &::before {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin: 0 8px 2px 0;
+    content: "";
+    background: var(--uvp-success);
+    border-radius: 50%;
+  }
+}
+.https-settings__warning {
+  color: var(--uvp-warning);
+
+  &::before {
+    background: currentcolor;
+  }
 }
 .https-settings__fingerprint {
   font-size: 12px;
-  color: var(--uvp-text-secondary);
-  overflow-wrap: anywhere;
-}
-.https-settings__zlm-endpoint {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.https-settings__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: center;
-}
-.https-settings__actions a {
-  color: rgb(var(--primary-6));
-  overflow-wrap: anywhere;
-}
-
-@media (width <= 600px) {
-  .https-settings__files {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
+  color: var(--uvp-text-tertiary);
+  word-break: break-all;
 }
 </style>

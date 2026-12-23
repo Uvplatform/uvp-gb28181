@@ -49,7 +49,9 @@ const material = (certificate?: File, privateKey?: File) => {
   return data;
 };
 const uploadOptions = { headers: { "Content-Type": "multipart/form-data" }, timeout: 30000 };
-export const getHTTPSStatus = () => http.request<BaseResult<HTTPSStatus>>("get", baseUrlApi("system/https/status"));
+// 切换协议或端口会断开旧入口，由配置页区分预期断连和读取失败。
+export const getHTTPSStatus = () =>
+  http.request<BaseResult<HTTPSStatus>>("get", baseUrlApi("system/https/status"), undefined, { showErrorMessage: false });
 export const checkHTTPSPort = (port: number) =>
   http.request<BaseResult<{ available: boolean }>>("post", baseUrlApi("system/https/check-port"), { data: { port } });
 export const validateHTTPSCertificate = (certificate: File, privateKey: File) =>

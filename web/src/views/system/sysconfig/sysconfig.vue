@@ -1,7 +1,7 @@
 <template>
   <div class="snow-fill sysconfig-page">
     <div class="sysconfig-toolbar">
-      <nav class="sysconfig-tabs" role="tablist" aria-label="系统配置功能视图">
+      <nav ref="tabList" class="sysconfig-tabs" role="tablist" aria-label="系统配置功能视图">
         <button
           v-for="tab in sysconfigTabs"
           :key="tab.key"
@@ -18,8 +18,9 @@
           <span>{{ tab.title }}</span>
         </button>
       </nav>
-      <div v-if="activeTab !== 'https'" class="sysconfig-tabs__actions">
+      <div ref="toolbarActions" class="sysconfig-tabs__actions">
         <a-button
+          v-if="activeTab !== 'https'"
           type="primary"
           :loading="sysConfigStore.loading"
           :disabled="sysConfigStore.loading"
@@ -43,7 +44,7 @@
       data-tab-panel="server"
     >
       <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-        <a-form class="uvp-system-form" :layout="layoutMode.layout" :model="configData.system" auto-label-width>
+        <a-form class="uvp-system-form" :layout="formLayout" :model="configData.system" auto-label-width>
           <a-row :gutter="24">
             <a-col :span="24">
               <a-form-item field="systemLogo" label="系统Logo">
@@ -134,7 +135,7 @@
       data-tab-panel="captcha"
     >
       <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-        <a-form class="uvp-system-form" :layout="layoutMode.layout" :model="configData.captcha" auto-label-width>
+        <a-form class="uvp-system-form" :layout="formLayout" :model="configData.captcha" auto-label-width>
           <a-row :gutter="24">
             <a-col :span="isMobile ? 24 : 12">
               <a-form-item field="open" label="启用验证码">
@@ -176,7 +177,7 @@
       data-tab-panel="safe"
     >
       <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-        <a-form class="uvp-system-form" :layout="layoutMode.layout" :model="configData.safe" auto-label-width>
+        <a-form class="uvp-system-form" :layout="formLayout" :model="configData.safe" auto-label-width>
           <a-row :gutter="24">
             <a-col :span="isMobile ? 24 : 12">
               <a-form-item field="loginLockThreshold" label="登录失败锁定阈值(次)">
@@ -263,7 +264,7 @@
       aria-labelledby="sysconfig-tab-https"
       data-tab-panel="https"
     >
-      <HTTPSSettings v-if="activeTab === 'https'" />
+      <HTTPSSettings v-if="activeTab === 'https'" :actions-target="toolbarActions" :layout="formLayout" />
     </section>
 
     <section
@@ -282,7 +283,7 @@
           清理策略未启用：操作日志与定时任务日志<strong>不会被自动清理</strong>（SIP、登录、播放、调度四类仍按下面天数执行）。
           保存本页即启用，此后按计划清理。
         </a-alert>
-        <a-form class="uvp-system-form" :layout="layoutMode.layout" :model="logCleanupDraft" auto-label-width>
+        <a-form class="uvp-system-form" :layout="formLayout" :model="logCleanupDraft" auto-label-width>
           <a-row :gutter="24">
             <a-col v-for="field in logCleanupFields" :key="field.key" :span="isMobile ? 24 : 12">
               <a-form-item :field="field.key" :label="field.label">
@@ -309,7 +310,7 @@
 
 <script setup lang="ts">
 import type { Component } from "vue";
-import { ref, onMounted, computed, reactive } from "vue";
+import { ref, onMounted, computed, reactive, watch } from "vue";
 import { Eraser, KeyRound, Lock, Server, ShieldCheck } from "lucide-vue-next";
 import HTTPSSettings from "./components/HTTPSSettings.vue";
 import { hasPermission } from "@/hooks/usePermission";
@@ -323,19 +324,9 @@ import SNumberField from "@/components/s-number-field/index.vue";
 import { buildConfigUpdatePayload, isLogCleanupConfigValid, isLogCleanupEnabled, logCleanupPageRoute } from "./sysconfigState";
 const { isMobile } = useDevicesSize();
 const route = useRoute();
-const layoutMode = computed(() => {
-  let info = {
-    mobile: {
-      width: "95%",
-      layout: "vertical"
-    },
-    desktop: {
-      width: "40%",
-      layout: "horizontal"
-    }
-  };
-  return isMobile.value ? info.mobile : info.desktop;
-});
+const tabList = ref<HTMLElement>();
+const toolbarActions = ref<HTMLElement>();
+const formLayout = computed(() => (isMobile.value ? "vertical" : "horizontal"));
 
 const sysconfigTabItems: Array<{ key: string; title: string; icon: Component; permission?: string }> = [
   { key: "server", title: "服务器配置", icon: Server },
@@ -441,7 +432,16 @@ const onSave = async () => {
   }
 };
 
+function revealActiveTab() {
+  const tabs = tabList.value;
+  if (tabs && tabs.scrollWidth > tabs.clientWidth) {
+    tabs.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+}
+
+watch(activeTab, revealActiveTab, { flush: "post" });
 onMounted(() => {
+  revealActiveTab();
   getConfig();
 });
 </script>

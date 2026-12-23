@@ -7,7 +7,7 @@ describe("HTTPS management API", () => {
   beforeEach(() => request.mockReset().mockResolvedValue({ code: 0, data: {} }));
   it("uses fixed routes and keeps sync choice in multipart options", async () => {
     await getHTTPSStatus();
-    expect(request).toHaveBeenLastCalledWith("get", "/api/system/https/status");
+    expect(request).toHaveBeenLastCalledWith("get", "/api/system/https/status", undefined, { showErrorMessage: false });
     await checkHTTPSPort(18443);
     expect(request).toHaveBeenLastCalledWith("post", "/api/system/https/check-port", { data: { port: 18443 } });
     const crt = new File(["cert"], "cert.pem"),

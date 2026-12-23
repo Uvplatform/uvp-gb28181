@@ -12,10 +12,17 @@ vi.mock("@arco-design/web-vue", () => ({ Message: { error: vi.fn(), success: vi.
 vi.mock("@/hooks/usePermission", () => ({ hasPermission: () => true }));
 import HTTPSSettings from "./HTTPSSettings.vue";
 const status = () => ({ supported: true, settings: { enabled: true, port: 51000 }, httpPort: 51001, nginxHealthy: true });
+const slotStub = { template: "<div><slot /></div>" };
 const render = () =>
   mount(HTTPSSettings, {
     global: {
       stubs: {
+        "a-card": slotStub,
+        "a-row": slotStub,
+        "a-col": slotStub,
+        "a-alert": slotStub,
+        "a-form": slotStub,
+        "a-form-item": { template: "<div><slot /><slot name='extra' /></div>" },
         "a-switch": {
           // type 只是外观属性，声明成 prop 免得透传到 input 上把 checkbox 改成别的类型
           props: ["modelValue", "disabled", "type"],
@@ -32,6 +39,44 @@ describe("HTTPS settings", () => {
     api.status.mockResolvedValue({ code: 0, data: status() });
     api.certificate.mockResolvedValue({ code: 0, data: { subject: "localhost", fingerprint: "abc", notAfter: "2027-01-01" } });
     api.apply.mockResolvedValue({ code: 0, data: { id: "op", state: "running" } });
+  });
+  it("uses the shared toolbar and switches between two columns and a stacked form", async () => {
+    const w = render();
+    await flushPromises();
+    const actionsTarget = document.createElement("div");
+    await w.setProps({ actionsTarget });
+    expect(w.classes()).toContain("uvp-system-panel--dense");
+    expect(w.find('[data-testid="apply"]').exists()).toBe(false);
+    expect(actionsTarget.querySelector('[data-testid="refresh"]')).toBeTruthy();
+    actionsTarget.querySelector<HTMLButtonElement>('[data-testid="apply"]')!.click();
+    expect(modal.confirm).toHaveBeenCalledOnce();
+    expect(w.get(".uvp-system-form").attributes("layout")).toBe("horizontal");
+    expect(w.find('[span="12"] [data-testid="certificate"]').exists()).toBe(true);
+    await w.setProps({ layout: "vertical" });
+    expect(w.get(".uvp-system-form").attributes("layout")).toBe("vertical");
+    expect(w.find('[span="12"]').exists()).toBe(false);
+    expect(w.find('[span="24"] [data-testid="certificate"]').exists()).toBe(true);
+    w.unmount();
+    expect(actionsTarget.querySelector("button")).toBeNull();
+  });
+  it.each(["", "70000", "443.5"])("does not check or apply the previous port for invalid input %j", async value => {
+    const w = render();
+    await flushPromises();
+    const port = w.get('input[inputmode="numeric"]');
+    await port.setValue(value);
+    await port.trigger("blur");
+    expect((port.element as HTMLInputElement).value).toBe(value);
+    expect(w.get(".s-number-field__error").text()).toBeTruthy();
+    expect(w.get('[data-testid="access-preview"]').text()).not.toContain("51000");
+    await w.get('[data-testid="check-port"]').trigger("click");
+    await w.get('[data-testid="apply"]').trigger("click");
+    expect(api.check).not.toHaveBeenCalled();
+    expect(modal.confirm).not.toHaveBeenCalled();
+    await w.get('[data-testid="refresh"]').trigger("click");
+    await flushPromises();
+    expect((w.get('input[inputmode="numeric"]').element as HTMLInputElement).value).toBe("51000");
+    expect(w.find(".s-number-field__error").exists()).toBe(false);
+    w.unmount();
   });
   it("unsupported installs explain why and disable apply", async () => {
     api.status.mockResolvedValue({ code: 0, data: { supported: false, reason: "仅支持绿色包" } });
@@ -114,12 +159,12 @@ describe("HTTPS settings", () => {
   it("switches the displayed port and address while retaining the editable HTTPS port", async () => {
     const w = render();
     await flushPromises();
-    const port = w.get('input[type="number"]');
-    await port.setValue(51443);
+    const port = () => w.get('input[inputmode="numeric"]');
+    await port().setValue("51443");
     expect(w.get('[data-testid="access-preview"]').text()).toContain("https://localhost:51443");
     await w.get('input[type="checkbox"]').setValue(false);
-    expect((port.element as HTMLInputElement).value).toBe("51001");
-    expect(port.attributes("disabled")).toBeDefined();
+    expect((port().element as HTMLInputElement).value).toBe("51001");
+    expect(port().attributes("disabled")).toBeDefined();
     expect(w.get('[data-testid="access-preview"]').text()).toContain("http://localhost:51001");
     await w.get('[data-testid="apply"]').trigger("click");
     const confirm = modal.confirm.mock.calls.at(-1)![0];
@@ -130,8 +175,8 @@ describe("HTTPS settings", () => {
     await w.get('[data-testid="refresh"]').trigger("click");
     await flushPromises();
     await w.get('input[type="checkbox"]').setValue(true);
-    expect((port.element as HTMLInputElement).value).toBe("51443");
-    expect(port.attributes("disabled")).toBeUndefined();
+    expect((port().element as HTMLInputElement).value).toBe("51443");
+    expect(port().attributes("disabled")).toBeUndefined();
     w.unmount();
   });
   it("shows the configured HTTP port immediately when HTTPS is already disabled", async () => {
@@ -141,7 +186,7 @@ describe("HTTPS settings", () => {
     });
     const w = render();
     await flushPromises();
-    expect((w.get('input[type="number"]').element as HTMLInputElement).value).toBe("51801");
+    expect((w.get('input[inputmode="numeric"]').element as HTMLInputElement).value).toBe("51801");
     expect(w.get('[data-testid="access-preview"]').text()).toContain("http://localhost:51801");
     expect(api.apply).not.toHaveBeenCalled();
     w.unmount();
@@ -157,7 +202,7 @@ describe("HTTPS settings", () => {
     await flushPromises();
     await w.get('[data-testid="apply"]').trigger("click");
     expect(modal.confirm.mock.calls.at(-1)![0].content).toContain("重启 ZLMediaKit");
-    await w.get('[data-testid="sync-zlm"]').setValue(false);
+    await w.get('[data-testid="sync-zlm"] input').setValue(false);
     await w.get('[data-testid="apply"]').trigger("click");
     const confirm = modal.confirm.mock.calls.at(-1)![0];
     expect(confirm.content).not.toContain("重启 ZLMediaKit");
@@ -207,15 +252,66 @@ describe("HTTPS settings", () => {
     expect(api.certificate).not.toHaveBeenCalled();
     w.unmount();
   });
+  it("关闭 HTTPS 后旧入口断连只提示去 HTTP 新入口确认，不误报失败或成功", async () => {
+    const w = render();
+    await flushPromises();
+    await w.get('input[type="checkbox"]').setValue(false);
+    await w.get('[data-testid="apply"]').trigger("click");
+    await modal.confirm.mock.calls[0][0].onOk();
+    api.status.mockResolvedValueOnce({ data: { ...status(), operation: { id: "op", state: "running" } } });
+    await w.get('[data-testid="refresh"]').trigger("click");
+    await flushPromises();
+    api.status.mockRejectedValueOnce(Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" }));
+    await w.get('[data-testid="refresh"]').trigger("click");
+    await flushPromises();
+    const notice = w.get('[data-testid="https-notice"]');
+    expect(notice.text()).toContain("关闭 HTTPS 的请求已提交");
+    expect(notice.get("a").attributes("href")).toMatch(/^http:\/\/localhost:51001\//);
+    expect(w.find('[type="error"]').exists()).toBe(false);
+    expect(w.text()).not.toMatch(/配置正在应用|尚未确认生效|已生效|Network Error/);
+    w.unmount();
+  });
+  it("切换端口后仍展示服务端明确返回的错误，回滚后不再引导访问未生效的端口", async () => {
+    const w = render();
+    await flushPromises();
+    await w.get('input[inputmode="numeric"]').setValue("51443");
+    await w.get('[data-testid="apply"]').trigger("click");
+    await modal.confirm.mock.calls[0][0].onOk();
+    api.status.mockRejectedValueOnce({ response: { status: 503, data: { message: "服务暂不可用" } } });
+    await w.get('[data-testid="refresh"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[type="error"]').text()).toContain("服务暂不可用");
+    api.status.mockResolvedValueOnce({
+      data: { ...status(), operation: { id: "op", state: "failed", nginx: "restored", zlm: "unchanged", error: "端口已占用" } }
+    });
+    await w.get('[data-testid="refresh"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("端口已占用");
+    expect(w.find('[data-testid="https-notice"] a').exists()).toBe(false);
+    w.unmount();
+  });
+  it("地址没有变化时，断网仍报告状态读取失败", async () => {
+    const w = render();
+    await flushPromises();
+    await w.get('[data-testid="apply"]').trigger("click");
+    await modal.confirm.mock.calls[0][0].onOk();
+    api.status.mockRejectedValueOnce(new Error("Network Error"));
+    await w.get('[data-testid="refresh"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[type="error"]').text()).toContain("读取 HTTPS 状态失败");
+    expect(w.text()).not.toContain("新入口");
+    w.unmount();
+  });
   it("shows a new address without declaring a disconnect successful", async () => {
     const w = render();
     await flushPromises();
+    await w.get('input[inputmode="numeric"]').setValue("51443");
     api.apply.mockRejectedValue(new Error("Network Error"));
     await w.get('[data-testid="apply"]').trigger("click");
     await modal.confirm.mock.calls[0][0].onOk();
     await flushPromises();
     expect(w.text()).toContain("尚未确认生效");
-    expect(w.text()).toContain("https://");
+    expect(w.get('[data-testid="https-notice"] a').attributes("href")).toContain("https://localhost:51443");
     w.unmount();
   });
   it("submits exactly the files and settings shown at confirmation", async () => {
@@ -257,7 +353,7 @@ describe("HTTPS settings", () => {
     await flushPromises();
     expect(w.text()).toContain("当前为 Docker 容器部署");
     expect(w.find('input[type="checkbox"]').exists()).toBe(false);
-    expect(w.find('input[type="number"]').exists()).toBe(false);
+    expect(w.find('input[inputmode="numeric"]').exists()).toBe(false);
     expect(w.find('[data-testid="access-preview"]').exists()).toBe(false);
     expect(w.get('[data-testid="apply"]').text()).toBe("更换证书并生效");
     w.unmount();
