@@ -39,7 +39,7 @@ func (c *cleanupFileClient) deletedNames() []string {
 // 录像计划绑定（LookupChannelRetentionDays 直接查库）。
 func newCleanupService(t *testing.T, db *gorm.DB, client *cleanupFileClient, nodes map[int64]*node.Node, days func() int) *CatalogService {
 	t.Helper()
-	require.NoError(t, db.AutoMigrate(&models.GbRecordingPlan{}, &models.GbRecordingPlanBinding{}))
+	require.NoError(t, db.AutoMigrate(&models.GbRecordingPlan{}, &models.GbRecordingPlanBinding{}, &models.GbRecordingRetiredChannelRetention{}))
 	return NewCatalogService(CatalogServiceConfig{
 		Repo:  NewGormRepo(db),
 		Nodes: catalogTestNodes{nodes: nodes},

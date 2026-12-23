@@ -72,6 +72,10 @@ func newDeviceMgmtRouter(t *testing.T, middlewares ...gin.HandlerFunc) (*gin.Eng
 		&gbmodels.GbChannelMount{},
 		&gbmodels.GbAnomalyRecord{},
 		&gbmodels.GbChannel{},
+		&gbmodels.GbRecordingPlan{},
+		&gbmodels.GbRecordingPlanBinding{},
+		&gbmodels.GbRecordingPlanChannelState{},
+		&gbmodels.GbRecordingRetiredChannelRetention{},
 		&gbmodels.GbDevice{},
 		&gbmodels.GbMobilePositionLatest{},
 		// 轨迹查询读的是历史表，中心点配置存 sys_param —— 两者都要建，否则新接口的测试全是 "no such table"。

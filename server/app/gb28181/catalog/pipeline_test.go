@@ -53,6 +53,10 @@ func newPipelineTestDB(t *testing.T) *gorm.DB {
 		&gbmodels.GbChannelMount{},
 		&gbmodels.GbAnomalyRecord{},
 		&gbmodels.GbChannel{},
+		&gbmodels.GbRecordingPlan{},
+		&gbmodels.GbRecordingPlanBinding{},
+		&gbmodels.GbRecordingPlanChannelState{},
+		&gbmodels.GbRecordingRetiredChannelRetention{},
 		&gbmodels.GbDevice{},
 		&gbmodels.GbAlarmBinding{},
 		&authoritytx.Gate{},
@@ -72,6 +76,49 @@ func TestPipeline_IngestRequiresOwnerDept(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, catalog.ErrOwnerDeptRequired))
+}
+
+func TestCatalogWithdrawalAndPermanentDeletionHandleRecordingBindings(t *testing.T) {
+	db := newPipelineTestDB(t)
+	ctx := context.Background()
+	p := catalog.New(db)
+	sender := catalog.Sender{OwnerDeptID: 10, SourceDeviceID: "37011200001170000001"}
+	require.NoError(t, db.Create(&gbmodels.GbDevice{DeviceID: sender.SourceDeviceID, OwnerDeptID: 10}).Error)
+	item := catalog.CatalogItem{DeviceID: "37011200001320000001", ParentID: sender.SourceDeviceID, CivilCode: "370112", Name: "channel"}
+	require.NoError(t, p.Ingest(ctx, sender, []catalog.CatalogItem{item}))
+	var channel gbmodels.GbChannel
+	require.NoError(t, db.First(&channel).Error)
+	plan := gbmodels.GbRecordingPlan{Name: "全天", OwnerDeptID: 10, RetentionDays: 30}
+	require.NoError(t, db.Create(&plan).Error)
+	binding := gbmodels.GbRecordingPlanBinding{PlanID: plan.ID, ChannelID: channel.ID, OwnerDeptID: 10, AssignedAt: time.Now()}
+	require.NoError(t, db.Create(&binding).Error)
+	require.NoError(t, db.Create(&gbmodels.GbRecordingPlanChannelState{
+		ChannelID: channel.ID, PlanID: &plan.ID, ActualState: gbmodels.RecordingStateIdle, DesiredState: gbmodels.RecordingDesiredIdle,
+	}).Error)
+
+	withdrawn, err := p.IngestSnapshot(ctx, sender, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, withdrawn)
+	require.NoError(t, db.First(&binding, binding.ID).Error)
+	require.NoError(t, p.IngestDelta(ctx, sender, "ADD", item))
+	var restored gbmodels.GbChannel
+	require.NoError(t, db.Where("channel_id = ?", item.DeviceID).First(&restored).Error)
+	require.Equal(t, channel.ID, restored.ID)
+
+	require.NoError(t, db.Exec(`CREATE TRIGGER fail_unbind BEFORE DELETE ON gb_recording_plan_binding
+		BEGIN SELECT RAISE(ABORT, 'binding cleanup rejected'); END`).Error)
+	err = p.IngestDelta(ctx, sender, "DEL", catalog.CatalogItem{DeviceID: item.DeviceID})
+	require.ErrorContains(t, err, "binding cleanup rejected")
+	require.NoError(t, db.First(&binding, binding.ID).Error)
+	require.NoError(t, db.First(&restored, channel.ID).Error)
+	require.NoError(t, db.Exec("DROP TRIGGER fail_unbind").Error)
+
+	require.NoError(t, p.IngestDelta(ctx, sender, "DEL", catalog.CatalogItem{DeviceID: item.DeviceID}))
+	require.ErrorIs(t, db.First(&binding, binding.ID).Error, gorm.ErrRecordNotFound)
+	require.ErrorIs(t, db.First(&gbmodels.GbRecordingPlanChannelState{}, channel.ID).Error, gorm.ErrRecordNotFound)
+	var retention gbmodels.GbRecordingRetiredChannelRetention
+	require.NoError(t, db.First(&retention, channel.ID).Error)
+	require.Equal(t, 30, retention.RetentionDays)
 }
 
 func TestPipeline_IngestWithOwnerDept(t *testing.T) {

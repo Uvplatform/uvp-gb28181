@@ -20,6 +20,43 @@ type Repository struct {
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
+func boundChannels(db *gorm.DB, ownerDeptID uint, scope func(*gorm.DB) *gorm.DB) *gorm.DB {
+	query := db.Table("gb_recording_plan_binding b").
+		Joins("JOIN gb_channel c ON c.id = b.channel_id AND c.deleted_at IS NULL").
+		Where("b.owner_dept_id = ?", ownerDeptID)
+	if scope != nil {
+		return query.Scopes(scope)
+	}
+	return query.Where("c.owner_dept_id = ?", ownerDeptID)
+}
+
+// RetireChannels runs in the same authority transaction as permanent channel removal.
+func RetireChannels(tx *gorm.DB, channelIDs []uint) error {
+	for start := 0; start < len(channelIDs); start += 500 {
+		ids := channelIDs[start:min(start+500, len(channelIDs))]
+		if err := tx.Exec(`INSERT INTO gb_recording_retired_channel_retention (channel_id, retention_days)
+			SELECT b.channel_id, p.retention_days FROM gb_recording_plan_binding b
+			JOIN gb_recording_plan p ON p.id = b.plan_id
+			WHERE b.channel_id IN ? AND p.deleted_at IS NULL AND p.retention_days > 0
+			AND NOT EXISTS (SELECT 1 FROM gb_recording_retired_channel_retention r WHERE r.channel_id = b.channel_id)`, ids).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("channel_id IN ?", ids).Delete(&models.GbRecordingPlanBinding{}).Error; err != nil {
+			return err
+		}
+		// Leave a running or claimed state available to the engine for lease release.
+		if err := tx.Where("channel_id IN ? AND actual_state = ? AND (stream_id IS NULL OR stream_id = '') AND lease_until IS NULL", ids, models.RecordingStateIdle).
+			Delete(&models.GbRecordingPlanChannelState{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&models.GbRecordingPlanChannelState{}).Where("channel_id IN ?", ids).
+			Update("reconcile_at", time.Now()).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *Repository) CreatePlan(ctx context.Context, plan *models.GbRecordingPlan, periods []models.GbRecordingPlanPeriod) error {
 	desiredStatus := plan.Status
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

@@ -1,7 +1,7 @@
 -- UVP-GB28181 MySQL 8.0 release initialization script
 -- Generated from the development schema (8.0.46) by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: recording_plan_retention_days_2026_12_16
+-- Schema fingerprint: recording_plan_retired_channels_2026_12_22
 -- Contains production table structures and release baseline data only.
 -- Excludes demo content and all environment-specific device, media-node,
 -- SIP, cascade, alarm, trace, and operation data.
@@ -1650,6 +1650,14 @@ CREATE TABLE `gb_recording_reconcile_state` (
   `updated_at` datetime NOT NULL,
   PRIMARY KEY (`node_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='云端录像节点最新对账状态';
+
+-- Table structure for `gb_recording_retired_channel_retention`
+DROP TABLE IF EXISTS `gb_recording_retired_channel_retention`;
+CREATE TABLE `gb_recording_retired_channel_retention` (
+  `channel_id` bigint unsigned NOT NULL,
+  `retention_days` int NOT NULL,
+  PRIMARY KEY (`channel_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='已删除通道的录像保存天数';
 
 -- Table structure for `gb_recording_session`
 DROP TABLE IF EXISTS `gb_recording_session`;

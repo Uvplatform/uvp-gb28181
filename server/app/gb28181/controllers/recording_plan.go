@@ -45,7 +45,8 @@ func (c *RecordingPlanController) Page(ctx *gin.Context) {
 		value := false
 		enabled = &value
 	}
-	rows, total, err := recordingplan.NewService(c.dbFunc()).PageSummaries(ctx.Request.Context(), deptID, ctx.Query("keyword"), enabled, page, pageSize)
+	rows, total, err := recordingplan.NewService(c.dbFunc()).WithVisibleScope(c.planChannelScope(ctx)).
+		PageSummaries(ctx.Request.Context(), deptID, ctx.Query("keyword"), enabled, page, pageSize)
 	if err != nil {
 		c.respondError(ctx, err)
 		return
@@ -167,6 +168,10 @@ func (c *RecordingPlanController) assignmentService(ctx *gin.Context, deviceColu
 		WithVisibleScope(datascope.VisibilityScope(ctx, "owner_dept_id", deviceColumn))
 }
 
+func (c *RecordingPlanController) planChannelScope(ctx *gin.Context) func(*gorm.DB) *gorm.DB {
+	return datascope.VisibilityScopeWithDB(ctx, c.dbFunc(), "c.owner_dept_id", "c.device_id")
+}
+
 func (c *RecordingPlanController) SearchDevices(ctx *gin.Context) {
 	deptID, _, planID, ok := c.assignmentIdentity(ctx)
 	if !ok {
@@ -245,7 +250,8 @@ func (c *RecordingPlanController) SetChannelMode(ctx *gin.Context) {
 		return
 	}
 	var input struct {
-		Mode string `json:"mode"`
+		Mode   string `json:"mode"`
+		PlanID uint64 `json:"planId"`
 	}
 	if err := ctx.ShouldBindJSON(&input); err != nil {
 		c.failure(ctx, http.StatusBadRequest, "录像模式不合法")
@@ -254,7 +260,17 @@ func (c *RecordingPlanController) SetChannelMode(ctx *gin.Context) {
 	// ⛔ 必须与候选列表/分配注入同一套可见性：共享可见或超管白名单的通道
 	// 在列表里能选，切模式（含「从计划移除」= mode:off）却按归属部门拦会失败。
 	// 注意 SetChannelMode 的归属兜底仍用 deptID，仅 visibleScope 缺失时生效。
-	if err := c.assignmentService(ctx, "device_id").SetMode(ctx.Request.Context(), deptID, uint(channelID64), input.Mode); err != nil {
+	service := c.assignmentService(ctx, "device_id")
+	if input.PlanID != 0 {
+		if input.Mode != "off" {
+			c.respondError(ctx, recordingplan.ErrChannelModeInvalid)
+			return
+		}
+		err = service.RemoveChannel(ctx.Request.Context(), deptID, uint(channelID64), input.PlanID)
+	} else {
+		err = service.SetMode(ctx.Request.Context(), deptID, uint(channelID64), input.Mode)
+	}
+	if err != nil {
 		c.respondError(ctx, err)
 		return
 	}
@@ -280,10 +296,12 @@ func (c *RecordingPlanController) PlanChannels(ctx *gin.Context) {
 		value := false
 		online = &value
 	}
-	result, err := recordingplan.NewDiagnosticService(c.dbFunc()).PagePlanChannels(ctx.Request.Context(), deptID, planID, recordingplan.ChannelStatusQuery{
-		Keyword: ctx.Query("keyword"), DeviceID: ctx.Query("deviceId"), ActualState: ctx.Query("actualState"),
-		ReasonCode: ctx.Query("reasonCode"), Online: online, Page: page, PageSize: pageSize,
-	})
+	result, err := recordingplan.NewDiagnosticService(c.dbFunc()).WithVisibleScope(c.planChannelScope(ctx)).
+		PagePlanChannels(ctx.Request.Context(), deptID, planID, recordingplan.ChannelStatusQuery{
+			IncludeWithdrawn: ctx.Query("view") == "assigned",
+			Keyword:          ctx.Query("keyword"), DeviceID: ctx.Query("deviceId"), ActualState: ctx.Query("actualState"),
+			ReasonCode: ctx.Query("reasonCode"), Online: online, Page: page, PageSize: pageSize,
+		})
 	if err != nil {
 		c.respondError(ctx, err)
 		return
@@ -301,7 +319,8 @@ func (c *RecordingPlanController) ChannelTimeline(ctx *gin.Context) {
 		return
 	}
 	page, pageSize := pagination(ctx)
-	result, err := recordingplan.NewDiagnosticService(c.dbFunc()).Timeline(ctx.Request.Context(), deptID, channelID, page, pageSize)
+	result, err := recordingplan.NewDiagnosticService(c.dbFunc()).WithVisibleScope(c.planChannelScope(ctx)).
+		Timeline(ctx.Request.Context(), deptID, channelID, page, pageSize)
 	if err != nil {
 		c.respondError(ctx, err)
 		return
@@ -318,7 +337,8 @@ func (c *RecordingPlanController) DiagnoseChannel(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := recordingplan.NewDiagnosticService(c.dbFunc()).DiagnoseChannel(ctx.Request.Context(), deptID, channelID)
+	result, err := recordingplan.NewDiagnosticService(c.dbFunc()).WithVisibleScope(c.planChannelScope(ctx)).
+		DiagnoseChannel(ctx.Request.Context(), deptID, channelID)
 	if err != nil {
 		c.respondError(ctx, err)
 		return

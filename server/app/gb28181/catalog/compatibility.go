@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan"
 	"uvplatform.com/uvp-gb28181/app/gb28181/videoshare"
 )
 
@@ -184,6 +185,9 @@ func reconcileCatalogIdentity(tx *gorm.DB, sender Sender, it CatalogItem, cls Cl
 				return err
 			}
 			if err := tx.Delete(&ch).Error; err != nil {
+				return err
+			}
+			if err := recordingplan.RetireChannels(tx, []uint{ch.ID}); err != nil {
 				return err
 			}
 		}

@@ -25,7 +25,7 @@ func NewGormRepo(db *gorm.DB) *GormRepo {
 func (r *GormRepo) GetChannel(ctx context.Context, channelID uint) (*models.GbChannel, error) {
 	var channel models.GbChannel
 	result := r.db.WithContext(ctx).Unscoped().First(&channel, channelID)
-	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+	if errors.Is(result.Error, gorm.ErrRecordNotFound) || (result.Error == nil && result.RowsAffected == 0) {
 		return nil, ErrChannelNotFound
 	}
 	if result.Error != nil {
@@ -140,7 +140,7 @@ func (r *GormRepo) FindSessionByMedia(ctx context.Context, nodeID int64, vhost, 
 	result := r.db.WithContext(ctx).
 		Where("node_id = ? AND vhost = ? AND app = ? AND stream = ?", nodeID, vhost, appName, stream).
 		First(&session)
-	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+	if errors.Is(result.Error, gorm.ErrRecordNotFound) || (result.Error == nil && result.RowsAffected == 0) {
 		return nil, nil
 	}
 	if result.Error != nil {
@@ -194,8 +194,16 @@ func (r *GormRepo) MarkSessionStopped(ctx context.Context, sessionID uint64, mes
 // 只说明这次请求没有得到确认，媒体服务器可能仍在录像，必须让周期对账继续重试。
 // 用错误前缀区分两类 failed，避免把已确认起录失败的会话重新捞回对账。
 func (r *GormRepo) ListUnfinishedSessions(ctx context.Context) ([]models.GbRecordingSession, error) {
+	return listUnfinishedSessions(r.db.WithContext(ctx))
+}
+
+func (r *GormRepo) ListUnfinishedChannelSessions(ctx context.Context, channelID uint) ([]models.GbRecordingSession, error) {
+	return listUnfinishedSessions(r.db.WithContext(ctx).Where("channel_id = ?", channelID))
+}
+
+func listUnfinishedSessions(db *gorm.DB) ([]models.GbRecordingSession, error) {
 	var sessions []models.GbRecordingSession
-	err := r.db.WithContext(ctx).
+	err := db.
 		Where("state <> ? AND (state <> ? OR last_error LIKE ?)",
 			models.RecordingSessionStateStopped,
 			models.RecordingSessionStateFailed,

@@ -1330,6 +1330,11 @@ CREATE TABLE IF NOT EXISTS "gb_recording_reconcile_state" (
   "updated_at" DATETIME NOT NULL,
   PRIMARY KEY ("node_id")
 );
+CREATE TABLE IF NOT EXISTS "gb_recording_retired_channel_retention" (
+  "channel_id" INTEGER NOT NULL CHECK ("channel_id" IS NULL OR (typeof("channel_id") = 'integer' AND "channel_id" >= 0)),
+  "retention_days" INTEGER NOT NULL CHECK ("retention_days" IS NULL OR typeof("retention_days") = 'integer'),
+  PRIMARY KEY ("channel_id")
+);
 CREATE TABLE IF NOT EXISTS "gb_recording_session" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
   "channel_id" INTEGER NOT NULL CHECK ("channel_id" IS NULL OR (typeof("channel_id") = 'integer' AND "channel_id" >= 0)),

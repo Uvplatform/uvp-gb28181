@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -96,6 +97,46 @@ func TestBeginPlaybackStartsEnabledRecording(t *testing.T) {
 	session, err := repo.FindLatestSessionByChannel(context.Background(), channel.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.RecordingSessionStateRecording, session.State)
+}
+
+func TestRecordingPlanRetirementRetriesRecorderStopForDeletedChannel(t *testing.T) {
+	ctx := context.Background()
+	repo, channel := seedRecordingChannel(t, true)
+	require.NoError(t, repo.db.AutoMigrate(&models.GbRecordingPlanChannelState{}))
+	client := &fakeRecorderClient{recording: true, stopErr: errors.New("node temporarily unavailable")}
+	service := newRecordingService(repo, client, fakeLocation{}, fakeRegistry{item: &node.Node{ID: 2}})
+	now := time.Now()
+	orchestrator := recordingplan.NewOrchestrator(nil, service, nil, nil)
+	engine := recordingplan.NewEngine(repo.db, orchestrator, recordingplan.EngineOptions{Now: func() time.Time { return now }})
+	session := &models.GbRecordingSession{
+		ChannelID: channel.ID, DeviceID: channel.DeviceID, NodeID: 2,
+		VHost: models.DefaultRecordingVHost, App: models.DefaultRecordingApp, Stream: "old-stream",
+		State: models.RecordingSessionStateRecording,
+	}
+	require.NoError(t, repo.UpsertSession(ctx, session))
+	require.NoError(t, repo.db.Create(&models.GbRecordingPlanChannelState{
+		ChannelID: channel.ID, ActualState: models.RecordingStateRecording, StreamID: session.Stream, ReconcileAt: now,
+	}).Error)
+	require.NoError(t, repo.db.Unscoped().Delete(channel).Error)
+
+	require.ErrorIs(t, engine.Dispatch(ctx), client.stopErr)
+	current, err := repo.FindSessionByID(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.RecordingSessionStateRecording, current.State)
+
+	client.stopErr = nil
+	require.NoError(t, engine.Dispatch(ctx))
+	require.EqualValues(t, 1, client.stopCalls.Load())
+	now = now.Add(time.Minute)
+	require.NoError(t, engine.Dispatch(ctx))
+	require.NoError(t, engine.Dispatch(ctx))
+	require.EqualValues(t, 2, client.stopCalls.Load())
+	current, err = repo.FindSessionByID(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.RecordingSessionStateStopped, current.State)
+	var stateCount int64
+	require.NoError(t, repo.db.Model(&models.GbRecordingPlanChannelState{}).Where("channel_id = ?", channel.ID).Count(&stateCount).Error)
+	require.Zero(t, stateCount)
 }
 
 func TestCatalogWithdrawalStopsRecordingAndPreservesDesiredSetting(t *testing.T) {

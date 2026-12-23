@@ -1,7 +1,7 @@
 -- UVP-GB28181 SQL Server release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: recording_plan_retention_days_2026_12_16
+-- Schema fingerprint: recording_plan_retired_channels_2026_12_22
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -1870,6 +1870,16 @@ BEGIN
     [last_error] NVARCHAR(500) NOT NULL DEFAULT N'',
     [updated_at] DATETIME2(3) NOT NULL,
     PRIMARY KEY ([node_id])
+  );
+END;
+
+IF OBJECT_ID(N'gb_recording_retired_channel_retention', N'U') IS NOT NULL DROP TABLE [gb_recording_retired_channel_retention];
+IF OBJECT_ID(N'gb_recording_retired_channel_retention', N'U') IS NULL
+BEGIN
+  CREATE TABLE [gb_recording_retired_channel_retention] (
+    [channel_id] BIGINT NOT NULL,
+    [retention_days] INT NOT NULL,
+    PRIMARY KEY ([channel_id])
   );
 END;
 

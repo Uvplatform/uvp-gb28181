@@ -48,25 +48,35 @@ func loadStatements(t *testing.T) []string {
 //	更新本用例，而不是让它悄悄漂移。
 //
 // ⚠️ 2026-10-19 对齐：基线在 b8051d62（菜单排序/图标去重）里重新生成过
+//
 //	（manifest.json 的 tables 已经是 114），而本用例当时没跟着改 ⇒ 一直是红的。
 //	以后核对的捷径：`jq .tables manifest.json` 必须等于这里的建表数。
 //
 // ⚠️ 2026-10-25 再次对齐：期间又进了两张表（manifest 已 116），指数涨到 326，
+//
 //	本用例仍停在 114/315 ⇒ 又是红的。同日 gb_talk_session 补了 3 个 openapi 列
 //	和 idx_talk_session_openapi_idempotency，索引 326 → 327。
 //	**这次的教训**：改了 schema 就要顺手跑本用例，否则 golden 数字会一直落后。
+//
 // ⚠️ 2026-11-03 再次对齐：基线追平活库 —— gb_cascade_alarm_delivery 入基线
+//
 //	（117 表），gb_device 补上报字符集三列（reported_charset / wire_charset /
 //	reported_charset_at）。索引 327 → 331。
+//
 // ⚠️ 2026-11-21 索引重名消解：重名索引在生成阶段加 `<表名>__` 前缀（见
+//
 //	generate.py 的 dedupe_index_names），原先被 SQLite 静默跳过的 9 条全部
 //	真正建出；同时删掉 sys_job_results 的死索引 idx_created_at（IR 已移除）。
 //	331 → 339，`dupes` 由 9 变 0。
+//
 // ⚠️ 2026-11-21 同批还做了基线追平：sqlite 基线落后 MySQL 一个月，重生成后
+//
 //	补上 gb_device.device_type 列、图像库两个按钮权限（140620/140621）、
 //	「一键清理」(140619)、批量下载接口(686)与 sys_openapi_security_state 初始行。
 //	种子语句 38 → 39（多出来的是 sys_openapi_security_state 的初始行）。
+//
 // ⚠️ 2026-12-17 1.2.1 基线对齐：重生成 SQLite 基线追平 MySQL 全量脚本 ——
+//
 //	报警/语音通道并入 gb_channel（删 gb_alarm_resource / gb_alarm_resource_parent
 //	两张表及 10 个索引，gb_channel 加 channel_type、gb_alarm_binding 改为
 //	alarm_channel_id），gb_recording_plan 加 retention_days。索引 339 → 336
@@ -81,8 +91,8 @@ func TestBaselineGoldenCounts(t *testing.T) {
 			counts[phases[i]]++
 		}
 	}
-	if got := counts[phaseTable]; got != 117 {
-		t.Errorf("建表语句数 = %d，期望 117", got)
+	if got := counts[phaseTable]; got != 118 {
+		t.Errorf("建表语句数 = %d，期望 118", got)
 	}
 	if got := counts[phaseIndex]; got != 336 {
 		t.Errorf("能真正建出的索引数 = %d，期望 336", got)

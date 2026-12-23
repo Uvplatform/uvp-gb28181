@@ -162,6 +162,23 @@ func (o *Orchestrator) Stop(ctx context.Context, channelID uint) error {
 	return o.forget(channelID, current)
 }
 
+func (o *Orchestrator) Retire(ctx context.Context, channelID uint) error {
+	unlock := o.lockChannel(channelID)
+	defer unlock()
+
+	if recorder, ok := o.recording.(interface {
+		ReconcileChannel(context.Context, uint) error
+	}); ok {
+		if err := recorder.ReconcileChannel(ctx, channelID); err != nil {
+			return err
+		}
+	}
+	if current, ok := o.current(channelID); ok {
+		return o.forget(channelID, current)
+	}
+	return nil
+}
+
 func (o *Orchestrator) isCurrent(result *play.Result) bool {
 	provider, ok := o.stopper.(LiveCurrentProvider)
 	if !ok {

@@ -12,6 +12,7 @@ import (
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan/schedule"
+	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
 
 type DomainError struct {
@@ -71,11 +72,17 @@ type PlanSummary struct {
 }
 
 type Service struct {
-	db  *gorm.DB
-	now func() time.Time
+	db           *gorm.DB
+	now          func() time.Time
+	visibleScope func(*gorm.DB) *gorm.DB
 }
 
 func NewService(db *gorm.DB) *Service { return &Service{db: db, now: time.Now} }
+
+func (s *Service) WithVisibleScope(scope func(*gorm.DB) *gorm.DB) *Service {
+	s.visibleScope = scope
+	return s
+}
 
 func (s *Service) Create(ctx context.Context, ownerDeptID, actorID uint, input PlanInput) (*PlanDetail, error) {
 	name, periods, retention, err := validatePlanInput(input)
@@ -153,22 +160,33 @@ func (s *Service) PageSummaries(ctx context.Context, ownerDeptID uint, keyword s
 		RetentionDays int
 		Status        int8
 		Version       uint64
-		ChannelCount  int64
 		UpdatedAt     time.Time
 	}
 	err := query.Select(`gb_recording_plan.id, gb_recording_plan.name, gb_recording_plan.description,
-		gb_recording_plan.retention_days, gb_recording_plan.status, gb_recording_plan.version, gb_recording_plan.updated_at,
-		(SELECT COUNT(*) FROM gb_recording_plan_binding b WHERE b.plan_id = gb_recording_plan.id) AS channel_count`).
+		gb_recording_plan.retention_days, gb_recording_plan.status, gb_recording_plan.version, gb_recording_plan.updated_at`).
 		Order("gb_recording_plan.id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Scan(&rows).Error
 	if err != nil {
 		return nil, 0, err
 	}
 	result := make([]PlanSummary, 0, len(rows))
 	periodByPlan := make(map[uint64][]schedule.Period, len(rows))
+	channelCountByPlan := make(map[uint64]int64, len(rows))
 	if len(rows) > 0 {
 		ids := make([]uint64, 0, len(rows))
 		for _, row := range rows {
 			ids = append(ids, row.ID)
+		}
+		var counts []struct {
+			PlanID uint64
+			Total  int64
+		}
+		if err := boundChannels(s.db.WithContext(ctx), ownerDeptID, s.visibleScope).
+			Where("b.plan_id IN ?", ids).Select("b.plan_id, COUNT(*) AS total").
+			Group("b.plan_id").Scan(&counts).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, count := range counts {
+			channelCountByPlan[count.PlanID] = count.Total
 		}
 		var periodRows []models.GbRecordingPlanPeriod
 		if err := s.db.WithContext(ctx).Where("plan_id IN ?", ids).Order("weekday, start_slot, id").Find(&periodRows).Error; err != nil {
@@ -179,7 +197,7 @@ func (s *Service) PageSummaries(ctx context.Context, ownerDeptID uint, keyword s
 		}
 	}
 	for _, row := range rows {
-		result = append(result, PlanSummary{ID: row.ID, Name: row.Name, Description: row.Description, Enabled: row.Status == 1, RetentionDays: row.RetentionDays, Version: row.Version, ChannelCount: row.ChannelCount, Periods: periodByPlan[row.ID], UpdatedAt: row.UpdatedAt})
+		result = append(result, PlanSummary{ID: row.ID, Name: row.Name, Description: row.Description, Enabled: row.Status == 1, RetentionDays: row.RetentionDays, Version: row.Version, ChannelCount: channelCountByPlan[row.ID], Periods: periodByPlan[row.ID], UpdatedAt: row.UpdatedAt})
 	}
 	return result, total, nil
 }
@@ -254,6 +272,9 @@ func (s *Service) SetEnabled(ctx context.Context, ownerDeptID, actorID uint, pla
 
 func (s *Service) Delete(ctx context.Context, ownerDeptID uint, planID uint64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := authoritytx.Acquire(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := findPlan(tx.Clauses(clause.Locking{Strength: "UPDATE"}), ownerDeptID, planID); err != nil {
 			return err
 		}

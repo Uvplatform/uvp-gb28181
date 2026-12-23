@@ -1,7 +1,7 @@
 -- UVP-GB28181 达梦 DM8 release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: recording_plan_retention_days_2026_12_16
+-- Schema fingerprint: recording_plan_retired_channels_2026_12_22
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -1751,6 +1751,14 @@ CREATE TABLE "gb_recording_reconcile_state" (
   PRIMARY KEY ("node_id")
 );
 COMMENT ON TABLE "gb_recording_reconcile_state" IS '云端录像节点最新对账状态';
+
+DROP TABLE IF EXISTS "gb_recording_retired_channel_retention";
+CREATE TABLE "gb_recording_retired_channel_retention" (
+  "channel_id" BIGINT NOT NULL,
+  "retention_days" INT NOT NULL,
+  PRIMARY KEY ("channel_id")
+);
+COMMENT ON TABLE "gb_recording_retired_channel_retention" IS '已删除通道的录像保存天数';
 
 DROP TABLE IF EXISTS "gb_recording_session";
 CREATE TABLE "gb_recording_session" (

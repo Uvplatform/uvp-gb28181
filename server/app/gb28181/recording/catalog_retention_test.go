@@ -79,7 +79,7 @@ func TestCatalogServiceUsesLiveRetentionDays(t *testing.T) {
 // 计划已删除 / 推流接入（channel_id=0）都回落全局默认值。
 func TestCatalogServicePrefersPlanRetentionDays(t *testing.T) {
 	db := newCatalogServiceDB(t)
-	require.NoError(t, db.AutoMigrate(&models.GbRecordingPlan{}, &models.GbRecordingPlanBinding{}))
+	require.NoError(t, db.AutoMigrate(&models.GbRecordingPlan{}, &models.GbRecordingPlanBinding{}, &models.GbRecordingRetiredChannelRetention{}))
 	start := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
 	planned := catalogFile(301, 10, 1, start, "planned.mp4") // ChannelID=301
 	fallback := catalogFile(302, 10, 1, start, "fallback.mp4")
@@ -136,4 +136,13 @@ func TestCatalogServicePrefersPlanRetentionDays(t *testing.T) {
 	detail, err = service.FileDetail(context.Background(), 7, 301)
 	require.NoError(t, err)
 	require.Equal(t, 7, detail.RetentionDays)
+
+	// 删除通道时归档的计划覆盖值用于历史文件和后续保留期扫描。
+	require.NoError(t, db.Create(&models.GbRecordingRetiredChannelRetention{ChannelID: 301, RetentionDays: 30}).Error)
+	detail, err = service.FileDetail(context.Background(), 7, 301)
+	require.NoError(t, err)
+	require.Equal(t, 30, detail.RetentionDays)
+	minimum, err := NewGormRepo(db).MinChannelRetentionDays(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 30, minimum)
 }

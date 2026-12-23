@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
 
 func newRepositoryTestDB(t *testing.T) *gorm.DB {
@@ -21,7 +22,9 @@ func newRepositoryTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.AutoMigrate(
 		&models.GbRecordingPlan{}, &models.GbRecordingPlanPeriod{}, &models.GbRecordingPlanBinding{},
 		&models.GbRecordingPlanChannelState{}, &models.GbRecordingPlanExecution{}, &models.GbRecordingPlanGap{},
+		&models.GbChannel{}, &models.GbRecordingRetiredChannelRetention{}, &authoritytx.Gate{},
 	))
+	require.NoError(t, db.Create(&authoritytx.Gate{ID: 1}).Error)
 	raw, err := db.DB()
 	require.NoError(t, err)
 	raw.SetMaxOpenConns(4)

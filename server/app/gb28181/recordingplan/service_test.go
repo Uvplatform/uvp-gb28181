@@ -100,6 +100,7 @@ func TestServicePageSummariesFiltersStatusAndCountsBindings(t *testing.T) {
 	require.NoError(t, err)
 	_, err = service.Create(context.Background(), 1, 1, PlanInput{Name: "停用计划", Enabled: false})
 	require.NoError(t, err)
+	require.NoError(t, db.Create(&models.GbChannel{ID: 9, DeviceID: "D1", ChannelID: "C1", OwnerDeptID: 1}).Error)
 	require.NoError(t, db.Create(&models.GbRecordingPlanBinding{PlanID: enabled.ID, ChannelID: 9, OwnerDeptID: 1, AssignedAt: time.Now()}).Error)
 	filter := true
 	rows, total, err := service.PageSummaries(context.Background(), 1, "计划", &filter, 1, 500)

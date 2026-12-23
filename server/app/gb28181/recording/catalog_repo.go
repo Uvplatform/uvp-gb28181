@@ -169,6 +169,14 @@ func (r *GormRepo) MinChannelRetentionDays(ctx context.Context) (int, error) {
 		Select("MIN(retention_days)").Scan(&minDays).Error; err != nil {
 		return 0, err
 	}
+	var retiredMin *int
+	if err := r.db.WithContext(ctx).Model(&models.GbRecordingRetiredChannelRetention{}).
+		Select("MIN(retention_days)").Scan(&retiredMin).Error; err != nil {
+		return 0, err
+	}
+	if retiredMin != nil && (minDays == nil || *retiredMin < *minDays) {
+		minDays = retiredMin
+	}
 	if minDays == nil || *minDays <= 0 {
 		return 0, nil
 	}

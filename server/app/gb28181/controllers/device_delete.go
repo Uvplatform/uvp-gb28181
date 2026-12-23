@@ -11,6 +11,7 @@ import (
 
 	gbcascaderepo "uvplatform.com/uvp-gb28181/app/gb28181/cascade/repository"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan"
 	"uvplatform.com/uvp-gb28181/app/gb28181/videoshare"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 )
@@ -171,7 +172,7 @@ func (dc *DeviceMgmtController) deleteDeviceByID(c *gin.Context, db *gorm.DB, id
 		// 2. 查该设备下所有通道 ID(通过国标 device_id 关联,dept-scoped)
 		var channelIDs []uint
 		if err := tx.Unscoped().Model(&gbmodels.GbChannel{}).
-			Scopes(visibleScope(c)).
+			Scopes(ownerDeptScope(c)).
 			Where("device_id = ?", dev.DeviceID).
 			Pluck("id", &channelIDs).Error; err != nil {
 			return err
@@ -217,6 +218,9 @@ func (dc *DeviceMgmtController) deleteDeviceByID(c *gin.Context, db *gorm.DB, id
 			if err := tx.Unscoped().Scopes(ownerDeptScope(c)).
 				Where("id IN ?", channelIDs).
 				Delete(&gbmodels.GbChannel{}).Error; err != nil {
+				return err
+			}
+			if err := recordingplan.RetireChannels(tx, channelIDs); err != nil {
 				return err
 			}
 		}
@@ -338,6 +342,9 @@ func (dc *DeviceMgmtController) deleteChannelByID(c *gin.Context, db *gorm.DB, i
 		}
 
 		// 7. 回收该通道在各上级平台上的共享投影(同 deleteDeviceByID 第 11 步)
+		if err := recordingplan.RetireChannels(tx, []uint{ch.ID}); err != nil {
+			return err
+		}
 		retired, err := gbcascaderepo.RetireDeletedSources(tx, nil, []uint64{uint64(ch.ID)})
 		if err != nil {
 			return err

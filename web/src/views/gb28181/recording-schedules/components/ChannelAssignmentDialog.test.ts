@@ -252,7 +252,9 @@ describe("ChannelAssignmentDialog high fidelity workflow", () => {
     expect(assignedTable).toContain("移除");
     expect(assignedTable).toContain("uvp-table-action--delete");
     // 移除调用：显式 off（不是删录像、不是删通道）
-    expect(source).toContain('setRecordingPlanChannelMode(record.channelId, "off")');
+    expect(source).toContain('setRecordingPlanChannelMode(record.channelId, "off", Number(selectedPlan.value.id))');
+    expect(source).toContain('view: "assigned"');
+    expect(assignedTable).toContain("目录缺失");
     expect(source).toContain("已从该计划移除");
     // 移除后通知台账重读
     expect(source).toContain('emit("changed")');

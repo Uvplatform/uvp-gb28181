@@ -257,6 +257,9 @@ func (e *Engine) DeviceStatusChanged(ctx context.Context, deviceID string, onlin
 func (e *Engine) reconcile(ctx context.Context, state *models.GbRecordingPlanChannelState, now time.Time) error {
 	var channel models.GbChannel
 	result := e.db.WithContext(ctx).Unscoped().First(&channel, state.ChannelID)
+	if errors.Is(result.Error, gorm.ErrRecordNotFound) || (result.Error == nil && (result.RowsAffected == 0 || channel.DeletedAt != nil)) {
+		return e.retireChannel(ctx, state, now)
+	}
 	if result.Error != nil {
 		return result.Error
 	}
@@ -401,6 +404,21 @@ func (e *Engine) reconcile(ctx context.Context, state *models.GbRecordingPlanCha
 	}
 	_, err := e.repo.UpdateStateCAS(ctx, channel.ID, state.PlanVersion, state.StateVersion, updates)
 	return err
+}
+
+func (e *Engine) retireChannel(ctx context.Context, state *models.GbRecordingPlanChannelState, now time.Time) error {
+	if operator, ok := e.operator.(interface {
+		Retire(context.Context, uint) error
+	}); ok {
+		if err := operator.Retire(ctx, state.ChannelID); err != nil {
+			_, retryErr := e.repo.UpdateStateCAS(ctx, state.ChannelID, state.PlanVersion, state.StateVersion, map[string]any{
+				"reconcile_at": now.Add(time.Minute), "lease_owner": "", "lease_until": nil,
+			})
+			return errors.Join(err, retryErr)
+		}
+	}
+	return e.db.WithContext(ctx).Where("channel_id = ? AND state_version = ? AND lease_owner = ?",
+		state.ChannelID, state.StateVersion, state.LeaseOwner).Delete(&models.GbRecordingPlanChannelState{}).Error
 }
 
 func (e *Engine) acquireDevice(ctx context.Context, deviceID string) (func(), error) {

@@ -3,10 +3,10 @@
   "meta": {
     "source_database": "uvp_gb28181",
     "source_server_version": "8.0.46",
-    "live_table_count": 120,
-    "included_table_count": 117,
+    "live_table_count": 121,
+    "included_table_count": 118,
     "excluded_table_count": 20,
-    "schema_fingerprint": "recording_plan_retention_days_2026_12_16",
+    "schema_fingerprint": "recording_plan_retired_channels_2026_12_22",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -13342,6 +13342,41 @@
       "primary_key": [
         {
           "name": "node_id",
+          "prefix": null
+        }
+      ],
+      "uniques": [],
+      "indexes": [],
+      "foreign_keys": [],
+      "checks": [],
+      "seeded": false
+    },
+    {
+      "name": "gb_recording_retired_channel_retention",
+      "comment": "已删除通道的录像保存天数",
+      "columns": [
+        {
+          "name": "channel_id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "retention_days",
+          "type": "int",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        }
+      ],
+      "primary_key": [
+        {
+          "name": "channel_id",
           "prefix": null
         }
       ],

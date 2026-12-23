@@ -10,6 +10,7 @@ import (
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan/schedule"
+	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
 
 const (
@@ -78,8 +79,6 @@ type AssignmentService struct {
 	// 「列表能勾、点确认却 forbidden / 静默丢更新」的漂移。
 	// 为 nil 时（单元测试/内部调用）退化为「只看归属部门」。
 	visibleScope func(*gorm.DB) *gorm.DB
-	// fallbackDeptID 仅在 visibleScope == nil 时用作归属部门兜底。
-	fallbackDeptID uint
 }
 
 func NewAssignmentService(db *gorm.DB) *AssignmentService {
@@ -118,7 +117,7 @@ func (s *AssignmentService) visibleChannelsByDeviceCodes(ctx context.Context, co
 	if len(codes) == 0 {
 		return channels, nil
 	}
-	query := s.db.WithContext(ctx).Model(&models.GbChannel{}).Where("device_id IN ?", codes)
+	query := s.db.WithContext(ctx).Model(&models.GbChannel{}).Where("device_id IN ? AND deleted_at IS NULL", codes)
 	if err := s.scope(query).Order("id").Find(&channels).Error; err != nil {
 		return nil, err
 	}
@@ -200,7 +199,7 @@ func (s *AssignmentService) deviceChannelStats(ctx context.Context, rows []model
 		Bound    int64
 	}
 	var aggs []agg
-	if err := s.db.WithContext(ctx).Table("gb_channel AS c").Where("c.catalog_present = ?", true).
+	if err := s.db.WithContext(ctx).Table("gb_channel AS c").Where("c.catalog_present = ? AND c.deleted_at IS NULL", true).
 		Select("c.device_id AS device_id, COUNT(*) AS total, COUNT(b.channel_id) AS bound").
 		Joins("LEFT JOIN gb_recording_plan_binding b ON b.channel_id = c.id").
 		Where("c.device_id IN ?", codes).
@@ -221,7 +220,7 @@ func (s *AssignmentService) deviceChannelStats(ctx context.Context, rows []model
 
 func (s *AssignmentService) SearchChannels(ctx context.Context, ownerDeptID uint, keyword string, online *bool, page, pageSize int) (*AssignmentOptionPage, error) {
 	page, pageSize = normalizePage(page, pageSize)
-	query := s.db.WithContext(ctx).Model(&models.GbChannel{})
+	query := s.db.WithContext(ctx).Model(&models.GbChannel{}).Where("deleted_at IS NULL")
 	if s.visibleScope == nil {
 		query = query.Where("owner_dept_id = ?", ownerDeptID)
 	}
@@ -266,37 +265,41 @@ func (s *AssignmentService) SearchChannels(ctx context.Context, ownerDeptID uint
 }
 
 func (s *AssignmentService) Assign(ctx context.Context, ownerDeptID, actorID uint, planID uint64, selection AssignmentSelection) (*AssignmentResult, error) {
-	plan, err := findPlan(s.db.WithContext(ctx), ownerDeptID, planID)
-	if err != nil {
-		return nil, err
-	}
-	if plan.Status != 1 {
-		return nil, ErrPlanDisabled
-	}
 	if len(selection.IDs) == 0 || (selection.Type != SelectionByChannel && selection.Type != SelectionByDevice) {
 		return nil, ErrSelectionInvalid
 	}
-	// 兜底部门：未注入 visibleScope 时（单测/内部调用）沿用调用方传入的部门，
-	// 保持既有行为；注入后该值不参与可见性裁决。
-	s.fallbackDeptID = ownerDeptID
-	channelIDs, result, err := s.resolveSelection(ctx, ownerDeptID, selection)
-	if err != nil {
-		return nil, err
-	}
-	if len(channelIDs) == 0 {
-		return result, nil
-	}
-	periods, err := loadPeriods(s.db.WithContext(ctx), planID)
-	if err != nil {
-		return nil, err
-	}
-	evaluation := schedule.Evaluate(periods, s.now())
-	desired := models.RecordingDesiredIdle
-	if evaluation.Matched {
-		desired = models.RecordingDesiredRecording
-	}
-	now := s.now()
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var result *AssignmentResult
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := authoritytx.Acquire(ctx, tx); err != nil {
+			return err
+		}
+		plan, err := findPlan(tx.Clauses(clause.Locking{Strength: "UPDATE"}), ownerDeptID, planID)
+		if err != nil {
+			return err
+		}
+		if plan.Status != 1 {
+			return ErrPlanDisabled
+		}
+		assignment := *s
+		assignment.db = tx
+		channelIDs, selectionResult, err := assignment.resolveSelection(ctx, ownerDeptID, selection)
+		if err != nil {
+			return err
+		}
+		result = selectionResult
+		if len(channelIDs) == 0 {
+			return nil
+		}
+		periods, err := loadPeriods(tx, planID)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		evaluation := schedule.Evaluate(periods, now)
+		desired := models.RecordingDesiredIdle
+		if evaluation.Matched {
+			desired = models.RecordingDesiredRecording
+		}
 		for _, channelID := range channelIDs {
 			binding := models.GbRecordingPlanBinding{PlanID: planID, ChannelID: channelID, OwnerDeptID: ownerDeptID, AssignedBy: actorID, AssignedAt: now}
 			if err := tx.Create(&binding).Error; err != nil {
@@ -311,7 +314,7 @@ func (s *AssignmentService) Assign(ctx context.Context, ownerDeptID, actorID uin
 			// 通道的录像模式却没切成按计划」，极难察觉。
 			// 现在可见性已在 resolveSelection 阶段校验过，这里按主键更新即可。
 			// 且必须断言确实更新到行，否则同样静默。
-			result := tx.Model(&models.GbChannel{}).Where("id = ?", channelID).
+			result := tx.Model(&models.GbChannel{}).Where("id = ? AND deleted_at IS NULL AND catalog_present = ?", channelID, true).
 				Updates(map[string]any{"recording_mode": models.RecordingModeScheduled, "cloud_recording_enabled": evaluation.Matched})
 			if result.Error != nil {
 				return result.Error
@@ -330,26 +333,45 @@ func (s *AssignmentService) Assign(ctx context.Context, ownerDeptID, actorID uin
 				return err
 			}
 		}
+		result.AssignedCount = len(channelIDs)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	result.AssignedCount = len(channelIDs)
 	return result, nil
 }
 
 func (s *AssignmentService) SetMode(ctx context.Context, ownerDeptID, channelID uint, mode string) error {
+	return s.setMode(ctx, ownerDeptID, channelID, mode, 0)
+}
+
+func (s *AssignmentService) RemoveChannel(ctx context.Context, ownerDeptID, channelID uint, planID uint64) error {
+	return s.setMode(ctx, ownerDeptID, channelID, models.RecordingModeOff, planID)
+}
+
+func (s *AssignmentService) setMode(ctx context.Context, ownerDeptID, channelID uint, mode string, expectedPlanID uint64) error {
 	if mode != models.RecordingModeOff && mode != models.RecordingModeContinuous && mode != models.RecordingModeScheduled {
 		return ErrChannelModeInvalid
 	}
 	now := s.now()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := authoritytx.Acquire(ctx, tx); err != nil {
+			return err
+		}
+		if expectedPlanID != 0 {
+			if _, err := findPlan(tx.Clauses(clause.Locking{Strength: "UPDATE"}), ownerDeptID, expectedPlanID); err != nil {
+				return err
+			}
+		}
 		var channel models.GbChannel
 		// ⛔⛔ 这里原来是写死的 `owner_dept_id = ?`，与候选列表/分配共用可见性不一致：
 		// 「共享可见」或「超管白名单」的通道在列表里看得见、分配得进去，但要从计划里
 		// 移除（mode=off）时会被判「录像计划不存在」而失败。可见性裁决统一交给 scope。
-		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&models.GbChannel{}).Where("id = ?", channelID)
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&models.GbChannel{}).Where("id = ? AND deleted_at IS NULL", channelID)
+		if expectedPlanID != 0 {
+			query = query.Unscoped()
+		}
 		if s.visibleScope != nil {
 			query = s.scope(query)
 		} else {
@@ -386,8 +408,18 @@ func (s *AssignmentService) SetMode(ctx context.Context, ownerDeptID, channelID 
 			evaluation := schedule.Evaluate(periods, now)
 			desired = evaluation.Matched
 			planID, planVersion, nextTransition = &binding.PlanID, plan.Version, evaluation.NextTransition
-		} else if err := tx.Where("channel_id = ?", channelID).Delete(&models.GbRecordingPlanBinding{}).Error; err != nil {
-			return err
+		} else {
+			bindingQuery := tx.Where("channel_id = ?", channelID)
+			if expectedPlanID != 0 {
+				bindingQuery = bindingQuery.Where("plan_id = ? AND owner_dept_id = ?", expectedPlanID, ownerDeptID)
+			}
+			removed := bindingQuery.Delete(&models.GbRecordingPlanBinding{})
+			if removed.Error != nil {
+				return removed.Error
+			}
+			if expectedPlanID != 0 && removed.RowsAffected == 0 {
+				return ErrPlanNotFound
+			}
 		}
 		if err := tx.Model(&models.GbChannel{}).Where("id = ?", channelID).Updates(map[string]any{
 			"recording_mode": mode, "cloud_recording_enabled": desired,
@@ -438,12 +470,12 @@ func (s *AssignmentService) classifyChannels(ctx context.Context, ownerDeptID ui
 	// 绝不能再写 `channel.OwnerDeptID != ownerDeptID` —— 那只认归属部门，
 	// 会把「共享可见 / 超管白名单」可见的通道误判成 forbidden，
 	// 造成「列表里能勾、点确认却拒绝」的漂移。
-	visibleIDs, err := s.visibleChannelIDSet(ctx, requested)
+	visibleIDs, err := s.visibleChannelIDSet(ctx, ownerDeptID, requested)
 	if err != nil {
 		return nil, nil, err
 	}
 	var channels []models.GbChannel
-	if err := s.db.WithContext(ctx).Where("id IN ?", requested).Find(&channels).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("id IN ? AND deleted_at IS NULL", requested).Find(&channels).Error; err != nil {
 		return nil, nil, err
 	}
 	channelByID := make(map[uint]models.GbChannel, len(channels))
@@ -482,7 +514,7 @@ func (s *AssignmentService) classifyChannels(ctx context.Context, ownerDeptID ui
 
 // visibleChannelIDSet 返回给定通道中「当前操作者可见」的集合。
 // 未注入 visibleScope 时退化为「归属部门 == ownerDeptID」，保持旧行为。
-func (s *AssignmentService) visibleChannelIDSet(ctx context.Context, channelIDs []uint) (map[uint]bool, error) {
+func (s *AssignmentService) visibleChannelIDSet(ctx context.Context, ownerDeptID uint, channelIDs []uint) (map[uint]bool, error) {
 	visible := make(map[uint]bool, len(channelIDs))
 	if len(channelIDs) == 0 {
 		return visible, nil
@@ -490,7 +522,7 @@ func (s *AssignmentService) visibleChannelIDSet(ctx context.Context, channelIDs 
 	if s.visibleScope == nil {
 		var rows []models.GbChannel
 		query := s.db.WithContext(ctx).Model(&models.GbChannel{}).
-			Where("id IN ? AND owner_dept_id = ?", channelIDs, s.fallbackDeptID)
+			Where("id IN ? AND owner_dept_id = ? AND deleted_at IS NULL", channelIDs, ownerDeptID)
 		if err := query.Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -502,7 +534,7 @@ func (s *AssignmentService) visibleChannelIDSet(ctx context.Context, channelIDs 
 	// 注入 visibility 后不需要 ownerDeptID：范围完全由 datascope 裁决。
 	// 这里用「查得到即可见」，因此必须走 Model(&GbChannel{}) 让 scope 拼得上。
 	var rows []models.GbChannel
-	query := s.db.WithContext(ctx).Model(&models.GbChannel{}).Where("id IN ?", channelIDs)
+	query := s.db.WithContext(ctx).Model(&models.GbChannel{}).Where("id IN ? AND deleted_at IS NULL", channelIDs)
 	if err := s.scope(query).Find(&rows).Error; err != nil {
 		return nil, err
 	}

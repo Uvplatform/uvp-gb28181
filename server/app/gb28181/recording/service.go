@@ -25,6 +25,7 @@ type Repository interface {
 	FindLatestSessionByChannel(context.Context, uint) (*models.GbRecordingSession, error)
 	MarkSessionStopped(context.Context, uint64, string) error
 	ListUnfinishedSessions(context.Context) ([]models.GbRecordingSession, error)
+	ListUnfinishedChannelSessions(context.Context, uint) ([]models.GbRecordingSession, error)
 	InsertFile(context.Context, *models.GbRecordingFile) (bool, error)
 }
 
@@ -50,13 +51,14 @@ type Service struct {
 	registry NodeLookup
 	client   ClientFactory
 
-	locks *keyedLocker
+	locks      *keyedLocker[uint]
+	mediaLocks *keyedLocker[string]
 }
 
 func NewService(repo Repository, location LocationLookup, registry NodeLookup, client ClientFactory) *Service {
 	return &Service{
 		repo: repo, location: location, registry: registry, client: client,
-		locks: newKeyedLocker(),
+		locks: newKeyedLocker[uint](), mediaLocks: newKeyedLocker[string](),
 	}
 }
 
@@ -262,6 +264,9 @@ func (s *Service) ReconcileChannel(ctx context.Context, channelID uint) error {
 	defer unlock()
 
 	channel, err := s.repo.GetChannel(ctx, channelID)
+	if errors.Is(err, ErrChannelNotFound) || (err == nil && channel.DeletedAt != nil) {
+		return s.stopRetiredSessions(ctx, channelID)
+	}
 	if err != nil {
 		return err
 	}
@@ -278,6 +283,43 @@ func (s *Service) ReconcileChannel(ctx context.Context, channelID uint) error {
 	}
 	_, err = s.disableLocked(ctx, channel)
 	return err
+}
+
+func (s *Service) stopRetiredSessions(ctx context.Context, channelID uint) error {
+	sessions, err := s.repo.ListUnfinishedChannelSessions(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, session := range sessions {
+		result = errors.Join(result, s.stopRetiredSession(ctx, session))
+	}
+	return result
+}
+
+func (s *Service) stopRetiredSession(ctx context.Context, session models.GbRecordingSession) error {
+	unlock := s.mediaLocks.Lock(session.Stream)
+	defer unlock()
+
+	current, err := s.repo.FindSessionByMedia(ctx, session.NodeID, session.VHost, session.App, session.Stream)
+	if err != nil || current == nil || current.ChannelID != session.ChannelID || current.State == models.RecordingSessionStateStopped {
+		return err
+	}
+	mediaNode, ok := s.registry.Get(session.NodeID)
+	if !ok || mediaNode == nil {
+		return errors.New(nodeUnavailableMessage(session.NodeID))
+	}
+	client := s.client(mediaNode)
+	active, err := client.IsRecording(ctx, session.VHost, session.App, session.Stream)
+	if err != nil {
+		return err
+	}
+	if active {
+		if err := client.StopRecord(ctx, session.VHost, session.App, session.Stream); err != nil {
+			return err
+		}
+	}
+	return s.repo.MarkSessionStopped(ctx, session.ID, "")
 }
 
 func (s *Service) disableLocked(ctx context.Context, channel *models.GbChannel) (*models.GbChannel, error) {
@@ -337,6 +379,15 @@ func (s *Service) startRecordingLocked(ctx context.Context, channel *models.GbCh
 	mediaNode, ok := s.registry.Get(nodeID)
 	if !ok || mediaNode == nil {
 		return s.markWaiting(ctx, channel.ID, "node_unavailable", nodeUnavailableMessage(nodeID), nodeID, streamID)
+	}
+	unlock := s.mediaLocks.Lock(streamID)
+	defer unlock()
+	current, err := s.repo.GetChannel(ctx, channel.ID)
+	if err != nil {
+		return nil, err
+	}
+	if current.DeletedAt != nil || !bool(current.CatalogPresent) || !current.CloudRecordingEnabled {
+		return current, nil
 	}
 
 	now := time.Now()

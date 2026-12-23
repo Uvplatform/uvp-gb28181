@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"gorm.io/gorm"
+
+	"uvplatform.com/uvp-gb28181/app/gb28181/models"
 )
 
 // LookupChannelRetentionDays 按通道查找录像计划里单独设置的保存天数。
@@ -14,8 +16,7 @@ import (
 //     调用方回落到全局「云端录像默认保留天数」；
 //   - 计划停用但绑定仍在，保存天数同样生效，避免停用瞬间已录文件到期时间跳变。
 //
-// 台账按「通道当前绑定的计划」实时解析（不缓存）：计划改了保存天数，老文件
-// 立刻按新天数算到期时间，与全局配置「改完立即生效」的口径一致。
+// 在用通道实时读取当前计划。通道永久删除时归档当时的覆盖天数，供历史文件和迟到的索引使用。
 func LookupChannelRetentionDays(ctx context.Context, db *gorm.DB, channelIDs []uint) (map[uint]int, error) {
 	result := make(map[uint]int)
 	if db == nil || len(channelIDs) == 0 {
@@ -36,6 +37,15 @@ func LookupChannelRetentionDays(ctx context.Context, db *gorm.DB, channelIDs []u
 	}
 	for _, row := range rows {
 		result[row.ChannelID] = row.RetentionDays
+	}
+	var retired []models.GbRecordingRetiredChannelRetention
+	if err := db.WithContext(ctx).Where("channel_id IN ?", channelIDs).Find(&retired).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range retired {
+		if _, active := result[row.ChannelID]; !active {
+			result[row.ChannelID] = row.RetentionDays
+		}
 	}
 	return result, nil
 }

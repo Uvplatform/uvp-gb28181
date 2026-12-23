@@ -61,6 +61,7 @@ export interface PlanChannelStatus {
   deviceCode: string;
   deviceName: string;
   online: boolean;
+  catalogPresent?: boolean;
   recordingMode: "off" | "continuous" | "scheduled";
   desiredState: string;
   actualState: string;
@@ -114,11 +115,11 @@ export const assignRecordingPlan = (id: number, data: { type: "device" | "channe
  * ⭐ 「把通道从录像计划里移除」就复用这个接口：`mode = "off"` 时服务端会删掉计划绑定、
  * 清掉该通道的计划状态（见 AssignmentService.SetMode），无需新增移除专用路由。
  */
-export const setRecordingPlanChannelMode = (channelId: number, mode: "off" | "continuous" | "scheduled") =>
-  http.request<BaseResult<null>>("patch", baseUrlApi(`${path}/channels/${channelId}/recording-mode`), { data: { mode } });
+export const setRecordingPlanChannelMode = (channelId: number, mode: "off" | "continuous" | "scheduled", planId?: number) =>
+  http.request<BaseResult<null>>("patch", baseUrlApi(`${path}/channels/${channelId}/recording-mode`), { data: { mode, planId } });
 export const listRecordingPlanExecutionChannels = (
   id: number,
-  params: { keyword?: string; online?: string; actualState?: string; page: number; pageSize: number }
+  params: { keyword?: string; online?: string; actualState?: string; view?: "assigned"; page: number; pageSize: number }
 ) => http.request<BaseResult<PlanChannelPage>>("get", baseUrlApi(`${path}/${id}/channels`), { params });
 export const diagnoseRecordingPlanChannel = (channelId: number) =>
   http.request<BaseResult<Record<string, unknown>>>("get", baseUrlApi(`${path}/channels/${channelId}/diagnosis`));

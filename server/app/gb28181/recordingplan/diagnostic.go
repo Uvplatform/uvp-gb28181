@@ -14,13 +14,14 @@ import (
 const recordingFileGrace = 65 * time.Minute
 
 type ChannelStatusQuery struct {
-	Keyword     string
-	DeviceID    string
-	ActualState string
-	ReasonCode  string
-	Online      *bool
-	Page        int
-	PageSize    int
+	IncludeWithdrawn bool
+	Keyword          string
+	DeviceID         string
+	ActualState      string
+	ReasonCode       string
+	Online           *bool
+	Page             int
+	PageSize         int
 }
 
 type PlanChannelStatus struct {
@@ -30,6 +31,7 @@ type PlanChannelStatus struct {
 	DeviceCode     string     `json:"deviceCode"`
 	DeviceName     string     `json:"deviceName"`
 	Online         bool       `json:"online"`
+	CatalogPresent bool       `json:"catalogPresent"`
 	RecordingMode  string     `json:"recordingMode"`
 	DesiredState   string     `json:"desiredState"`
 	ActualState    string     `json:"actualState"`
@@ -137,12 +139,18 @@ type ChannelTimeline struct {
 }
 
 type DiagnosticService struct {
-	db  *gorm.DB
-	now func() time.Time
+	db           *gorm.DB
+	now          func() time.Time
+	visibleScope func(*gorm.DB) *gorm.DB
 }
 
 func NewDiagnosticService(db *gorm.DB) *DiagnosticService {
 	return &DiagnosticService{db: db, now: time.Now}
+}
+
+func (s *DiagnosticService) WithVisibleScope(scope func(*gorm.DB) *gorm.DB) *DiagnosticService {
+	s.visibleScope = scope
+	return s
 }
 
 func (s *DiagnosticService) PagePlanChannels(ctx context.Context, ownerDeptID uint, planID uint64, input ChannelStatusQuery) (*PlanChannelStatusPage, error) {
@@ -151,11 +159,13 @@ func (s *DiagnosticService) PagePlanChannels(ctx context.Context, ownerDeptID ui
 	}
 	input.Page, input.PageSize = normalizePage(input.Page, input.PageSize)
 	baseQuery := func() *gorm.DB {
-		base := s.db.WithContext(ctx).Table("gb_recording_plan_binding b").
-			Joins("JOIN gb_channel c ON c.id = b.channel_id AND c.deleted_at IS NULL AND c.catalog_present = ?", true).
+		base := boundChannels(s.db.WithContext(ctx), ownerDeptID, s.visibleScope).
 			Joins("LEFT JOIN gb_recording_plan_channel_state s ON s.channel_id = c.id").
 			Joins("LEFT JOIN gb_device d ON d.device_id = c.device_id AND d.deleted_at IS NULL").
-			Where("b.plan_id = ? AND b.owner_dept_id = ? AND c.owner_dept_id = ?", planID, ownerDeptID, ownerDeptID)
+			Where("b.plan_id = ?", planID)
+		if !input.IncludeWithdrawn {
+			base = base.Where("c.catalog_present = ?", true)
+		}
 		return applyChannelStatusFilters(base, input)
 	}
 	result := &PlanChannelStatusPage{List: []PlanChannelStatus{}, Page: input.Page, PageSize: input.PageSize, StatusCounts: map[string]int64{}}
@@ -174,7 +184,7 @@ func (s *DiagnosticService) PagePlanChannels(ctx context.Context, ownerDeptID ui
 		result.StatusCounts[row.ActualState] = row.Count
 	}
 	err := baseQuery().Select(`c.id AS channel_id, c.channel_id AS channel_code, COALESCE(NULLIF(c.alias,''),c.name) AS channel_name,
-		c.device_id AS device_code, COALESCE(NULLIF(d.alias,''),d.name) AS device_name, CASE WHEN c.status = 1 THEN 1 ELSE 0 END AS online,
+		c.device_id AS device_code, COALESCE(NULLIF(d.alias,''),d.name) AS device_name, CASE WHEN c.status = 1 THEN 1 ELSE 0 END AS online, c.catalog_present,
 		c.recording_mode, COALESCE(s.desired_state,'idle') AS desired_state, COALESCE(s.actual_state,'idle') AS actual_state,
 		COALESCE(s.reason_code,'') AS reason_code, COALESCE(s.reason_message,'') AS reason_message,
 		s.next_transition_at, s.next_retry_at, COALESCE(s.attempt_count,0) AS attempt_count,
@@ -204,19 +214,25 @@ func applyChannelStatusFilters(query *gorm.DB, input ChannelStatusQuery) *gorm.D
 }
 
 func (s *DiagnosticService) Timeline(ctx context.Context, ownerDeptID, channelID uint, page, pageSize int) (*ChannelTimeline, error) {
-	if _, err := s.scopedChannel(ctx, ownerDeptID, channelID); err != nil {
+	channel, err := s.scopedChannel(ctx, ownerDeptID, channelID)
+	if err != nil {
 		return nil, err
 	}
 	page, pageSize = normalizePage(page, pageSize)
 	result := &ChannelTimeline{Executions: []ExecutionEvent{}, Gaps: []GapEvent{}, Page: page, PageSize: pageSize}
 	executions := s.db.WithContext(ctx).Model(&models.GbRecordingPlanExecution{}).Where("channel_id = ?", channelID)
+	gaps := s.db.WithContext(ctx).Model(&models.GbRecordingPlanGap{}).Where("channel_id = ?", channelID)
+	if channel.OwnerDeptID != ownerDeptID {
+		plans := s.db.WithContext(ctx).Model(&models.GbRecordingPlan{}).Select("id").Where("owner_dept_id = ?", ownerDeptID)
+		executions = executions.Where("plan_id IN (?)", plans)
+		gaps = gaps.Where("plan_id IN (?)", plans)
+	}
 	if err := executions.Count(&result.ExecutionTotal).Error; err != nil {
 		return nil, err
 	}
 	if err := executions.Select("id, action, stage, attempt, result, reason_code, reason_message, started_at, ended_at, duration_ms").Order("started_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Scan(&result.Executions).Error; err != nil {
 		return nil, err
 	}
-	gaps := s.db.WithContext(ctx).Model(&models.GbRecordingPlanGap{}).Where("channel_id = ?", channelID)
 	if err := gaps.Count(&result.GapTotal).Error; err != nil {
 		return nil, err
 	}
@@ -245,7 +261,7 @@ func (s *DiagnosticService) DiagnoseChannel(ctx context.Context, ownerDeptID, ch
 		result.Media.LastMediaAt = state.LastMediaAt
 	}
 
-	if err := s.fillSchedule(ctx, channel, now, &result.Schedule); err != nil {
+	if err := s.fillSchedule(ctx, channel, ownerDeptID, now, &result.Schedule); err != nil {
 		return nil, err
 	}
 	if err := s.fillDevice(ctx, channel.DeviceID, &result.Device); err != nil {
@@ -256,7 +272,11 @@ func (s *DiagnosticService) DiagnoseChannel(ctx context.Context, ownerDeptID, ch
 		return nil, err
 	}
 	var gap GapEvent
-	gapFound := s.db.WithContext(ctx).Model(&models.GbRecordingPlanGap{}).Where("channel_id = ? AND ended_at IS NULL", channel.ID).Order("id DESC").Select("id, started_at, ended_at, duration_ms, reason_code, reason_message, recovered").Limit(1).Scan(&gap)
+	gapQuery := s.db.WithContext(ctx).Model(&models.GbRecordingPlanGap{}).Where("channel_id = ? AND ended_at IS NULL", channel.ID)
+	if channel.OwnerDeptID != ownerDeptID {
+		gapQuery = gapQuery.Where("plan_id = ?", result.Schedule.PlanID)
+	}
+	gapFound := gapQuery.Order("id DESC").Select("id, started_at, ended_at, duration_ms, reason_code, reason_message, recovered").Limit(1).Scan(&gap)
 	if gapFound.Error != nil {
 		return nil, gapFound.Error
 	}
@@ -269,7 +289,19 @@ func (s *DiagnosticService) DiagnoseChannel(ctx context.Context, ownerDeptID, ch
 
 func (s *DiagnosticService) scopedChannel(ctx context.Context, ownerDeptID, channelID uint) (*models.GbChannel, error) {
 	var channel models.GbChannel
-	result := s.db.WithContext(ctx).Where("id = ? AND owner_dept_id = ?", channelID, ownerDeptID).Limit(1).Find(&channel)
+	query := s.db.WithContext(ctx).Model(&models.GbChannel{}).Table("gb_channel AS c").
+		Where("c.id = ? AND c.deleted_at IS NULL", channelID)
+	if s.visibleScope == nil {
+		query = query.Where("c.owner_dept_id = ?", ownerDeptID)
+	} else {
+		query = query.Scopes(s.visibleScope).
+			Where(`(c.owner_dept_id = ? OR EXISTS (
+				SELECT 1 FROM gb_recording_plan_binding b
+				JOIN gb_recording_plan p ON p.id = b.plan_id AND p.deleted_at IS NULL
+				WHERE b.channel_id = c.id AND b.owner_dept_id = ? AND p.owner_dept_id = ?
+			))`, ownerDeptID, ownerDeptID, ownerDeptID)
+	}
+	result := query.Limit(1).Find(&channel)
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -279,7 +311,7 @@ func (s *DiagnosticService) scopedChannel(ctx context.Context, ownerDeptID, chan
 	return &channel, nil
 }
 
-func (s *DiagnosticService) fillSchedule(ctx context.Context, channel *models.GbChannel, now time.Time, evidence *ScheduleEvidence) error {
+func (s *DiagnosticService) fillSchedule(ctx context.Context, channel *models.GbChannel, ownerDeptID uint, now time.Time, evidence *ScheduleEvidence) error {
 	if channel.RecordingMode == models.RecordingModeContinuous {
 		evidence.PlanEnabled, evidence.Matched = true, true
 		return nil
@@ -293,7 +325,7 @@ func (s *DiagnosticService) fillSchedule(ctx context.Context, channel *models.Gb
 		return found.Error
 	}
 	var plan models.GbRecordingPlan
-	found = s.db.WithContext(ctx).Where("id = ? AND owner_dept_id = ?", binding.PlanID, channel.OwnerDeptID).Limit(1).Find(&plan)
+	found = s.db.WithContext(ctx).Where("id = ? AND owner_dept_id = ?", binding.PlanID, ownerDeptID).Limit(1).Find(&plan)
 	if found.Error != nil || found.RowsAffected == 0 {
 		return found.Error
 	}

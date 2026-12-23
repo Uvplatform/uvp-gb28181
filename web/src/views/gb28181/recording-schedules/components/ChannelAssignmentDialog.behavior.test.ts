@@ -88,7 +88,10 @@ describe("ChannelAssignmentDialog assignment pane behaviour", () => {
     const vm = wrapper.vm as unknown as DialogVm;
 
     expect(vm.pane).toBe("assigned");
-    expect(api.listRecordingPlanExecutionChannels).toHaveBeenCalledWith(9, expect.objectContaining({ page: 1 }));
+    expect(api.listRecordingPlanExecutionChannels).toHaveBeenCalledWith(
+      9,
+      expect.objectContaining({ page: 1, view: "assigned" })
+    );
     expect(api.listRecordingPlanDevices).not.toHaveBeenCalled();
     expect(vm.planChannelCount).toBe(3);
 
@@ -124,7 +127,7 @@ describe("ChannelAssignmentDialog assignment pane behaviour", () => {
       actualState: "recording"
     });
 
-    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledExactlyOnceWith(42, "off");
+    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledExactlyOnceWith(42, "off", 9);
     expect(messages.success).toHaveBeenCalledWith("通道“北门通道”已从该计划移除");
     expect(vm.planChannelCount).toBe(2);
     // 移除后重读列表 + 让台账刷新 channelCount
@@ -146,8 +149,8 @@ describe("ChannelAssignmentDialog assignment pane behaviour", () => {
     await vm.removeSelectedChannels();
 
     expect(api.setRecordingPlanChannelMode).toHaveBeenCalledTimes(7);
-    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledWith(5, "off");
-    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledWith(11, "off");
+    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledWith(5, "off", 9);
+    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledWith(11, "off", 9);
     // 一条失败不能把整体说成成功，也不能吞掉它
     expect(messages.warning).toHaveBeenCalledExactlyOnceWith("已移除 6 个通道，1 个移除失败，请刷新后重试失败的通道");
     expect(messages.success).not.toHaveBeenCalled();

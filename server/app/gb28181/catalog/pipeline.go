@@ -14,6 +14,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalogprogress"
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan"
 	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
 
@@ -568,9 +569,15 @@ func (p *Pipeline) softDelete(ctx context.Context, sender Sender, code, catalogT
 					if err := revokeChannelShare(tx, *node.ChannelID, "catalog_channel_deleted"); err != nil {
 						return err
 					}
-					if err := tx.Where("id = ? AND owner_dept_id = ?", *node.ChannelID, sender.OwnerDeptID).
-						Delete(&gbmodels.GbChannel{}).Error; err != nil {
-						return err
+					deleted := tx.Where("id = ? AND owner_dept_id = ?", *node.ChannelID, sender.OwnerDeptID).
+						Delete(&gbmodels.GbChannel{})
+					if deleted.Error != nil {
+						return deleted.Error
+					}
+					if deleted.RowsAffected > 0 {
+						if err := recordingplan.RetireChannels(tx, []uint{*node.ChannelID}); err != nil {
+							return err
+						}
 					}
 				}
 			}

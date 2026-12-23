@@ -58,6 +58,16 @@ type GbRecordingSession struct {
 
 func (GbRecordingSession) TableName() string { return "gb_recording_session" }
 
+// GbRecordingRetiredChannelRetention preserves a deleted channel's file retention override.
+type GbRecordingRetiredChannelRetention struct {
+	ChannelID     uint `gorm:"primaryKey;autoIncrement:false"`
+	RetentionDays int  `gorm:"not null"`
+}
+
+func (GbRecordingRetiredChannelRetention) TableName() string {
+	return "gb_recording_retired_channel_retention"
+}
+
 // GbRecordingFile is the durable index emitted by ZLM's on_record_mp4 hook.
 type GbRecordingFile struct {
 	ID          uint64  `gorm:"primaryKey" json:"-"`

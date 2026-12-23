@@ -7,16 +7,16 @@ type keyedLockEntry struct {
 	refs int
 }
 
-type keyedLocker struct {
+type keyedLocker[K comparable] struct {
 	mu    sync.Mutex
-	items map[uint]*keyedLockEntry
+	items map[K]*keyedLockEntry
 }
 
-func newKeyedLocker() *keyedLocker {
-	return &keyedLocker{items: make(map[uint]*keyedLockEntry)}
+func newKeyedLocker[K comparable]() *keyedLocker[K] {
+	return &keyedLocker[K]{items: make(map[K]*keyedLockEntry)}
 }
 
-func (l *keyedLocker) Lock(key uint) func() {
+func (l *keyedLocker[K]) Lock(key K) func() {
 	l.mu.Lock()
 	entry := l.items[key]
 	if entry == nil {

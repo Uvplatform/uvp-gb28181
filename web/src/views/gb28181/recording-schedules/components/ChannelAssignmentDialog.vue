@@ -152,14 +152,22 @@
               >
             </a-table-column>
             <a-table-column title="在线状态" :width="100" align="center">
-              <template #cell="{ record }"
-                ><a-badge :status="record.online ? 'success' : 'normal'" :text="deviceStatusLabel(!!record.online)"
-              /></template>
+              <template #cell="{ record }">
+                <a-badge
+                  v-if="record.catalogPresent"
+                  :status="record.online ? 'success' : 'normal'"
+                  :text="deviceStatusLabel(record.online)"
+                />
+                <a-tag v-else color="orange">目录缺失</a-tag>
+              </template>
             </a-table-column>
             <a-table-column title="执行状态" :width="140" align="center">
-              <template #cell="{ record }"
-                ><a-tag :color="stateTagColor(record.actualState)">{{ stateLabel(record.actualState) }}</a-tag></template
-              >
+              <template #cell="{ record }">
+                <a-tag v-if="record.catalogPresent" :color="stateTagColor(record.actualState)">{{
+                  stateLabel(record.actualState)
+                }}</a-tag>
+                <a-tag v-else>已暂停</a-tag>
+              </template>
             </a-table-column>
             <a-table-column title="操作" :width="120" align="center" fixed="right">
               <template #cell="{ record }">
@@ -414,6 +422,7 @@ const selectedPlan = computed(
 const assignedData = ref<PlanChannelStatus[]>([]);
 const assignedTotal = ref(0);
 const assignedLoading = ref(false);
+let assignedRequest = 0;
 const assignedKeyword = ref("");
 const appliedAssignedKeyword = ref("");
 const assignedPaginationState = reactive({ current: 1, pageSize: 20 });
@@ -528,6 +537,7 @@ type AssignedRow = {
   deviceName: string;
   deviceCode: string;
   online: boolean;
+  catalogPresent: boolean;
   actualState: string;
 };
 const assignedRows = computed<AssignedRow[]>(() =>
@@ -538,6 +548,7 @@ const assignedRows = computed<AssignedRow[]>(() =>
     deviceName: item.deviceName,
     deviceCode: item.deviceCode,
     online: item.online,
+    catalogPresent: item.catalogPresent !== false,
     actualState: item.actualState
   }))
 );
@@ -598,7 +609,7 @@ async function removeChannel(record: AssignedRow) {
   if (!selectedPlan.value || removingChannelId.value !== null || bulkRemoving.value) return;
   removingChannelId.value = record.channelId;
   try {
-    await setRecordingPlanChannelMode(record.channelId, "off");
+    await setRecordingPlanChannelMode(record.channelId, "off", Number(selectedPlan.value.id));
     planChannelCount.value = Math.max(0, planChannelCount.value - 1);
     Message.success(`通道“${record.name}”已从该计划移除`);
     emit("changed");
@@ -618,6 +629,7 @@ async function removeChannel(record: AssignedRow) {
 async function removeSelectedChannels() {
   if (!selectedPlan.value || bulkRemoving.value) return;
   const ids = [...selectedAssignedKeys.value];
+  const planId = Number(selectedPlan.value.id);
   if (!ids.length) return;
   bulkRemoving.value = true;
   let succeeded = 0;
@@ -625,7 +637,7 @@ async function removeSelectedChannels() {
   try {
     for (let start = 0; start < ids.length; start += BULK_REMOVE_CONCURRENCY) {
       const batch = ids.slice(start, start + BULK_REMOVE_CONCURRENCY);
-      const results = await Promise.allSettled(batch.map(id => setRecordingPlanChannelMode(id, "off")));
+      const results = await Promise.allSettled(batch.map(id => setRecordingPlanChannelMode(id, "off", planId)));
       for (const result of results) {
         if (result.status === "fulfilled") succeeded += 1;
         else failed += 1;
@@ -730,19 +742,23 @@ function handleAssignedPageSizeChange(pageSize: number) {
 
 async function loadAssigned() {
   if (!selectedPlan.value) return;
+  const request = ++assignedRequest;
+  const keyword = appliedAssignedKeyword.value;
   assignedLoading.value = true;
   try {
     const response = await listRecordingPlanExecutionChannels(Number(selectedPlan.value.id), {
-      keyword: appliedAssignedKeyword.value,
+      view: "assigned",
+      keyword,
       page: assignedPaginationState.current,
       pageSize: assignedPaginationState.pageSize
     });
+    if (request !== assignedRequest) return;
     assignedData.value = response.data.list;
     assignedTotal.value = response.data.total;
     // 未加筛选时的 total 就是计划全量通道数（筛选时只更新表格，不动计数）。
-    if (!appliedAssignedKeyword.value) planChannelCount.value = response.data.total;
+    if (!keyword) planChannelCount.value = response.data.total;
   } finally {
-    assignedLoading.value = false;
+    if (request === assignedRequest) assignedLoading.value = false;
   }
 }
 
@@ -772,6 +788,8 @@ watch(
   // 否则会留着上一个计划的候选/已选。
   () => [props.visible, props.planId] as const,
   ([visible]) => {
+    assignedRequest++;
+    assignedLoading.value = false;
     if (!visible) return;
     pane.value = props.initialPane;
     selectionScope.value = "device";

@@ -14,6 +14,64 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan/schedule"
 )
 
+func TestRemoveChannelChecksPlanAndAllowsWithdrawnChannel(t *testing.T) {
+	assignment, plans := newAssignmentService(t)
+	ctx := context.Background()
+	input := PlanInput{Name: "全天", Enabled: true, Periods: []schedule.Period{{Weekday: 1, StartSlot: 0, EndSlot: 48}}}
+	plan, err := plans.Create(ctx, 1, 1, input)
+	require.NoError(t, err)
+	input.Name = "另一个计划"
+	other, err := plans.Create(ctx, 1, 1, input)
+	require.NoError(t, err)
+	channel := models.GbChannel{DeviceID: "D1", ChannelID: "C1", OwnerDeptID: 1}
+	require.NoError(t, assignment.db.Create(&channel).Error)
+	assigned, err := assignment.Assign(ctx, 1, 1, plan.ID, AssignmentSelection{Type: SelectionByChannel, IDs: []uint{channel.ID}})
+	require.NoError(t, err)
+	require.Equal(t, 1, assigned.AssignedCount)
+	require.NoError(t, assignment.db.Model(&channel).Update("catalog_present", false).Error)
+
+	require.ErrorIs(t, assignment.RemoveChannel(ctx, 1, channel.ID, other.ID), ErrPlanNotFound)
+	require.ErrorIs(t, plans.Delete(ctx, 1, plan.ID), ErrPlanHasBindings)
+	require.NoError(t, assignment.RemoveChannel(ctx, 1, channel.ID, plan.ID))
+	require.NoError(t, plans.Delete(ctx, 1, plan.ID))
+	require.NoError(t, assignment.db.Unscoped().First(&channel, channel.ID).Error)
+	require.Equal(t, models.RecordingModeOff, channel.RecordingMode)
+	require.False(t, bool(channel.CatalogPresent))
+}
+
+func TestAssignAndDeletePlanCannotLeaveAnOrphanBinding(t *testing.T) {
+	assignment, plans := newAssignmentService(t)
+	ctx := context.Background()
+	plan, err := plans.Create(ctx, 1, 1, PlanInput{Name: "全天", Enabled: true, Periods: []schedule.Period{{Weekday: 1, StartSlot: 0, EndSlot: 48}}})
+	require.NoError(t, err)
+	channel := models.GbChannel{DeviceID: "D1", ChannelID: "C1", OwnerDeptID: 1}
+	require.NoError(t, assignment.db.Create(&channel).Error)
+
+	start := make(chan struct{})
+	assigned := make(chan error, 1)
+	deleted := make(chan error, 1)
+	go func() {
+		<-start
+		_, err := assignment.Assign(ctx, 1, 1, plan.ID, AssignmentSelection{Type: SelectionByChannel, IDs: []uint{channel.ID}})
+		assigned <- err
+	}()
+	go func() {
+		<-start
+		deleted <- plans.Delete(ctx, 1, plan.ID)
+	}()
+	close(start)
+	assignErr, deleteErr := <-assigned, <-deleted
+	if deleteErr == nil {
+		require.ErrorIs(t, assignErr, ErrPlanNotFound)
+		var count int64
+		require.NoError(t, assignment.db.Model(&models.GbRecordingPlanBinding{}).Where("plan_id = ?", plan.ID).Count(&count).Error)
+		require.Zero(t, count)
+	} else {
+		require.ErrorIs(t, deleteErr, ErrPlanHasBindings)
+		require.NoError(t, assignErr)
+	}
+}
+
 func newAssignmentService(t *testing.T) (*AssignmentService, *Service) {
 	t.Helper()
 	db := newRepositoryTestDB(t)
