@@ -3,6 +3,7 @@ package node_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -71,6 +72,7 @@ func TestRegistryReconcileRTPPortRange(t *testing.T) {
 	require.Equal(t, seeded.Revision, got.Revision, "没变化就不该抬 revision")
 
 	// ② 与端点不一致 → 落库 + 内存同步 + revision 前进
+	reg.UpdateRTPPorts(*got, []int{30010, 30012}, time.Now())
 	changed, err = reg.ReconcileRTPPortRange(ctx, seeded.ID, 51014, 51063)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -79,11 +81,14 @@ func TestRegistryReconcileRTPPortRange(t *testing.T) {
 	require.Equal(t, 51014, got.RTPPortStart)
 	require.Equal(t, 51063, got.RTPPortEnd)
 	require.Equal(t, seeded.Revision+1, got.Revision)
+	require.Zero(t, got.Stats.RTPPairsInUse)
+	require.True(t, got.Stats.RTPPairsSampledAt.IsZero())
 
-	// ③ 容量随之按真源算（登记 5000 个端口 → 49 个）
+	// ③ 容量随之按真源算（登记 2500 对 → 24 对）
 	withLoad := *got
-	withLoad.Stats.MediaSourceCount = 40
-	require.InDelta(t, float64(40)/49.0, withLoad.PortUsage(), 0.0001)
+	withLoad.Stats.RTPPairsInUse = 20
+	withLoad.Stats.RTPPairsSampledAt = time.Now()
+	require.InDelta(t, float64(20)/24.0, withLoad.PortUsage(), 0.0001)
 
 	// ④ 非法范围直接拒，已登记值原封不动
 	for _, bad := range [][2]int{{0, 0}, {51063, 51014}, {1, 65536}, {0, 51063}} {

@@ -126,6 +126,19 @@ func (p *ThreadLoadPoller) fetchOne(ctx context.Context, n *node.Node) {
 	// 那个定时器永远不存在,改 URL 也救不回来 ⇒ 只认它会让一个完全健康的节点
 	// 在界面上永远是「从未上报」。详见 node.Registry.UpdateLivenessAt。
 	p.registry.UpdateLivenessAt(n.MediaServerUUID, time.Now())
+	if reader, ok := p.fetcher.(interface {
+		ListRTPPorts(context.Context, *node.Node) ([]int, error)
+	}); ok && n.EffectiveRTPReceiveMode() == "multi" && n.RTPPortEnd > n.RTPPortStart {
+		started := time.Now()
+		ports, err := reader.ListRTPPorts(fetchCtx, n)
+		key := logging.RepeatKey{Component: "zlm", Event: "zlm.rtp_ports.fetch_failed", NodeID: n.ID}
+		if err != nil {
+			repeatFailure(fetchCtx, key, err)
+			return
+		}
+		repeatRecovered(key)
+		p.registry.UpdateRTPPorts(*n, ports, started)
+	}
 }
 
 // Start 启动 goroutine,周期跑 Tick;ctx 取消 → 退出

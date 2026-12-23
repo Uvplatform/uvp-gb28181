@@ -1,21 +1,47 @@
 package node
 
+import "time"
+
 // CapacityThresholdPortUsage 端口使用率超过此阈值视为接近容量(0.8 = 80%)
 const CapacityThresholdPortUsage = 0.8
 
 // CapacityThresholdCPU CPU 负载超过此阈值视为接近容量(0.8 = 80%)
 const CapacityThresholdCPU = 0.8
 
-// PortUsage 当前已用 RTP 端口数 / 端口范围总数;无端口范围返 0
+// ZLM PortManager::setRange uses [ceil(start/2), floor(end/2)).
+// The fixed rtp_proxy listener may overlap the dynamic pool.
+func (n Node) pairRange() (first, end int) {
+	if n.EffectiveRTPReceiveMode() == "single" || n.RTPPortStart < 1 || n.RTPPortEnd > 65535 {
+		return 0, 0
+	}
+	return (n.RTPPortStart + 1) / 2, n.RTPPortEnd / 2
+}
+
+func (n Node) CountRTPPairs(ports []int) int {
+	first, end := n.pairRange()
+	used := make(map[int]struct{})
+	for _, port := range ports {
+		pair := port / 2
+		if pair >= first && pair < end && pair != n.RTPProxyPort/2 {
+			used[pair] = struct{}{}
+		}
+	}
+	return len(used)
+}
+
+// PortUsage uses only dynamic RTP listeners. MediaSource counts protocol
+// outputs, including HLS and RTSP generated from the same input.
 func (n Node) PortUsage() float64 {
-	if n.EffectiveRTPReceiveMode() == "single" {
+	first, end := n.pairRange()
+	total := end - first
+	if fixed := n.RTPProxyPort / 2; fixed >= first && fixed < end {
+		total--
+	}
+	// A failed collector must not permanently exclude a recovered node.
+	if total <= 0 || n.Stats.RTPPairsSampledAt.IsZero() || time.Since(n.Stats.RTPPairsSampledAt) > 65*time.Second {
 		return 0
 	}
-	total := n.RTPPortEnd - n.RTPPortStart
-	if total <= 0 {
-		return 0
-	}
-	return float64(n.Stats.MediaSourceCount) / float64(total)
+	return float64(n.Stats.RTPPairsInUse) / float64(total)
 }
 
 // CPULoad 综合 CPU 负载(网络 + 工作线程加权)

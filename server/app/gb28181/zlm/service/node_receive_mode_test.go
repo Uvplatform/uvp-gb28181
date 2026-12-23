@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
@@ -56,7 +57,7 @@ func TestNodeReceiveModeDefaultValidationAndUpdate(t *testing.T) {
 
 func TestSinglePortNodeDoesNotConsumeMultiPortCapacity(t *testing.T) {
 	n := node.Node{RTPReceiveMode: "single", RTPProxyPort: 10000, RTPPortStart: 30000, RTPPortEnd: 30002,
-		Stats: node.Stats{MediaSourceCount: 100}}
+		Stats: node.Stats{MediaSourceCount: 100, RTPPairsInUse: 1, RTPPairsSampledAt: time.Now()}}
 	require.False(t, n.IsNearCapacity())
 	n.Stats.WorkThreadLoadAvg = 1
 	n.Stats.NetThreadLoadAvg = 1

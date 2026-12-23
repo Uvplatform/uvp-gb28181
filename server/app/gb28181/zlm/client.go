@@ -1004,3 +1004,25 @@ func (c *Client) GetSnap(ctx context.Context, streamURL string, timeoutSec, expi
 	}
 	return body, nil
 }
+
+// ListRTPPorts returns actual listeners, including those awaiting first media.
+// ZLM omits data entirely when no RTP server is open.
+func (c *Client) ListRTPPorts(ctx context.Context) ([]int, error) {
+	var resp struct {
+		baseResp
+		Data []struct {
+			Port int `json:"port"`
+		} `json:"data"`
+	}
+	if err := c.call(ctx, "listRtpServer", nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Code != 0 {
+		return nil, fmt.Errorf("listRtpServer code=%d", resp.Code)
+	}
+	ports := make([]int, 0, len(resp.Data))
+	for _, row := range resp.Data {
+		ports = append(ports, row.Port)
+	}
+	return ports, nil
+}

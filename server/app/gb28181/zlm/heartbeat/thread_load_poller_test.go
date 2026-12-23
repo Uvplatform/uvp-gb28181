@@ -201,3 +201,44 @@ func TestReviveCandidates_SkipsMaintenanceAndDisabledNodes(t *testing.T) {
 	require.Equal(t, []string{"uuid-offline"}, got,
 		"只有「离线且未被人工移出服务体系」的节点允许进复活候选")
 }
+
+type portFetcher struct {
+	*fakeFetcher
+	ports []int
+}
+
+func (f portFetcher) ListRTPPorts(context.Context, *node.Node) ([]int, error) { return f.ports, nil }
+
+func TestActualRTPListenersDetermineCapacity(t *testing.T) {
+	reg, id := setupRegistry(t, "field")
+	n, _ := reg.Get(id)
+	n.RTPPortStart, n.RTPPortEnd, n.RTPProxyPort = 51014, 51063, 51014
+	require.NoError(t, reg.Update(context.Background(), *n))
+	reg.UpdateHeartbeatFields("field", 43, 10, time.Now())
+	ports := []int{51010, 51014, 51016, 51016, 51017, 51062, 51064}
+	for p := 51018; p <= 51028; p += 2 {
+		ports = append(ports, p)
+	}
+	f := portFetcher{newFakeFetcher(), ports}
+	heartbeat.NewThreadLoadPoller(reg, f, 30*time.Second).Tick(context.Background())
+	require.Eventually(t, func() bool {
+		got, _ := reg.Get(id)
+		return got.Stats.RTPPairsInUse == 7
+	}, time.Second, time.Millisecond)
+	got, _ := reg.Get(id)
+	require.InDelta(t, 7.0/23, got.PortUsage(), 0.0001)
+	require.False(t, got.IsNearCapacity())
+	require.Equal(t, 43, got.Stats.MediaSourceCount)
+	for p := 51030; p <= 51052; p += 2 {
+		ports = append(ports, p)
+	}
+	at := time.Now()
+	reg.UpdateRTPPorts(*got, ports, at)
+	reg.UpdateRTPPorts(*got, nil, at.Add(-time.Second))
+	full, _ := reg.Get(id)
+	require.True(t, full.IsNearCapacity())
+	full.Stats.RTPPairsSampledAt = at.Add(-2 * time.Minute)
+	require.False(t, full.IsNearCapacity())
+	reg.UpdateRTPPorts(*got, nil, at.Add(time.Second))
+	require.Len(t, reg.ListSchedulable(), 1)
+}

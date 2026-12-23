@@ -104,7 +104,9 @@ func isLoopbackPlaybackHost(host string) bool {
 // Stats 实时状态(由心跳更新,内存表)
 type Stats struct {
 	LastHeartbeatAt   time.Time `json:"lastHeartbeatAt"`
-	MediaSourceCount  int       `json:"mediaSourceCount"`  // 当前媒体源数(流数)
+	RTPPairsInUse     int       `json:"rtpPairsInUse"`
+	RTPPairsSampledAt time.Time `json:"rtpPairsSampledAt"`
+	MediaSourceCount  int       `json:"mediaSourceCount"`  // 协议媒体对象数，同一路输入可对应多个对象
 	SessionCount      int       `json:"sessionCount"`      // 当前会话数
 	NetThreadLoadAvg  float64   `json:"netThreadLoadAvg"`  // 网络 I/O 线程负载平均 0-1
 	WorkThreadLoadAvg float64   `json:"workThreadLoadAvg"` // 工作线程负载平均 0-1

@@ -405,7 +405,8 @@ func TestQualifiedReuseIgnoresNearCapacityForExistingOwner(t *testing.T) {
 	locations := stream.NewLocationMap()
 	locations.Bind(channel.StreamID, 1)
 	mediaNode := qualifiedTestNode(1, "node-a")
-	mediaNode.Stats.MediaSourceCount = 800
+	mediaNode.Stats.RTPPairsInUse = 400
+	mediaNode.Stats.RTPPairsSampledAt = time.Now()
 	z := &mockZLM{}
 	z.online.Store(true)
 	inviter := &mockInviter{}

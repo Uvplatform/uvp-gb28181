@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -9,7 +10,7 @@ import (
 )
 
 func TestNode_PortUsage(t *testing.T) {
-	n := node.Node{RTPPortStart: 30000, RTPPortEnd: 31000, Stats: node.Stats{MediaSourceCount: 500}}
+	n := node.Node{RTPPortStart: 30000, RTPPortEnd: 31000, Stats: node.Stats{RTPPairsInUse: 250, RTPPairsSampledAt: time.Now()}}
 	require.InDelta(t, 0.5, n.PortUsage(), 0.001)
 }
 
@@ -27,8 +28,8 @@ func TestNode_CPULoad_Weighted(t *testing.T) {
 }
 
 func TestNode_IsNearCapacity_PortHigh(t *testing.T) {
-	// 1001 端口,使用 850 = 84.9%
-	n := node.Node{RTPPortStart: 30000, RTPPortEnd: 31000, Stats: node.Stats{MediaSourceCount: 850}}
+	// 500 对，使用 425 对 = 85%
+	n := node.Node{RTPPortStart: 30000, RTPPortEnd: 31000, Stats: node.Stats{RTPPairsInUse: 425, RTPPairsSampledAt: time.Now()}}
 	require.True(t, n.IsNearCapacity())
 }
 
@@ -43,7 +44,7 @@ func TestNode_IsNearCapacity_CPUHigh(t *testing.T) {
 func TestNode_IsNearCapacity_Healthy(t *testing.T) {
 	n := node.Node{
 		RTPPortStart: 30000, RTPPortEnd: 35000,
-		Stats: node.Stats{MediaSourceCount: 100, NetThreadLoadAvg: 0.3, WorkThreadLoadAvg: 0.2},
+		Stats: node.Stats{RTPPairsInUse: 50, RTPPairsSampledAt: time.Now(), NetThreadLoadAvg: 0.3, WorkThreadLoadAvg: 0.2},
 	}
 	require.False(t, n.IsNearCapacity())
 }

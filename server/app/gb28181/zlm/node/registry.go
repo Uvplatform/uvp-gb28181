@@ -219,6 +219,10 @@ func (r *Registry) Update(ctx context.Context, n Node) error {
 	n = cloneNode(n)
 	n.Revision = expectedRevision
 	n.Stats = current.Stats
+	if n.RTPPortStart != current.RTPPortStart || n.RTPPortEnd != current.RTPPortEnd || n.RTPProxyPort != current.RTPProxyPort || n.EffectiveRTPReceiveMode() != current.EffectiveRTPReceiveMode() || n.MediaServerUUID != current.MediaServerUUID {
+		n.Stats.RTPPairsInUse = 0
+		n.Stats.RTPPairsSampledAt = time.Time{}
+	}
 	n.UpdatedAt = time.Now()
 	committed, err := r.persistCAS(ctx, n, expectedRevision)
 	if err != nil {
@@ -828,4 +832,20 @@ func (r *Registry) MarkActive(ctx context.Context, id int64) error {
 		return nil
 	}
 	return ErrRevisionConflict
+}
+
+// UpdateRTPPorts applies only a sample of the same node configuration.
+func (r *Registry) UpdateRTPPorts(sample Node, ports []int, at time.Time) {
+	used := sample.CountRTPPairs(ports)
+	lock := r.nodeMutationLock(sample.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := r.nodes[sample.ID]
+	if n == nil || n.MediaServerUUID != sample.MediaServerUUID || n.Revision != sample.Revision || at.Before(n.Stats.RTPPairsSampledAt) {
+		return
+	}
+	n.Stats.RTPPairsInUse = used
+	n.Stats.RTPPairsSampledAt = at
 }

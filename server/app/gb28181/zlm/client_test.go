@@ -498,7 +498,7 @@ func TestGetSnap_RejectsPNGPlaceholder(t *testing.T) {
 	const marker = "png-binary-secret-marker"
 	c, srv := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
-	_, _ = w.Write(append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte(marker)...))
+		_, _ = w.Write(append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte(marker)...))
 	})
 	defer srv.Close()
 
@@ -554,5 +554,28 @@ func TestGetSnap_TimeoutRespected(t *testing.T) {
 	// 应该在 ctx timeout 附近报错,而不是等到 server sleep 结束(3s)
 	if dur > 2*time.Second {
 		t.Errorf("超时未在 ctx 触发范围内(应 <2s),实际耗时 %v", dur)
+	}
+}
+
+func TestListRTPPorts(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		count int
+		fail  bool
+	}{
+		{`{"code":0,"data":[{"port":51016,"stream_id":"a"},{"port":51018}]}`, 2, false},
+		{`{"code":0}`, 0, false}, {`{"code":-1}`, 0, true},
+	} {
+		c, srv := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/index/api/listRtpServer" {
+				t.Errorf("path=%s", r.URL.Path)
+			}
+			_, _ = w.Write([]byte(tc.body))
+		})
+		ports, err := c.ListRTPPorts(context.Background())
+		srv.Close()
+		if (err != nil) != tc.fail || len(ports) != tc.count || (len(ports) == 2 && ports[1] != 51018) {
+			t.Fatalf("ports=%v err=%v", ports, err)
+		}
 	}
 }

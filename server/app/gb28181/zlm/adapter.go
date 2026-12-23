@@ -144,3 +144,7 @@ func (a *ServiceAdapter) GetThreadsLoad(ctx context.Context, n *node.Node) (floa
 func (a *ServiceAdapter) GetWorkThreadsLoad(ctx context.Context, n *node.Node) (float64, error) {
 	return NewClientForNode(n).GetWorkThreadsLoad(ctx)
 }
+
+func (a *ServiceAdapter) ListRTPPorts(ctx context.Context, n *node.Node) ([]int, error) {
+	return NewClientForNode(n).ListRTPPorts(ctx)
+}

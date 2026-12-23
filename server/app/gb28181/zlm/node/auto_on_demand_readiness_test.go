@@ -3,6 +3,7 @@ package node_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -62,7 +63,7 @@ func TestResolveAutoOnDemandNodeRejectsNearCapacity(t *testing.T) {
 		Name: "node-a", Host: "192.0.2.10", APISecret: "secret",
 		MediaServerUUID: "uuid-a", State: node.StateActive,
 		RTPPortStart: 30000, RTPPortEnd: 30100,
-		Stats: node.Stats{MediaSourceCount: 80},
+		Stats: node.Stats{RTPPairsInUse: 40, RTPPairsSampledAt: time.Now()},
 	})
 	require.True(t, registry.SetAutoOnDemandReady(added.ID, true))
 	_, ok := registry.ResolveAutoOnDemandNode("uuid-a")
