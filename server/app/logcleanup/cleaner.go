@@ -42,6 +42,9 @@ func Clean(ctx context.Context, db *gorm.DB, kind Kind, cutoff time.Time, batchS
 		return 0, err
 	}
 
+	if db.Dialector.Name() == "sqlite" {
+		batchSize = min(batchSize, 100)
+	}
 	cutoff = cutoff.UTC()
 	switch kind {
 	case Operation:
@@ -112,7 +115,7 @@ func cleanBatches[T any](ctx context.Context, db *gorm.DB, model any, idColumn s
 		}
 		var ids []T
 		var batchDeleted int64
-		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		err := cleanupBatch(ctx, db, func(tx *gorm.DB) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -120,7 +123,16 @@ func cleanBatches[T any](ctx context.Context, db *gorm.DB, model any, idColumn s
 			if unscoped {
 				query = query.Unscoped()
 			}
-			if err := query.Where(condition, args...).Order(idColumn).Limit(batchSize).Pluck(idColumn, &ids).Error; err != nil {
+			// Keep selection clauses (ORDER/LIMIT) off the guarded DELETE.
+			selection := query.Session(&gorm.Session{}).Where(condition, args...)
+			if _, sip := model.(*gbmodels.GbSipTraceMessage); sip {
+				// Random event IDs are unrelated to expiry. Walk the occurred_at
+				// index, otherwise every batch scans retained encrypted messages.
+				selection = selection.Order("occurred_at")
+			} else {
+				selection = selection.Order(idColumn)
+			}
+			if err := selection.Limit(batchSize).Pluck(idColumn, &ids).Error; err != nil {
 				return err
 			}
 			if len(ids) == 0 {
@@ -203,7 +215,7 @@ func cleanPlayback(ctx context.Context, db *gorm.DB, cutoff time.Time, batchSize
 		}
 		var lifecycleIDs []string
 		var attemptBatchDeleted, eventBatchDeleted int64
-		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		err := cleanupBatch(ctx, db, func(tx *gorm.DB) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -259,4 +271,37 @@ func cleanPlayback(ctx context.Context, db *gorm.DB, cutoff time.Time, batchSize
 		}
 	}
 	return total, errors.Join(errs...)
+}
+
+// Independent log families can run at the same time. Only serialize their
+// SQLite transactions, leaving the writer free for foreground work between
+// batches. Never sleep inside a transaction or hold the gate for an entire job.
+var sqliteCleanupGate = make(chan struct{}, 1)
+
+func cleanupBatch(ctx context.Context, db *gorm.DB, run func(*gorm.DB) error) error {
+	if db.Dialector.Name() != "sqlite" {
+		return db.WithContext(ctx).Transaction(run)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case sqliteCleanupGate <- struct{}{}:
+	}
+	defer func() { <-sqliteCleanupGate }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	batchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	err := db.WithContext(batchCtx).Transaction(run)
+	// Preserve the committed count even when cancellation arrives during the pause.
+	if err == nil {
+		timer := time.NewTimer(10 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+	}
+	return err
 }

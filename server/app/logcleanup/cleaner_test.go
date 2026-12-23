@@ -358,3 +358,64 @@ func countRows(t *testing.T, db *gorm.DB, model any) int64 {
 	require.NoError(t, db.Model(model).Count(&count).Error)
 	return count
 }
+
+func TestSQLiteSIPCleanupStartsAtOldestTimestampInsteadOfRandomUUID(t *testing.T) {
+	db := newCleanerDB(t)
+	cutoff := time.Now().UTC()
+	require.NoError(t, db.Create(&[]models.GbSipTraceMessage{
+		sipMessage("a-newer", "a", cutoff.Add(-time.Hour)),
+		sipMessage("z-oldest", "a", cutoff.Add(-2*time.Hour)),
+	}).Error)
+	batches := 0
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:stop-after-first", func(tx *gorm.DB) {
+		batches++
+		if batches == 2 {
+			tx.AddError(errors.New("stop after first"))
+		}
+	}))
+	n, err := Clean(context.Background(), db, SIP, cutoff, 1)
+	require.ErrorContains(t, err, "stop after first")
+	require.EqualValues(t, 1, n)
+	var remaining models.GbSipTraceMessage
+	require.NoError(t, db.First(&remaining).Error)
+	require.Equal(t, "a-newer", remaining.EventID)
+}
+
+func TestSQLiteCleanupLimitsTransactionSize(t *testing.T) {
+	db := newCleanerDB(t)
+	cutoff := time.Now().UTC()
+	rows := make([]appmodels.SysOperationLog, 205)
+	for i := range rows {
+		rows[i].CreatedAt = cutoff.Add(-time.Hour)
+	}
+	require.NoError(t, db.CreateInBatches(rows, 25).Error)
+	var sizes []int64
+	require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("test:batch-sizes", func(tx *gorm.DB) { sizes = append(sizes, tx.RowsAffected) }))
+	n, err := Clean(context.Background(), db, Operation, cutoff, 500)
+	require.NoError(t, err)
+	require.EqualValues(t, 205, n)
+	require.Equal(t, []int64{100, 100, 5}, sizes)
+}
+
+func TestSQLiteCleanupSerializesDifferentJobsAndHonorsQueueCancellation(t *testing.T) {
+	db := newCleanerDB(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- cleanupBatch(context.Background(), db, func(*gorm.DB) error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	called := false
+	err := cleanupBatch(ctx, db, func(*gorm.DB) error { called = true; return nil })
+	close(release)
+	require.NoError(t, <-done)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.False(t, called)
+	require.NoError(t, cleanupBatch(context.Background(), db, func(*gorm.DB) error { return nil }))
+}
