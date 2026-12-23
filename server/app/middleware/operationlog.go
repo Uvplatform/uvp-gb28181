@@ -139,7 +139,9 @@ func shouldSkipLog(c *gin.Context) bool {
 	// viewer paths. Skip before creating either audit capture buffer, including
 	// admission errors and DELETE requests that never reach the controller.
 	path := c.Request.URL.Path
-	if path == "/api/public/video-share" || strings.HasPrefix(path, "/api/public/video-share/") {
+	if path == "/api/public/video-share" || strings.HasPrefix(path, "/api/public/video-share/") ||
+		strings.HasPrefix(path, "/api/gb28181/device-snapshots/uploads/") ||
+		strings.HasPrefix(path, "/api/gb28181/cascade-snapshots/uploads/") {
 		return true
 	}
 	// ZLM expands its complete INI into this callback, including api.secret.

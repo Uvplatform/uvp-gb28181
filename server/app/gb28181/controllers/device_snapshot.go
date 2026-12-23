@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -14,10 +13,10 @@ import (
 	"uvplatform.com/uvp-gb28181/app/utils/response"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"uvplatform.com/uvp-gb28181/app/deviceaccess"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/devicecapture"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
@@ -31,6 +30,8 @@ type snapshotCreateBody struct {
 	SnapNum  int `json:"snapNum"`
 	Interval int `json:"interval"`
 }
+
+var errSnapshotFileConflict = errors.New("snapshot filename belongs to another session")
 
 func (dc *DeviceMgmtController) CreateSnapshotSession(c *gin.Context) {
 	registry, service := dc.captureRuntime(), dc.ptzServiceSnapshot()
@@ -85,7 +86,7 @@ func (dc *DeviceMgmtController) CreateSnapshotSession(c *gin.Context) {
 		dc.FailAndAbort(c, "创建抓拍任务失败", err)
 		return
 	}
-	uploadURL, err := snapshotUploadURL(c, session.UploadToken)
+	uploadURL, err := devicecapture.UploadURL(session.UploadToken)
 	if err != nil {
 		registry.MarkFailed(session.ID, err)
 		_ = devicecapture.RecordDispatch(db, session.ID, "", "设备上传地址不可用")
@@ -144,7 +145,7 @@ func (dc *DeviceMgmtController) CreateSnapshotSession(c *gin.Context) {
 	}
 	registry.MarkWaiting(session.ID)
 	session, _ = registry.GetForOwner(session.ID, strconv.FormatUint(uint64(claims.UserID), 10))
-	dc.Success(c, snapshotSessionView(c, session, operation.OperationID))
+	dc.Success(c, snapshotSessionView(session, operation.OperationID))
 }
 
 func (dc *DeviceMgmtController) GetSnapshotSession(c *gin.Context) {
@@ -169,13 +170,17 @@ func (dc *DeviceMgmtController) UploadDeviceSnapshot(c *gin.Context) {
 		return
 	}
 	token, pathFilename := resolveDeviceSnapshotUploadTarget(c)
+	if parsed, err := uuid.Parse(token); err != nil || parsed.String() != token || !registry.AcceptsUpload(token) {
+		response.SetBusinessResult(c, http.StatusNotFound, false)
+		c.JSON(http.StatusNotFound, gin.H{"code": http.StatusNotFound, "message": "抓拍图片接收失败"})
+		return
+	}
+	unlock := registry.LockUpload(token)
+	defer unlock()
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, devicecapture.MaxUploadBodyBytes)
 	var file devicecapture.File
 	var err error
-	if token == "" {
-		err = devicecapture.ErrNotFound
-	} else {
-		file, err = receiveDeviceSnapshotUpload(c, registry, token, pathFilename)
-	}
+	file, err = receiveDeviceSnapshotUpload(c, registry, token, pathFilename)
 	if err != nil {
 		status := http.StatusUnprocessableEntity
 		if errors.Is(err, devicecapture.ErrNotFound) {
@@ -191,6 +196,11 @@ func (dc *DeviceMgmtController) UploadDeviceSnapshot(c *gin.Context) {
 	// ⛔ 反过来（登记失败仍回 200）会让"图在盘上但库里查不到"变成静默状态：
 	// 操作员看得见缩略图（走 token 那条路），图像库里却永远找不到这张图。
 	snapshotID, err := dc.recordDeviceSnapshot(c, registry, token, file)
+	if errors.Is(err, errSnapshotFileConflict) {
+		response.SetBusinessResult(c, http.StatusConflict, false)
+		c.JSON(http.StatusConflict, gin.H{"code": http.StatusConflict, "message": "抓拍文件名与其他任务冲突"})
+		return
+	}
 	if err != nil {
 		app.Log(c.Request.Context()).Error("抓拍图片已落盘但登记图像库失败",
 			zap.String("event", "gb28181.snapshot.library_record_failed"),
@@ -259,34 +269,33 @@ func (dc *DeviceMgmtController) recordDeviceSnapshot(c *gin.Context, registry *d
 		row.DeviceID = device.ID
 	}
 
-	// ⛔ 用 OnConflict 而不是"先查后插"：设备重传同一张图（网络抖动很常见）会走到这里，
-	// 而唯一键 `(channel_code, file_name)` 就是为它准备的。冲突时**更新**而不是忽略 ——
-	// 重传的图会覆盖旧文件（registry.Upload 就是这么写的），库行必须跟着指向新的大小/摘要，
-	// 否则库与磁盘不一致。`deleted_at: nil` 顺带把被软删的行复活：重新上传同一张图
-	// 语义上就是"这张图又在了"。
-	now := time.Now()
+	// Keep the existing unique filename contract. A replay may refresh its
+	// own row, but must never reassign an image from another capture session.
 	var stored gbmodels.GbChannelSnapshot
 	err := dc.db().WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		result := tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "channel_code"}, {Name: "file_name"}},
-			DoUpdates: clause.Assignments(map[string]interface{}{
-				"device_id": row.DeviceID, "channel_id": row.ChannelID,
-				"rel_path": row.RelPath, "size": row.Size, "md5": row.MD5,
-				"captured_at": row.CapturedAt, "source": row.Source,
-				"session_id": row.SessionID, "deleted_at": nil, "updated_at": now,
-			}),
+			Columns:   []clause.Column{{Name: "channel_code"}, {Name: "file_name"}},
+			DoNothing: true,
 		}).Create(&row)
 		if result.Error != nil {
 			return result.Error
 		}
-		// ⛔ 再按唯一键回查一次拿 id，不用 Create 回填的 row.ID：冲突更新时（MySQL 的
-		// ON DUPLICATE KEY UPDATE 尤其）回填值不保证是既有行的主键，
-		// 而前端要拿这个 id 去拼读图地址 —— 拿错 id 会取到别人的图。
-
-		if err := tx.
-			Select("id").Where("channel_code = ? AND file_name = ?", row.ChannelCode, row.FileName).
-			First(&stored).Error; err != nil {
-			return err
+		found := tx.Unscoped().Select("id", "session_id", "md5", "deleted_at").
+			Where("channel_code = ? AND file_name = ?", row.ChannelCode, row.FileName).
+			Limit(1).Find(&stored)
+		if found.Error != nil {
+			return found.Error
+		}
+		if found.RowsAffected != 1 || stored.SessionID == nil || *stored.SessionID != session.ID {
+			return errSnapshotFileConflict
+		}
+		if stored.MD5 != row.MD5 || stored.DeletedAt.Valid {
+			if err := tx.Unscoped().Model(&stored).Where("session_id = ?", session.ID).Updates(map[string]interface{}{
+				"rel_path": row.RelPath, "size": row.Size, "md5": row.MD5,
+				"captured_at": row.CapturedAt, "deleted_at": nil,
+			}).Error; err != nil {
+				return err
+			}
 		}
 		return registry.RecordImage(tx, session.ID)
 	})
@@ -360,29 +369,8 @@ func receiveDeviceSnapshotMultipart(c *gin.Context, registry *devicecapture.Regi
 	return devicecapture.File{}, devicecapture.ErrInvalidImage
 }
 
-func (dc *DeviceMgmtController) DeviceSnapshotContent(c *gin.Context) {
-	registry := dc.captureRuntime()
-	if registry == nil {
-		c.Status(http.StatusNotFound)
-		return
-	}
-	file, err := registry.Content(c.Param("token"), c.Param("filename"))
-	if err != nil {
-		c.Status(http.StatusNotFound)
-		return
-	}
-	c.Header("Cache-Control", "private, max-age=300")
-	c.File(file.Path)
-}
-
-// SnapshotContent 是**图像库的稳定读接口**：按 `gb_channel_snapshot.id` 取图。
-//
-// ⭐ 与 [DeviceMgmtController.DeviceSnapshotContent] 的分工（两条路都要留着）：
-//
-//	| | 凭证 | 存活期 | 用途 |
-//	|---|---|---|---|
-//	| `…/device-snapshots/uploads/:token/:filename` | 会话上传令牌 | 随会话（内存态，重启即失效） | 刚下发那一批的**即时**预览 |
-//	| `…/device-mgmt/snapshots/:id/content`（本函数） | JWT + `gb28181:device:snapshot` | 与库行同寿 | 图像库、会话面板重载 |
+// SnapshotContent serves image-library records and session previews through the
+// authenticated device management API.
 //
 // ⛔ 本函数**刻意不返回 302 到静态目录**：那样图片就绕过了鉴权中间件（静态挂载免鉴权，
 // 见 bootstrap.deviceCaptureBaseDir 的注释）。文件由 `c.File` 直接从私有目录读出。
@@ -401,8 +389,11 @@ func (dc *DeviceMgmtController) SnapshotContent(c *gin.Context) {
 		return
 	}
 	var row gbmodels.GbChannelSnapshot
-	if err := dc.db().WithContext(c.Request.Context()).Select("id", "rel_path").
-		Where("id = ?", id).First(&row).Error; err != nil {
+	result := dc.db().WithContext(c.Request.Context()).Table("gb_channel_snapshot AS s").
+		Select("s.id", "s.rel_path").Joins(snapshotChannelJoin).
+		Scopes(aliasedChannelVisibleScope(c)).
+		Where("s.id = ? AND s.deleted_at IS NULL", id).Limit(1).Find(&row)
+	if result.Error != nil || result.RowsAffected != 1 {
 		c.Status(http.StatusNotFound)
 		return
 	}
@@ -816,25 +807,12 @@ func validSnapshotSource(source string) bool {
 	}
 }
 
-func snapshotUploadURL(c *gin.Context, token string) (string, error) {
-	base, err := deviceaccess.FromContext(c.Request.Context())
-	if err != nil {
-		return "", err
-	}
-	return base + "/api/gb28181/device-snapshots/uploads/" + token + "/", nil
-}
-
-func snapshotSessionView(c *gin.Context, session devicecapture.Session, operationID string) gin.H {
-	files := make([]gin.H, 0, len(session.Files))
-	for _, file := range session.Files {
-		path := "/api/gb28181/device-snapshots/uploads/" + session.UploadToken + "/" + url.PathEscape(file.Name)
-		files = append(files, gin.H{"name": file.Name, "size": file.Size, "receivedAt": file.ReceivedAt, "url": path})
-	}
+func snapshotSessionView(session devicecapture.Session, operationID string) gin.H {
 	view := gin.H{
 		"sessionId": session.ID, "channelId": session.ChannelID, "channelCode": session.ChannelCode,
 		"deviceCode": session.DeviceCode, "snapNum": session.SnapNum, "interval": session.Interval,
 		"state": session.State, "receivedCount": len(session.Files), "notifiedCount": session.NotifiedCount,
-		"files": files, "error": session.Error, "createdAt": session.CreatedAt, "updatedAt": session.UpdatedAt,
+		"files": []gin.H{}, "error": session.Error, "createdAt": session.CreatedAt, "updatedAt": session.UpdatedAt,
 	}
 	if operationID != "" {
 		view["operationId"] = operationID

@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -126,22 +125,9 @@ func (dc *DeviceMgmtController) readSnapshotTask(c *gin.Context, own bool) {
 		dc.FailAndAbort(c, "抓拍图片查询失败", err)
 		return
 	}
-	// Keep immediate previews available to the initiating capture operator.
-	// After restart the library route performs its own permission check.
-	var active devicecapture.Session
-	if registry := dc.captureRuntime(); registry != nil {
-		active, _ = registry.GetForOwner(row.SessionID, strconv.FormatUint(uint64(row.UserID), 10))
-	}
 	files := make([]gin.H, 0, len(images))
 	for _, image := range images {
-		path := snapshotContentURL(image.ID)
-		for _, file := range active.Files {
-			if file.Name == image.FileName {
-				path = "/api/gb28181/device-snapshots/uploads/" + active.UploadToken + "/" + url.PathEscape(image.FileName)
-				break
-			}
-		}
-		files = append(files, gin.H{"name": image.FileName, "size": image.Size, "receivedAt": image.CreatedAt, "url": path})
+		files = append(files, gin.H{"name": image.FileName, "size": image.Size, "receivedAt": image.CreatedAt, "url": snapshotContentURL(image.ID)})
 	}
 	dc.Success(c, gin.H{
 		"sessionId": row.SessionID, "operationId": row.OperationID, "channelId": c.Param("id"),

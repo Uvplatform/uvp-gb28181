@@ -2081,7 +2081,13 @@ export interface DeviceTimeSyncConfig {
   status?: DeviceTimeSyncStatus;
 }
 
+export interface SnapshotUploadConfig {
+  address: string;
+  effectiveAddress?: string;
+}
+
 export interface ServiceConfigAggregate {
+  snapshotUpload?: SnapshotUploadConfig;
   positionHistory: { enabled: boolean; retentionDays: number };
   cloudRecordingRetention: { retentionDays: number };
   sdpExtension: { enabled: boolean };

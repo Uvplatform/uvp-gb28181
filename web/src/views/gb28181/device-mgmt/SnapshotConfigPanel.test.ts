@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
+import * as auth from "@/utils/auth";
 import { SNAPSHOT_LIBRARY_PATH } from "../snapshot-library/snapshotLibraryState";
 import SnapshotConfigPanel from "./SnapshotConfigPanel.vue";
 
@@ -45,7 +46,8 @@ function session(overrides: Record<string, unknown> = {}) {
 }
 
 function file(name: string) {
-  return { name, size: 2048, receivedAt: "2026-09-20T10:00:00Z", url: `https://example.test/shots/${name}` };
+  const id = name === "shot-1.jpg" ? 1 : 2;
+  return { name, size: 2048, receivedAt: "2026-09-20T10:00:00Z", url: `/api/gb28181/device-mgmt/snapshots/${id}/content` };
 }
 
 /**
@@ -95,9 +97,21 @@ describe("SnapshotConfigPanel", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("下发 2022 图像抓拍配置后轮询会话，把设备上传的图片列出来", async () => {
+    vi.spyOn(auth, "getAccessToken").mockReturnValue({ accessToken: "preview-token", accessTokenExpires: Date.now() + 1000 });
+    const loadImage = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(["image"]) });
+    vi.stubGlobal("fetch", loadImage);
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = vi.fn().mockReturnValue("blob:preview");
+        static revokeObjectURL = vi.fn();
+      }
+    );
     api.createDeviceSnapshotSession.mockResolvedValue({ code: 0, message: "", data: session() });
     api.getDeviceSnapshotSession.mockResolvedValue({
       code: 0,
@@ -125,7 +139,11 @@ describe("SnapshotConfigPanel", () => {
     expect(wrapper.get("[data-testid='snapshot-status']").text()).toBe("已完成 2/2");
     const images = wrapper.get("[data-testid='snapshot-results']").findAll("img");
     expect(images).toHaveLength(2);
-    expect(images[0].attributes("src")).toContain("shot-1.jpg");
+    expect(images[0].attributes("src")).toBe("blob:preview");
+    expect(loadImage).toHaveBeenCalledWith(
+      expect.stringContaining("/api/gb28181/device-mgmt/snapshots/1/content"),
+      expect.objectContaining({ headers: { Authorization: "Bearer preview-token" } })
+    );
     wrapper.unmount();
   });
 

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,10 +22,12 @@ import (
 )
 
 const maxImageBytes = 10 << 20
+const MaxUploadBodyBytes = 11 << 20
 
 var (
 	ErrNotFound     = errors.New("snapshot session not found")
 	ErrInvalidImage = errors.New("invalid snapshot image")
+	ErrImageLimit   = errors.New("snapshot image limit reached")
 )
 
 type State string
@@ -87,6 +90,7 @@ type Registry struct {
 	root     string
 	sessions map[string]*Session
 	byToken  map[string]string
+	uploads  [64]sync.Mutex
 }
 
 func NewRegistry(root string) *Registry {
@@ -177,7 +181,24 @@ func (r *Registry) Upload(token, filename, contentType string, source io.Reader)
 		return File{}, err
 	}
 	path := filepath.Join(directory, filename)
-	if err := os.WriteFile(path, payload, 0o640); err != nil {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	session := r.sessions[sessionID]
+	if session == nil {
+		return File{}, ErrNotFound
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		files, err := os.ReadDir(directory)
+		if err != nil {
+			return File{}, err
+		}
+		if len(files) >= session.SnapNum {
+			return File{}, ErrImageLimit
+		}
+	} else if err != nil {
+		return File{}, err
+	}
+	if err := writeSnapshotFile(path, payload); err != nil {
 		return File{}, err
 	}
 	// RelPath 用正斜杠手工拼（不用 filepath.Join）：它是要**落库**的，而库可能被
@@ -189,12 +210,6 @@ func (r *Registry) Upload(token, filename, contentType string, source io.Reader)
 	file := File{
 		Name: filename, Path: path, RelPath: relative,
 		Size: int64(len(payload)), MD5: hex.EncodeToString(digest[:]), ReceivedAt: time.Now(),
-	}
-	r.mu.Lock()
-	session := r.sessions[sessionID]
-	if session == nil {
-		r.mu.Unlock()
-		return File{}, ErrNotFound
 	}
 	replaced := false
 	for index := range session.Files {
@@ -209,8 +224,36 @@ func (r *Registry) Upload(token, filename, contentType string, source io.Reader)
 	}
 	session.State, session.UpdatedAt = StateReceiving, time.Now()
 	r.completeLocked(session)
-	r.mu.Unlock()
 	return file, nil
+}
+
+// LockUpload serializes the file write and library registration for a token.
+func (r *Registry) LockUpload(token string) func() {
+	lock := &r.uploads[crc32.ChecksumIEEE([]byte(token))%uint32(len(r.uploads))]
+	lock.Lock()
+	return lock.Unlock
+}
+
+func (r *Registry) AcceptsUpload(token string) bool {
+	if r.db != nil {
+		return r.restoreUpload(token)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.byToken[token] != ""
+}
+
+func writeSnapshotFile(path string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".snapshot-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 // OnUploadSnapShotFinished 处理 **A.2.5.7 标准形态**的抓拍传输完成通知（**一对多**）。

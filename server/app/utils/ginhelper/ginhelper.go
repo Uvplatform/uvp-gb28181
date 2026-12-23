@@ -89,6 +89,11 @@ func isStandardAccessLogMethod(method string) bool {
 }
 
 func redactAccessLogPath(path string) string {
+	for _, prefix := range []string{"/api/gb28181/device-snapshots/uploads/", "/api/gb28181/cascade-snapshots/uploads/"} {
+		if strings.HasPrefix(path, prefix) {
+			return prefix + "REDACTED"
+		}
+	}
 	if isOpenAPIAccessLogPath(path) {
 		return "/openapi"
 	}

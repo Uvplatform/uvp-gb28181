@@ -220,6 +220,7 @@ var playAuthRuntimeReady atomic.Bool
 // configuration. Keeping the aggregate here also gives OpenAPI consumers one
 // stable resource instead of exposing every internal configuration family.
 type ServiceConfig struct {
+	SnapshotUpload                   *gbconfig.SnapshotUploadSettings       `json:"snapshotUpload,omitempty"`
 	PositionHistory                  PositionHistoryConfig                  `json:"positionHistory"`
 	CloudRecordingRetention          CloudRecordingRetentionConfig          `json:"cloudRecordingRetention"`
 	SDPExtension                     SDPExtensionConfig                     `json:"sdpExtension"`
@@ -306,6 +307,7 @@ func (sc *ServiceConfigController) currentServiceConfig() ServiceConfig {
 	}
 	cascade := gbconfig.CurrentCascadeSettings()
 	return ServiceConfig{
+		SnapshotUpload:  snapshotUploadSettings(),
 		PositionHistory: position, CloudRecordingRetention: CloudRecordingRetentionConfig{RetentionDays: cloud},
 		SDPExtension:         SDPExtensionConfig{Enabled: gbconfig.SDPExtensionEnabled()},
 		DeviceTimeSync:       currentDeviceTimeSyncConfig(),
@@ -374,6 +376,9 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 	defer sc.playbackSettingsMu.Unlock()
 	unlock := logcleanup.LockConfig()
 	previous := sc.currentServiceConfig()
+	if request.SnapshotUpload == nil {
+		request.SnapshotUpload = previous.SnapshotUpload
+	}
 	if request.Cascade == nil {
 		request.Cascade = previous.Cascade
 	}
@@ -403,6 +408,7 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 		}
 	}
 	request.FixedAddressPlayback = sc.fixedPlaybackSettings()
+	request.SnapshotUpload = snapshotUploadSettings()
 	// 校时配置有变化（或调用方带了 ?sync=1）时立刻取一次时：用户改完服务器
 	// 点「保存」就能知道通不通，不必等后台 10 分钟那一轮。
 	forceSync := forceTimeSyncRequested(c)
@@ -415,6 +421,13 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 }
 
 func validateServiceConfig(v ServiceConfig) error {
+	if v.SnapshotUpload != nil {
+		address, err := gbconfig.SnapshotUploadAddress(v.SnapshotUpload.Address)
+		if err != nil {
+			return err
+		}
+		v.SnapshotUpload.Address = address
+	}
 	if err := gbconfig.ValidateDeviceTimeSyncNTPServers(v.DeviceTimeSync.NTPServer); err != nil {
 		return err
 	}
@@ -477,6 +490,9 @@ func validateServiceConfig(v ServiceConfig) error {
 }
 
 func applyServiceConfig(v ServiceConfig) {
+	if v.SnapshotUpload != nil {
+		app.ConfigYml.Set(gbconfig.SnapshotUploadAddressKey, v.SnapshotUpload.Address)
+	}
 	if v.Cascade != nil {
 		app.ConfigYml.Set(gbconfig.CascadeUserAgentConfigKey, v.Cascade.UserAgent)
 		app.ConfigYml.Set(gbconfig.CascadePlatformNameConfigKey, v.Cascade.PlatformName)
@@ -517,6 +533,11 @@ func applyServiceConfig(v ServiceConfig) {
 	app.ConfigYml.Set(gbconfig.VideoShareTTLSecondsConfigKey, v.VideoShare.TTLSeconds)
 	app.ConfigYml.Set(gbconfig.RecordCacheTailToleranceSecConfigKey, v.RecordCacheTailToleranceSec)
 	app.ConfigYml.Set(gbconfig.SIPTraceEnabledConfigKey, v.SIPLog.Enabled)
+}
+
+func snapshotUploadSettings() *gbconfig.SnapshotUploadSettings {
+	settings := gbconfig.CurrentSnapshotUploadSettings()
+	return &settings
 }
 
 func SetPlayAuthRuntimeReady(ready bool) {

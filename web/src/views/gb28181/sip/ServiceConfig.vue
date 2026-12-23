@@ -12,12 +12,14 @@ import {
   type PlayAuthConfig,
   type CascadeSettingsConfig,
   type DeviceTimeSyncStatus,
-  type PlaybackSettingsConfig
+  type PlaybackSettingsConfig,
+  type SnapshotUploadConfig
 } from "@/api/gb28181";
 import { useDevicesSize } from "@/hooks/useDevicesSize";
 import SNumberField from "@/components/s-number-field/index.vue";
 import { PLAYBACK_PROTOCOL_DICT_CODE, playbackProtocolOptionsFromDictionary } from "../playbackProtocol";
 import DeviceTimeSyncPanel from "./DeviceTimeSyncPanel.vue";
+import SnapshotUploadPanel from "./SnapshotUploadPanel.vue";
 import GbTabIcon from "./components/GbTabIcon.vue";
 import {
   createCascadeSettingsDraft,
@@ -56,6 +58,21 @@ const serviceConfigTabs = [
 ] as const;
 const activeTab = ref("gb");
 const draft = reactive(createStaticServiceConfigDraft());
+const snapshotUpload = ref<SnapshotUploadConfig>({ address: "" });
+const snapshotUploadManual = ref(false);
+const snapshotUploadAddress = ref("");
+const snapshotUploadChanged = computed(() =>
+  snapshotUploadManual.value
+    ? snapshotUploadAddress.value.trim() !== snapshotUpload.value.address || !snapshotUpload.value.address
+    : !!snapshotUpload.value.address
+);
+const snapshotUploadValid = computed(() => !snapshotUploadManual.value || !!snapshotUploadAddress.value.trim());
+
+function applySnapshotUpload(config?: SnapshotUploadConfig) {
+  snapshotUpload.value = config ?? { address: "" };
+  snapshotUploadManual.value = !!snapshotUpload.value.address;
+  snapshotUploadAddress.value = snapshotUpload.value.address;
+}
 const positionHistoryLoading = ref(true);
 const positionHistorySaving = ref(false);
 const positionHistoryReady = ref(false);
@@ -278,6 +295,7 @@ const playAuthTTLValid = computed(
 );
 const hasChanges = computed(
   () =>
+    snapshotUploadChanged.value ||
     positionHistoryChanged.value ||
     videoShareConfigChanged.value ||
     sdpExtensionChanged.value ||
@@ -394,6 +412,7 @@ async function loadPlaybackProtocolOptions() {
 }
 
 function resetDraft() {
+  applySnapshotUpload(snapshotUpload.value);
   Object.assign(draft.cascade, savedCascadeSettings);
   draft.videoShare.defaultEnabled = savedVideoShareDefaultEnabled.value;
   Object.assign(draft.videoShare, videoShareTTLChoiceFromSeconds(savedVideoShareTTLSeconds.value));
@@ -510,7 +529,8 @@ async function saveConfig(forceTimeSync = false) {
     !videoShareConfigValid.value ||
     !recordCacheTailToleranceValid.value ||
     !playTimeoutValid.value ||
-    !playAuthTTLValid.value
+    !playAuthTTLValid.value ||
+    !snapshotUploadValid.value
   )
     return;
   if (!hasChanges.value && !forceTimeSync) {
@@ -519,6 +539,9 @@ async function saveConfig(forceTimeSync = false) {
   aggregateSaving.value = true;
   try {
     const payload = {
+      ...(snapshotUploadChanged.value
+        ? { snapshotUpload: { address: snapshotUploadManual.value ? snapshotUploadAddress.value.trim() : "" } }
+        : {}),
       positionHistory: { enabled: draft.saveMobilePositionHistory, retentionDays: draft.positionHistoryRetentionDays },
       cloudRecordingRetention: { retentionDays: draft.cloudRecordingRetentionDays },
       recordCacheTailToleranceSec: draft.recordCacheTailToleranceSec,
@@ -569,6 +592,7 @@ async function saveConfig(forceTimeSync = false) {
       : await updateServiceConfig(payload);
     if (response.code !== 0) throw new Error(response.message || "保存配置失败");
     const v = response.data;
+    applySnapshotUpload(v.snapshotUpload);
     applyCascadeSettings(v.cascade);
     draft.videoShare.defaultEnabled = v.videoShare.defaultEnabled;
     Object.assign(draft.videoShare, videoShareTTLChoiceFromSeconds(v.videoShare.ttlSeconds));
@@ -675,6 +699,7 @@ async function loadServiceConfig() {
     const response = await fetchServiceConfig();
     if (response.code !== 0) throw new Error(response.message || "加载配置失败");
     const v = response.data;
+    applySnapshotUpload(v.snapshotUpload);
     applyCascadeSettings(v.cascade);
     draft.videoShare.defaultEnabled = v.videoShare.defaultEnabled;
     Object.assign(draft.videoShare, videoShareTTLChoiceFromSeconds(v.videoShare.ttlSeconds));
@@ -853,7 +878,8 @@ onUnmounted(() => {
             !recordCacheTailToleranceValid ||
             !playTimeoutValid ||
             !playAuthTTLValid ||
-            !deviceTimeSyncServerValid
+            !deviceTimeSyncServerValid ||
+            !snapshotUploadValid
           "
           @click="saveConfig()"
         >
@@ -871,6 +897,13 @@ onUnmounted(() => {
       aria-labelledby="service-config-tab-gb"
       data-tab-panel="gb"
     >
+      <SnapshotUploadPanel
+        v-model:manual="snapshotUploadManual"
+        v-model:address="snapshotUploadAddress"
+        :effective-address="snapshotUpload.effectiveAddress"
+        :disabled="!configReady || configSaving"
+        :unsaved="snapshotUploadChanged"
+      />
       <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
         <a-form class="uvp-system-form" :layout="formLayout" :model="draft" auto-label-width>
           <a-row :gutter="24">

@@ -299,6 +299,7 @@ func TestUploadDeviceSnapshotRejectsUnknownTokenAndBadImage(t *testing.T) {
 }
 
 func TestCreateSnapshotSessionDispatchesCapabilityUploadURL(t *testing.T) {
+	t.Setenv("UVP_SNAPSHOT_UPLOAD_BASE_URL", "http://192.168.10.120:51065")
 	controller, db, channel, _ := newPTZResourceController(t)
 	require.NoError(t, db.AutoMigrate(&devicecapture.Task{}, &basemodels.SysDepartment{}, &basemodels.SysRole{}, &basemodels.SysUserRole{}, &basemodels.User{}))
 	seedDeptScopedUser(t, db, 12, 10)
@@ -315,10 +316,7 @@ func TestCreateSnapshotSessionDispatchesCapabilityUploadURL(t *testing.T) {
 
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/channel/"+uintStr(channel.ID)+"/snapshot-sessions", strings.NewReader(`{"snapNum":2,"interval":3}`))
-	// ⛔ Host 必须是**设备可达的局域网地址**：`UploadURL` 由它派生，取回环地址会被
-	// `统一设备入口解析` 当场拒发（设备是另一台机器）。
-	// 取值与真机形态一致：前端 vite 在 5177。
-	request.Host = "192.168.10.120:5177"
+	request.Host = "console.example"
 	request.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(response, request)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
@@ -342,8 +340,7 @@ func TestCreateSnapshotSessionDispatchesCapabilityUploadURL(t *testing.T) {
 	require.Contains(t, operation.PayloadJSON, "/api/gb28181/device-snapshots/uploads/",
 		"上传地址必须由平台生成并写进配置")
 	require.Contains(t, operation.PayloadJSON,
-		`"uploadUrl":"http://192.168.10.120:5177/api/gb28181/device-snapshots/uploads/`,
-		"上传地址由请求 Host 派生（设备从局域网回连的那条路）")
+		`"uploadUrl":"http://192.168.10.120:51065/api/gb28181/device-snapshots/uploads/`)
 	// ⛔ 这里**不断言 SIP 报文正文**：`response_required=true` 的命令由 scheduler 下发
 	// （`Execute` 只落一条 queued），而 scheduler 是 app 主循环驱动的，单元测试里不跑。
 	// 报文形态由协议层锚点覆盖：`manscdp.TestBuildSnapShotConfigUsesDeviceConfigCmdType`

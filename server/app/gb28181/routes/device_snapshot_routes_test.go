@@ -24,7 +24,7 @@ func TestRegisterRoutesIncludesDeviceSnapshotEndpoints(t *testing.T) {
 	// 靠 gin 的 307 尾斜杠重定向兜不住（设备不跟随）⇒ 只有 catch-all 才匹配得上。
 	require.True(t, routes["POST /api/gb28181/device-snapshots/uploads/*token"])
 	require.True(t, routes["PUT /api/gb28181/device-snapshots/uploads/:token/:filename"])
-	require.True(t, routes["GET /api/gb28181/device-snapshots/uploads/:token/:filename"])
+	require.False(t, routes["GET /api/gb28181/device-snapshots/uploads/:token/:filename"])
 	// ⭐ 图像库稳定读接口：按库行 id 取图（JWT + gb28181:device:snapshot）。
 	// ⛔ 用**全路径常量**断言，钉的是"路由真的注册在这个路径上"（鉴权中间件按 path+method
 	// 查 casbin，路径写歪的表现是"接口通但恒 403"，而且不报任何错）。

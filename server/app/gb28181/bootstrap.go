@@ -1450,7 +1450,7 @@ func startSIPDependenciesWithFactory(cfg gbconfig.Config, authority *processauth
 		})
 		openAPIAdapterRegistrations = append(openAPIAdapterRegistrations,
 			openapiadapters.NewDeviceSessionLibraryAdapterRegistrations(openAPILibrary)...)
-		// UploadURL is resolved per request by the shared trusted ingress middleware.
+		// Console and OpenAPI captures share the configured device upload endpoint.
 		openAPICaptures := openapidevicesessions.NewService(openapidevicesessions.Config{
 			DB: deviceDB, Captures: deviceCaptureRegistry, Commands: newPTZService, UploadURL: openapidevicesessions.RequestUploadURL,
 		})
@@ -2534,12 +2534,12 @@ func startPositionHistoryPruner() {
 // ⛔ 它**刻意不跟通道快照共用** `httpserver.serverroot`。那个目录被
 // `engine.Static(serverrootpath, serverroot)`（默认 `/public` → `./resource/public`）
 // **免鉴权**挂载：2026-09-20 实测 `curl /public/gb-channel-snapshot/…jpg` → 200 + 47255B 真图。
-// 设备抓拍图落在那里，等于把 `snapshotUploadURL` 下发的 token **整条旁路掉** ——
+// 设备抓拍图落在那里会绕过图像库取图接口的登录和数据范围校验。
 // 图片路径 = 静态根 + 固定两段，任何能访问 IP 的人只要知道路径就能取图，不需要 token。
 //
 // ⇒ 固定用静态根目录的**兄弟目录**（默认 `./resource`）：既天然不在 `Static` 挂载树里，
 // 又能随 `serverroot` 一起被运维改到别的卷上，不必新增配置项。
-// 读取一律走 `GET /api/gb28181/device-snapshots/uploads/:token/:filename`（token 即凭证）。
+// 管理端通过图像库的鉴权接口读图，上传令牌只用于写入。
 //
 // ⚠️ 暴露面澄清：gin 的 `Static` 关闭了目录列举（实测 `/public/` 与 `/public/gb-device-snapshots/`
 // 均 404），所以旧行为是"知道确切路径即可读"，**不是**"可遍历"。迁移仍是必要的收敛。

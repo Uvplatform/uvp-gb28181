@@ -288,6 +288,8 @@ func TestUploadRecordsRelativePathAndDigest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, file.MD5, again.MD5)
 	require.Equal(t, file.RelPath, again.RelPath)
+	_, err = registry.Upload(session.UploadToken, "shot-2.jpg", "image/jpeg", bytes.NewReader(jpeg))
+	require.ErrorIs(t, err, ErrImageLimit)
 }
 
 // TestFilePathResolvesLibraryRelativePath 是**稳定读接口**的路径解析锚点：

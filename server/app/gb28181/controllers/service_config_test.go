@@ -65,6 +65,7 @@ func newServiceConfigRouter(controller *ServiceConfigController) *gin.Engine {
 }
 
 func TestServiceConfigController_AggregateGetAndPut(t *testing.T) {
+	t.Setenv("UVP_SNAPSHOT_UPLOAD_BASE_URL", "http://capture.internal:51065")
 	previous := app.ConfigYml
 	t.Cleanup(func() { app.ConfigYml = previous })
 	config := &serviceConfigTestYAML{values: map[string]interface{}{}}
@@ -80,6 +81,8 @@ func TestServiceConfigController_AggregateGetAndPut(t *testing.T) {
 	require.NoError(t, json.Unmarshal(get.Body.Bytes(), &envelope))
 	require.NotNil(t, envelope.Data.Cascade)
 	require.Equal(t, "UVP-GB28181", envelope.Data.Cascade.UserAgent)
+	require.Equal(t, "http://capture.internal:51065", envelope.Data.SnapshotUpload.EffectiveAddress)
+	envelope.Data.SnapshotUpload.Address = " https://capture.example/ "
 	envelope.Data.Cascade = &gbconfig.CascadeSettings{UserAgent: "Gateway/1.0", PlatformName: "Regional platform", Manufacturer: "Vendor", Model: "Gateway", CivilCode: "340200", Address: "Monitoring center"}
 	envelope.Data.PTZDefaultSpeed.Level = 8
 	envelope.Data.SIPCommandTimeout.TimeoutSec = 20
@@ -97,6 +100,18 @@ func TestServiceConfigController_AggregateGetAndPut(t *testing.T) {
 	require.Equal(t, "Gateway/1.0", config.values[gbconfig.CascadeUserAgentConfigKey])
 	require.Equal(t, "Regional platform", config.values[gbconfig.CascadePlatformNameConfigKey])
 	require.Equal(t, "340200", config.values[gbconfig.CascadeCivilCodeConfigKey])
+	require.Equal(t, "https://capture.example", config.values[gbconfig.SnapshotUploadAddressKey])
+	require.Contains(t, put.Body.String(), `"effectiveAddress":"https://capture.example"`)
+	envelope.Data.SnapshotUpload = nil
+	legacy := httptest.NewRecorder()
+	router.ServeHTTP(legacy, httptest.NewRequest(http.MethodPut, "/service-config", jsonBody(t, envelope.Data)))
+	require.Equal(t, http.StatusOK, legacy.Code, legacy.Body.String())
+	require.Equal(t, "https://capture.example", config.values[gbconfig.SnapshotUploadAddressKey])
+	envelope.Data.SnapshotUpload = &gbconfig.SnapshotUploadSettings{Address: "http://capture.example/path"}
+	invalid := httptest.NewRecorder()
+	router.ServeHTTP(invalid, httptest.NewRequest(http.MethodPut, "/service-config", jsonBody(t, envelope.Data)))
+	require.Equal(t, http.StatusBadRequest, invalid.Code, invalid.Body.String())
+	require.Equal(t, "https://capture.example", config.values[gbconfig.SnapshotUploadAddressKey])
 }
 
 func TestServiceConfigController_RejectsInvalidRecordCacheTailTolerance(t *testing.T) {

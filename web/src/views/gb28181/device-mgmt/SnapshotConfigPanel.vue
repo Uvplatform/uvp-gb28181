@@ -3,9 +3,9 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { Camera, Images, Loader2 } from "@lucide/vue";
 import { createDeviceSnapshotSession, getDeviceSnapshotSession, type DeviceSnapshotSession } from "@/api/gb28181";
-import { getAccessToken } from "@/utils/auth";
+import { formatToken, getAccessToken } from "@/utils/auth";
 import { getBaseUrl } from "@/api/utils";
-import { SNAPSHOT_LIBRARY_PATH, snapshotTaskStateLabel, snapshotContentImageUrl } from "../snapshot-library/snapshotLibraryState";
+import { SNAPSHOT_LIBRARY_PATH, snapshotTaskStateLabel } from "../snapshot-library/snapshotLibraryState";
 import FactChannelPicker from "./FactChannelPicker.vue";
 import type { FactChannelOption } from "./deviceFactChannel";
 
@@ -68,10 +68,42 @@ function running(state: string) {
   return ["creating", "waiting", "receiving"].includes(state);
 }
 
+const previews = ref<Record<string, string>>({});
+const libraryPath = /^\/api\/gb28181\/device-mgmt\/snapshots\/\d+\/content$/;
+const previewPaths = computed(() =>
+  JSON.stringify(session.value?.files.map(file => file.url).filter(url => libraryPath.test(url)) ?? [])
+);
+
+watch(previewPaths, (value, _, onCleanup) => {
+  const paths: string[] = JSON.parse(value);
+  const requested = new Set(paths);
+  for (const [path, url] of Object.entries(previews.value)) {
+    if (requested.has(path)) continue;
+    URL.revokeObjectURL(url);
+    delete previews.value[path];
+  }
+  const access = getAccessToken()?.accessToken;
+  if (!access) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  for (const path of requested) {
+    if (previews.value[path]) continue;
+    void fetch(getBaseUrl() + path, {
+      headers: { Authorization: formatToken(access) },
+      signal: controller.signal
+    })
+      .then(async response => {
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (!controller.signal.aborted) previews.value[path] = URL.createObjectURL(blob);
+      })
+      .catch(() => {});
+  }
+});
+
 function fileUrl(url: string) {
-  return url.startsWith("/api/gb28181/device-mgmt/snapshots/")
-    ? snapshotContentImageUrl(url, getAccessToken()?.accessToken, getBaseUrl())
-    : url;
+  if (libraryPath.test(url)) return previews.value[url];
+  return url.startsWith("/api/gb28181/device-snapshots/uploads/") ? url : undefined;
 }
 
 function statusText() {
@@ -135,7 +167,10 @@ watch([() => props.channelId, () => props.canSnapshot], () => {
   pending.value = false;
 });
 
-onBeforeUnmount(() => clearPolling());
+onBeforeUnmount(() => {
+  clearPolling();
+  for (const url of Object.values(previews.value)) URL.revokeObjectURL(url);
+});
 
 const selectedChannel = computed(() => props.channelOptions.find(option => option.value === props.channelId) ?? null);
 const formValid = computed(
@@ -282,7 +317,7 @@ function openInLibrary() {
 
       <div v-if="session?.files.length" class="snapshot-results" data-testid="snapshot-results">
         <a v-for="file in session.files" :key="file.name" :href="fileUrl(file.url)" target="_blank" rel="noopener noreferrer">
-          <img :src="fileUrl(file.url)" :alt="file.name" /><span>{{ file.name }}</span>
+          <img v-if="fileUrl(file.url)" :src="fileUrl(file.url)" :alt="file.name" /><span>{{ file.name }}</span>
         </a>
       </div>
     </section>

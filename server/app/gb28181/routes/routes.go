@@ -1035,8 +1035,6 @@ func RegisterRoutes(protected *gin.RouterGroup) {
 			// 图像库稳定读接口:按 gb_channel_snapshot.id 取图,凭证是 JWT + gb28181:device:snapshot。
 			// ⛔ 路径走 gbmodels.SnapshotLibraryRoutePath(组内相对路径),与迁移里登记的
 			// sys_api 全路径(SnapshotLibraryAPIPath)由同一个定义绑定,不会写歪。
-			// 另有一条**免鉴权**的 `…/device-snapshots/uploads/:token/:filename`(见 RegisterContentRoutes),
-			// 那条的凭证是会话令牌、会随会话过期,只服务"刚下发那一批"的即时预览。两条都要留。
 			dmgmt.GET(gbmodels.SnapshotLibraryRoutePath, deviceMgmtController.SnapshotContent)
 			// 图像库**列表**接口:按通道/时间段/来源翻历史抓拍图(只出元数据 + 取图地址)。
 			// ⛔ 与上面那条读图接口是**两条不同层的路径**(`/snapshots` 与 `/snapshots/:id/content`),
@@ -1171,7 +1169,6 @@ func RegisterContentRoutes(engine *gin.Engine) {
 	//    所以这里用 catch-all，把"尾斜杠 / 文件名"都作为同一个 token 参数交给控制器解析。
 	engine.POST("/api/gb28181/device-snapshots/uploads/*token", deviceMgmtController.UploadDeviceSnapshot)
 	engine.PUT("/api/gb28181/device-snapshots/uploads/:token/:filename", deviceMgmtController.UploadDeviceSnapshot)
-	engine.GET("/api/gb28181/device-snapshots/uploads/:token/:filename", deviceMgmtController.DeviceSnapshotContent)
 	engine.GET("/api/gb28181/cloud-recordings/downloads/:taskId/content", func(c *gin.Context) {
 		currentCloudRecordingCatalogController().DownloadContent(c)
 	})

@@ -47,6 +47,7 @@ events {
 }
 
 http {
+    include "@ROOT@/config/nginx.d/*.conf";
 
     # 上游若已声明协议（外层 TLS 终止：NPM / SLB / 客户 nginx），沿用它的；
     # 只有直连（没有该头）时才用本跳 $scheme。

@@ -405,9 +405,8 @@ describe("ServiceConfig edit mode", () => {
     expect(wrapper.get("[data-tab-panel='playback']").attributes("style")).toBeUndefined();
     expect(wrapper.get("[data-tab-panel='gb']").attributes("style")).toContain("display: none");
     await tabs[0].trigger("click");
-    // 设备校时独立成页签后多了「配置卡 + 状态卡」两张卡与一个表单。
-    expect(wrapper.findAll(".uvp-system-panel")).toHaveLength(5);
-    expect(wrapper.findAll(".uvp-system-form")).toHaveLength(4);
+    expect(wrapper.findAll(".uvp-system-panel")).toHaveLength(6);
+    expect(wrapper.findAll(".uvp-system-form")).toHaveLength(5);
     expect(wrapper.findAll(".uvp-config-view")).toHaveLength(0);
     expect(wrapper.findAll(".uvp-config-badge")).toHaveLength(0);
     expect(wrapper.findAll("input[type='number']")).toHaveLength(6);
