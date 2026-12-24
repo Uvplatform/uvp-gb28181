@@ -258,11 +258,20 @@ config/    全部配置（config.yml + config.env，含密钥）
 
 更换数据库连接配置后，需要重启升级助手以更新备份登记。可先执行 `./uvp-gb28181-ctl.sh stop-updater`，再执行 `./uvp-gb28181-ctl.sh start-updater`。升级前会检查备份登记与当前数据库一致。
 
-ZLM 的录像落盘目录固定在 `data/zlm-recordings`（启动时由 `uvp-setup zlm-record-path` 写进
+ZLM 的录像默认保存在 `data/zlm-recordings`（启动时由 `uvp-setup zlm-record-path` 写进
 `config/zlm.ini` 的 `[protocol] mp4_save_path`），既不在版本目录里、也不随升级变化 ⇒
 **升级后旧录像照样能播、也不会被清理旧版本时连带删掉**。现场的独立绝对录像目录继续使用，
 同时会被自动收进 `[api] downloadRoot`（ZLM 的下载接口只肯读这个根下的文件）。
 在线升级保留录像目录，数据库升级备份不重复拷贝其中的大文件。
+
+### 更换录像和抓图缓存目录
+
+在「节点详情 → 录制与截图」填写**媒体节点所在机器**的绝对路径。点击「检测目录」会在目标目录或最近已存在的上级目录创建并删除一个临时文件，不会创建目标目录或保存配置。保存时节点会重新检查并创建缺失目录。
+
+- **录像**使用 `protocol.mp4_save_path`。已有下载范围之外的路径须使用独立空目录，不能经过符号链接。确认后节点会将该目录追加到 `api.downloadRoot`，并保留历史下载目录。旧文件不会自动迁移，旧磁盘仍需保持挂载。
+- **抓图缓存**使用 `api.snapRoot`。请选择独立于录像的目录。更改它不会增加下载授权，也不会改变设备上传图片的图像库存储位置。
+- **权限不足**时，在媒体节点用 `ps -C MediaServer -o user,group` 查看运行账号，再由管理员创建专用目录并授权。例如服务使用 `ubuntu:ubuntu`，且目标目录尚不存在时，可执行 `sudo install -d -m 0750 -o ubuntu -g ubuntu /opt/uvp-record /opt/uvp-snap`。无需修改整个 `/opt` 的权限。
+- **旧版节点**仅支持原下载范围内的录像路径。自动扩展下载范围和上级目录写入检测需要配套升级 UVP 前后端及 MediaServer。发布前可用 `python3 scripts/test-zlm-storage.py /path/to/MediaServer` 在开发机上验证本机二进制，需要 Go 和 FFmpeg。
 
 ---
 
