@@ -159,6 +159,15 @@
 #              ❗ 它**不在 `uvp-gb28181-ctl.sh` 的端口预检清单内**（脚本无从预知向导里最终填了什么）；
 #                若该端口被占，保存引导页时会直接报 bind 失败。
 #
+#  51065      抓拍上传收图入口（nginx 独立明文 HTTP，监听 0.0.0.0）
+#              ⭐ 设备把抓拍图片 POST/PUT 到 /api/gb28181/device-snapshots/uploads/<token>。
+#                脚本首次启动自动生成 config/nginx.d/snapshot-upload.conf，并把该端口
+#                作为 UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT 交给后端，公网部署自动模式
+#                直接拼出 http://<SIP 公网 IP>:51065，无需在配置页手填。
+#              ⚠️ 防火墙需额外放行 TCP 51065（段外一位）；只给内网/VPN 设备用时
+#                可改 config.env 的 UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT 并同步改
+#                nginx.d/snapshot-upload.conf 的 listen。
+#
 # ---------------- ⛔ 为什么 8000 会咬人（2026-10-12 客户 Ubuntu 16 实机）----------------
 # ZLM 的 WebRTC 媒体是 **UDP + TCP 两套监听**，对应 config.ini 里两个键：
 #     `[rtc] port`     → UDP（同步器一直有改）
@@ -214,6 +223,7 @@
 #  1) TCP 51000-51064      一条规则覆盖全部对外端口（含 SIP 的 TCP）
 #                          （内部的 51002/51003 也落在这段里，想精确排除就拆成
 #                            TCP 51000-51001 + TCP 51004-51064 两条）
+#     TCP 51065            抓拍上传收图入口（设备回传抓拍图片）
 #  2) UDP 51011,51013,51014-51064
 #                          SRT / STUN-TURN / RTP 收流 / SIP（都必须开 UDP）
 #

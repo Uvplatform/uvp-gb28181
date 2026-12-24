@@ -1,11 +1,20 @@
-# Copy as config/nginx.d/snapshot-upload.conf. Use the deployment's private
-# or VPN interface IP and an available port, then reload Nginx.
+# 抓拍上传收图入口（独立明文 HTTP 端口，设备 POST/PUT 图片进来）。
+#
+# ⭐ 正常不需要手工复制：独立包（Linux/Windows）与 Compose 安装脚本首次启动时会
+#    自动生成 config/nginx.d/snapshot-upload.conf（监听 0.0.0.0:51065，Windows 为
+#    15565，Compose 为端口段基址 + 65），并让后端自动模式直接拼出上传地址。
+#    只有需要自定义监听地址/端口时才参考本文件手工修改生成的配置。
+#
+# 现场自定义时注意：listen 端口必须与部署声明的 UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT
+# 一致，否则平台下发给设备的地址会连不上。
+# 公网部署直接监听 0.0.0.0；只给内网/VPN 设备用可改成内网或 VPN 接口 IP，并在配置页
+# 用手动模式填对应地址。
 limit_req_zone $binary_remote_addr zone=uvp_snapshot_per_address:1m rate=10r/s;
 limit_conn_zone $binary_remote_addr zone=uvp_snapshot_connections:1m;
 limit_conn_zone $server_name zone=uvp_snapshot_total:1m;
 
 server {
-    listen 127.0.0.1:51065;
+    listen 0.0.0.0:51065;
     server_name uvp-snapshot-upload;
     access_log off;
     error_log stderr emerg;

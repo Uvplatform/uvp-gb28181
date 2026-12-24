@@ -98,6 +98,10 @@ ZLM_HTTP_PORT="${ZLM_HTTP_PORT:-51004}"
 # SIP 端口默认取段内最后一位。⛔ 不写死 51064：段一平移，烤进前端产物的
 # 51064 就落在段外，防火墙一条规则覆盖不到 ⇒ 设备注册不通。
 SIP_PORT="${SIP_PORT:-$((HTTPS_PORT + 64))}"
+# 抓拍上传收图入口：独立明文 HTTP 端口，默认取段后一位（base+65，默认 51065）。
+# nginx 按它生成 config/nginx.d/snapshot-upload.conf（监听 0.0.0.0），后端自动模式
+# 用它 + SIP 公网对外 IP 拼上传地址。可单独用 --snapshot-upload-port 覆盖。
+SNAPSHOT_UPLOAD_PORT="${UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT:-$((HTTPS_PORT + 65))}"
 
 log()  { printf '[uvp-install] %s\n' "$*"; }
 fail() { printf '[uvp-install][ERROR] %s\n' "$*" >&2; exit 1; }
@@ -226,7 +230,7 @@ log "  版本 ${VERSION}"
 # ⛔ 放在这里而不是派生处：上面还没定义 fail()。拼错一个非数字的端口，
 #    会让后面的 python 预检在 int() 上抛 ValueError，报的是一大段 traceback，
 #    现场完全看不出"是你把端口写成 5l000 了"。
-for _port_value in "$HTTPS_PORT" "$HTTP_PORT" "$BACKEND_PORT" "$REDIS_PORT" "$ZLM_HTTP_PORT" "$SIP_PORT"; do
+for _port_value in "$HTTPS_PORT" "$HTTP_PORT" "$BACKEND_PORT" "$REDIS_PORT" "$ZLM_HTTP_PORT" "$SIP_PORT" "$SNAPSHOT_UPLOAD_PORT"; do
   case "$_port_value" in
     ''|*[!0-9]*) fail "端口必须是整数，当前值：${_port_value}" ;;
   esac
@@ -276,7 +280,7 @@ fi
 #      监听占用 = 必须换段；出站占用 = 可等几十秒重试 / 换段 / 预留端口。
 SEG_END=$((HTTPS_PORT + 64))
 log "预检端口占用（整段 ${HTTPS_PORT}-${SEG_END}：监听状态 + 出站连接占用；ss 不可用时回退逐个试绑）"
-"$PY" - "$HTTPS_PORT" "$SEG_END" "$HTTP_PORT" "$BACKEND_PORT" "$REDIS_PORT" "$ZLM_HTTP_PORT" "$SIP_PORT" <<'PORTS_PY'
+"$PY" - "$HTTPS_PORT" "$SEG_END" "$HTTP_PORT" "$BACKEND_PORT" "$REDIS_PORT" "$ZLM_HTTP_PORT" "$SIP_PORT" "$SNAPSHOT_UPLOAD_PORT" <<'PORTS_PY'
 import socket
 import subprocess
 import sys
@@ -384,7 +388,7 @@ PORTS_PY
 
 # ============================================================ 目录布局 ====
 log "创建安装目录 $ROOT"
-mkdir -p "$ROOT"/{config/tls,data/{database,redis,uploads,channel-snapshots,zlm-www,process-authority,updater-inbox},logs/{backend,nginx,zlm},run/nginx,updater-gate,updater-state}
+mkdir -p "$ROOT"/{config/{tls,nginx.d},data/{database,redis,uploads,channel-snapshots,zlm-www,process-authority,updater-inbox},logs/{backend,nginx,zlm},run/nginx,updater-gate,updater-state}
 
 # ⛔ 业务目录属主必须是业务 UID/GID：容器以该 UID 跑，目录属主不对的话
 #    写入会静默失败（表现为"能起来、但 SQLite 建库失败"，日志里只有 permission denied 一行）。
@@ -764,6 +768,9 @@ UVP_ZLM_HTTP_PORT=${ZLM_HTTP_PORT}
 #    当作引导页默认值（compose.yml 里 UVP_DEFAULT_SIP_PORT）。⛔ 别以为写在这里
 #    就等于开了端口 —— 服务端的监听是 SIP 运行时按 gb_sip_config 里的值绑的。
 UVP_SIP_PORT=${SIP_PORT}
+# 抓拍上传收图入口端口：必须与 config/nginx.d/snapshot-upload.conf 的 listen 一致，
+# 后端自动模式用它 + SIP 公网对外 IP 拼设备回传地址。
+UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT=${SNAPSHOT_UPLOAD_PORT}
 # ⛔ 节点标识必须与 config.yml 的 gb28181.zlm.mediaserverid 一致：
 #    它同时是 hook URL 的 node 参数和 cap 的派生输入（见 zlm-entrypoint.sh）。
 UVP_ZLM_MEDIA_SERVER_ID=uvp-media-server-0001
@@ -783,6 +790,51 @@ UVP_SIP_TRACE_ENCRYPTION_KEY=${SIP_TRACE_KEY}
 ENVFILE
 # ⛔ 0640：密钥在里面，不能让同机其它用户读到（compose 以 root/当前用户读即可）
 chmod 0640 "$ROOT/.env"
+
+# 抓拍上传收图入口：首次安装生成默认 nginx 配置（监听 0.0.0.0，公网设备可直接回传）。
+# 已存在就不覆盖（升级/重装保留现场自定义的监听地址与端口）。
+SNAPSHOT_UPLOAD_CONF="$ROOT/config/nginx.d/snapshot-upload.conf"
+if [ ! -f "$SNAPSHOT_UPLOAD_CONF" ]; then
+  cat > "$SNAPSHOT_UPLOAD_CONF" <<'SNAPSHOT_CONF'
+# 由 install.sh 首次安装时生成（默认监听 0.0.0.0，公网设备可直接回传）。
+# 现场可手工修改，升级不会覆盖；端口须与 .env 的
+# UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT 一致，否则自动模式拼出的地址连不上。
+limit_req_zone $binary_remote_addr zone=uvp_snapshot_per_address:1m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=uvp_snapshot_connections:1m;
+limit_conn_zone $server_name zone=uvp_snapshot_total:1m;
+
+server {
+    listen 0.0.0.0:@SNAPSHOT_UPLOAD_PORT@;
+    server_name uvp-snapshot-upload;
+    access_log off;
+    error_log stderr emerg;
+    client_header_timeout 10s;
+
+    location ^~ /api/gb28181/device-snapshots/uploads/ {
+        if ($request_method !~ ^(POST|PUT)$) { return 405; }
+        client_max_body_size 11m;
+        client_body_timeout 10s;
+        limit_req zone=uvp_snapshot_per_address burst=20 nodelay;
+        limit_req_status 429;
+        limit_conn uvp_snapshot_connections 8;
+        limit_conn uvp_snapshot_total 64;
+        limit_conn_status 429;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 15s;
+        proxy_read_timeout 15s;
+        proxy_pass http://uvp_backend;
+    }
+
+    location / { return 404; }
+}
+SNAPSHOT_CONF
+  sed -i "s|@SNAPSHOT_UPLOAD_PORT@|${SNAPSHOT_UPLOAD_PORT}|g" "$SNAPSHOT_UPLOAD_CONF"
+  chmod 0644 "$SNAPSHOT_UPLOAD_CONF"
+  log "已生成抓拍上传入口配置：${SNAPSHOT_UPLOAD_CONF}（监听 0.0.0.0:${SNAPSHOT_UPLOAD_PORT}）"
+fi
 
 # ⛔ 必须先 config 一次：compose 的变量替换错误（比如少了 UVP_ROOT）
 #    在 up 阶段才报的话，报的是一堆看不懂的服务名，而不是"哪个变量没设"。

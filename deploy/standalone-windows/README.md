@@ -107,11 +107,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uvp-gb28181-ctl.ps1 start
 | 15504-15513 | 流媒体（ZLMediaKit）各协议 |
 | 15514-15563 | 流媒体 RTP 动态端口段 |
 | 15564 | SIP 信令（**由平台引导页录入**，不在启动预检范围内） |
+| 15565 | 抓拍上传收图入口（HTTP，设备回传抓拍图片；独立监听 0.0.0.0） |
 
-端口是**连续无空洞**的 15500-15564，一条防火墙规则即可覆盖。以管理员 PowerShell 执行一次：
+端口是**连续无空洞**的 15500-15564，加上段后的 15565 抓拍入口；防火墙一条 TCP 规则覆盖到 15565：
 
 ```powershell
-New-NetFirewallRule -DisplayName 'UVP'     -Direction Inbound -Action Allow -Protocol TCP -LocalPort 15500-15564
+New-NetFirewallRule -DisplayName 'UVP'     -Direction Inbound -Action Allow -Protocol TCP -LocalPort 15500-15565
 New-NetFirewallRule -DisplayName 'UVP-UDP' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 15511,15513,15514-15564
 ```
 
@@ -143,6 +144,7 @@ New-NetFirewallRule -DisplayName 'UVP-UDP' -Direction Inbound -Action Allow -Pro
 | 流媒体各协议 | 15504-15513 | 51004-51013 |
 | 流媒体 RTP 段 | 15514-15563 | 51014-51063 |
 | SIP 信令 | 15564 | 51064 |
+| 抓拍上传入口 | 15565 | 51065 |
 
 **跨平台迁移（Linux → Windows 或反向）时**，把 `config\config.env` 端口区里的
 **16 个端口**都改成目标平台那一列（两列一一对应），再 `stop` → `start` 即可；

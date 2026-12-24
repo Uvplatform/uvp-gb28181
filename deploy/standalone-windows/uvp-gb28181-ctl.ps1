@@ -277,6 +277,10 @@ $PortDefault = @{
 }
 $ZlmRtpRange = '15514-15563'
 $SipPort     = 15564
+# 抓拍上传收图入口（设备回传抓拍图片）：独立明文 HTTP 端口，默认 15565
+# （端口段 15500-15564 之后的下一个）。必须与 config\nginx.d\snapshot-upload.conf
+# 的 listen 端口、以及自动模式拼出的上传地址保持一致。
+$SnapshotUploadPortDefault = 15565
 
 # 用户可改的端口键：**全部 16 个**（4 主 + ZLM 的 11 个数字端口）。
 # RTP 段是字符串（"15514-15563"），不能走 [int] 转换，单独在 Get-Config 里判。
@@ -1228,11 +1232,58 @@ function Invoke-TlsMaterial {
     & $SetupExe certgen --dir (Split-Path -Parent $NginxCrt) --zlm-pem $ZlmSslPem --cn 'uvp-local' --ip ($ips -join ',')
     if ($LASTEXITCODE -ne 0) { Write-UvpWarn '证书生成失败（不影响启动，但浏览器只能走 HTTP 明文端口）' }
 }
+function Ensure-SnapshotUploadConf {
+    $dir = Join-Path $Root 'config\nginx.d'
+    $conf = Join-Path $dir 'snapshot-upload.conf'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    # 现场已经自己建过（例如改成监听内网/VPN 地址）就不覆盖，升级不冲掉自定义。
+    if (Test-Path -LiteralPath $conf) { return }
+    $text = @'
+# 由 uvp-gb28181-ctl.ps1 首次启动时生成（默认监听 0.0.0.0，公网设备可直接回传）。
+# 现场可手工修改，升级不会覆盖；端口须与自动模式使用的收图端口一致。
+limit_req_zone $binary_remote_addr zone=uvp_snapshot_per_address:1m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=uvp_snapshot_connections:1m;
+limit_conn_zone $server_name zone=uvp_snapshot_total:1m;
+
+server {
+    listen 0.0.0.0:@SNAPSHOT_UPLOAD_PORT@;
+    server_name uvp-snapshot-upload;
+    access_log off;
+    error_log stderr emerg;
+    client_header_timeout 10s;
+
+    location ^~ /api/gb28181/device-snapshots/uploads/ {
+        if ($request_method !~ ^(POST|PUT)$) { return 405; }
+        client_max_body_size 11m;
+        client_body_timeout 10s;
+        limit_req zone=uvp_snapshot_per_address burst=20 nodelay;
+        limit_req_status 429;
+        limit_conn uvp_snapshot_connections 8;
+        limit_conn uvp_snapshot_total 64;
+        limit_conn_status 429;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 15s;
+        proxy_read_timeout 15s;
+        proxy_pass http://uvp_backend;
+    }
+
+    location / { return 404; }
+}
+'@
+    $text = $text.Replace('@SNAPSHOT_UPLOAD_PORT@', [string]$SnapshotUploadPortDefault)
+    Write-Utf8NoBom -Path $conf -Text $text
+    Write-UvpOk "已生成抓拍上传入口配置：$conf（监听 0.0.0.0:$SnapshotUploadPortDefault）"
+}
+
 function Invoke-NginxConfRender {
     if (-not (Test-Path -LiteralPath $NginxTpl)) {
         Write-UvpWarn "缺少 nginx 配置模板（$NginxTpl），沿用已有的 nginx.conf"
         return
     }
+    Ensure-SnapshotUploadConf
     $text = Get-Content -LiteralPath $NginxTpl -Raw -Encoding UTF8
     $config = $script:CurrentConfig
     $text = $text.Replace('@ROOT@', ($Root -replace '\\', '/'))
@@ -1415,6 +1466,14 @@ function Start-Backend {
         if ($envMap.ContainsKey($captureSetting) -and $envMap[$captureSetting]) {
             [Environment]::SetEnvironmentVariable($captureSetting, $envMap[$captureSetting], 'Process')
         }
+    }
+    # 自动模式：部署没显式声明完整入口或端口时，默认用本包自带的抓拍收图端口
+    # （与 config\nginx.d\snapshot-upload.conf 的 listen 一致）。公网模式下后端会把它
+    # 与 SIP 公网对外 IP 拼成设备可达的上传地址，管理员不必再到配置页手填。
+    $hasCaptureBase = $envMap.ContainsKey('UVP_SNAPSHOT_UPLOAD_BASE_URL') -and $envMap['UVP_SNAPSHOT_UPLOAD_BASE_URL']
+    $hasCapturePort = $envMap.ContainsKey('UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT') -and $envMap['UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT']
+    if (-not $hasCaptureBase -and -not $hasCapturePort) {
+        $env:UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT = [string]$SnapshotUploadPortDefault
     }
     # ⛔⛔ 引导页的 SIP 默认端口必须由**部署层**下发，不能只信前端烤进去的常量。
     #   实测（1.1.20 Windows 全量包）：出包时复用了 Linux 构建的 web\dist，

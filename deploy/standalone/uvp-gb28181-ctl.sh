@@ -1320,6 +1320,10 @@ check_ports_free() {
     _check_one 51000 tcp "HTTP（浏览器访问管理页面 + 明文 API）" NGINX_HTTP_PORT
   fi
   _check_one 51002 tcp "后端 HTTP（仅本机 nginx 转发）"   HTTP_PORT
+  # 抓拍上传入口由本安装的 nginx 监听：前端还在跑时它必然处于监听状态，不能当冲突报。
+  if [ "$keep_frontend" != "1" ]; then
+    _check_one "$SNAPSHOT_UPLOAD_PORT_DEFAULT" tcp "抓拍上传入口（设备回传抓拍图片）" SNAPSHOT_UPLOAD_PORT
+  fi
   if [ "${REDIS_MODE:-bundled}" = bundled ]; then
     _check_one 51003 tcp "Redis（仅回环）"                REDIS_PORT
   fi
@@ -2094,6 +2098,13 @@ start_backend() {
       export "$capture_setting=$capture_value"
     fi
   done
+  # 自动模式：部署没显式声明完整入口或端口时，默认用本包自带的抓拍收图端口
+  # （与 nginx.d/snapshot-upload.conf 的 listen 一致）。公网模式下后端会把它与
+  # SIP 公网对外 IP 拼成设备可达的上传地址，管理员不必再到配置页手填。
+  if [ -z "$(read_env_file UVP_SNAPSHOT_UPLOAD_BASE_URL)" ] \
+     && [ -z "$(read_env_file UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT)" ]; then
+    export UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT="$SNAPSHOT_UPLOAD_PORT"
+  fi
   # ⛔ 必须把**包内**的 socket 路径告诉后端：它默认找 /run/uvp/firewall-agent.sock
   #   （那是 systemd/compose 交付的约定），绿色包把代理放在 run/ 下。
   #   漏了这一行 ⇒ 后端连不上代理 ⇒ 页面永远显示「主机防火墙 降级」，
@@ -2240,6 +2251,15 @@ fi
 #   而报错完全看不出是「两个组件抢同一个端口」。
 NGINX_HTTP_PORT="${UVP_NGINX_HTTP_PORT:-$(read_port_env UVP_NGINX_HTTP_PORT)}"
 NGINX_HTTP_PORT="${NGINX_HTTP_PORT:-$NGINX_HTTP_PORT_DEFAULT}"
+
+# 抓拍上传收图入口（设备把抓拍图片 POST/PUT 进来）：独立明文 HTTP 端口，
+# 由 nginx.d/snapshot-upload.conf 监听 0.0.0.0，默认 51065（端口规划段 51000-51064
+# 之后的下一个）。公网部署时后端用「SIP 公网对外 IP + 这个端口」拼自动上传地址，
+# 所以两边必须用同一个值；现场要改就改 config.env 的
+# UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT（脚本首次启动会按它生成 nginx.d 配置）。
+SNAPSHOT_UPLOAD_PORT_DEFAULT=51065
+SNAPSHOT_UPLOAD_PORT="${UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT:-$(read_env_file UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT)}"
+SNAPSHOT_UPLOAD_PORT="${SNAPSHOT_UPLOAD_PORT:-$SNAPSHOT_UPLOAD_PORT_DEFAULT}"
 
 # ---- 存量实例的 HTTPS 端口迁移（端口重排的一次性收尾）----
 #
@@ -2447,6 +2467,58 @@ ensure_nginx_can_serve() {
   fi
 }
 
+# ensure_snapshot_upload_conf 保证抓拍收图入口的 nginx 配置存在。
+#
+# 首次启动按默认值生成 config/nginx.d/snapshot-upload.conf（监听 0.0.0.0:51065），
+# 让公网部署开箱即可用自动模式，不必手工复制示例再改监听地址。现场已经自己
+# 建过这份文件（例如改成监听内网/VPN 地址）就不覆盖，避免升级冲掉自定义。
+ensure_snapshot_upload_conf() {
+  local dir="$ROOT/config/nginx.d" conf="$ROOT/config/nginx.d/snapshot-upload.conf"
+  mkdir -p "$dir" || fail "创建抓拍上传配置目录失败（${dir}）"
+  [ -f "$conf" ] && return 0
+  cat > "$conf" <<'EOF'
+# 由 uvp-gb28181-ctl.sh 首次启动时生成（默认监听 0.0.0.0，公网设备可直接回传）。
+# 现场可手工修改，升级不会覆盖；端口须与 config.env 的
+# UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT 一致，否则自动模式拼出的地址连不上。
+limit_req_zone $binary_remote_addr zone=uvp_snapshot_per_address:1m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=uvp_snapshot_connections:1m;
+limit_conn_zone $server_name zone=uvp_snapshot_total:1m;
+
+server {
+    listen 0.0.0.0:@SNAPSHOT_UPLOAD_PORT@;
+    server_name uvp-snapshot-upload;
+    access_log off;
+    error_log stderr emerg;
+    client_header_timeout 10s;
+
+    location ^~ /api/gb28181/device-snapshots/uploads/ {
+        if ($request_method !~ ^(POST|PUT)$) { return 405; }
+        client_max_body_size 11m;
+        client_body_timeout 10s;
+        limit_req zone=uvp_snapshot_per_address burst=20 nodelay;
+        limit_req_status 429;
+        limit_conn uvp_snapshot_connections 8;
+        limit_conn uvp_snapshot_total 64;
+        limit_conn_status 429;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 15s;
+        proxy_read_timeout 15s;
+        proxy_pass http://uvp_backend;
+    }
+
+    location / { return 404; }
+}
+EOF
+  sed -i "s|@SNAPSHOT_UPLOAD_PORT@|$SNAPSHOT_UPLOAD_PORT|g" "$conf"
+  if grep -q '@[A-Z_]*@' "$conf"; then
+    fail "抓拍上传配置里仍有未替换的占位符（${conf}）"
+  fi
+  log "已生成抓拍上传入口配置：${conf}（监听 0.0.0.0:${SNAPSHOT_UPLOAD_PORT}）"
+}
+
 # render_nginx_conf 从模板生成实际配置：把 @ROOT@ / @BACKEND_PORT@ / 端口
 # 替换成真实值。
 #
@@ -2642,6 +2714,7 @@ start_nginx() {
   # Upgrade archives can carry a rendered config from their build/install path.
   # Refresh it before the health check so a reused process cannot preserve stale
   # absolute paths for the next restart.
+  ensure_snapshot_upload_conf
   render_nginx_conf || return 0
 
   ensure_self_signed_cert || return 0

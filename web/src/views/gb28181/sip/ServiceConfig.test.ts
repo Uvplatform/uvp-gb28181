@@ -460,7 +460,7 @@ describe("ServiceConfig edit mode", () => {
     const gbPanel = wrapper.get("[data-tab-panel='gb']");
     expect(gbPanel.element.lastElementChild?.querySelector("h3")?.textContent).toBe("抓拍上传地址");
     const summary = wrapper.get("[aria-label='当前生效配置']");
-    const toggle = wrapper.findAll("button").find(button => button.text() === "配置")!;
+    const toggle = wrapper.findAll("button").find(button => button.text() === "高级")!;
     const editor = wrapper.get(`[id='${toggle.attributes("aria-controls")}']`);
     const reset = wrapper.findAll("button").find(button => button.text() === "重置")!;
     const save = wrapper.findAll("button").find(button => button.text() === "保存配置")!;

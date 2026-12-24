@@ -189,7 +189,7 @@ services:
       # 后端基于已注册的 SIP 本地接入地址解析，并不向用户暴露可编辑业务 URL。
       UVP_DEVICE_HTTP_PORT: ${UVP_HTTP_PORT:-51001}
       UVP_SNAPSHOT_UPLOAD_BASE_URL: ${UVP_SNAPSHOT_UPLOAD_BASE_URL:-}
-      UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT: ${UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT:-}
+      UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT: ${UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT:-51065}
       # ⛔⛔ 证书目录：容器版「更换证书」唯一能做的变更，写的是这个共享卷。
       #   后端**只写证书文件**，绝不碰 nginx 配置（配置由前端容器启动时渲染，
       #   改它会在下次重建时被冲掉，而且后端根本没法让另一个容器 reload）。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { createDeviceSnapshotSession, getDeviceSnapshotSession } from "@/api/gb28181";
 import { hasPermission } from "@/hooks/usePermission";
 import { listChannels, type ChannelVO } from "../device-mgmt/api";
@@ -15,7 +15,15 @@ const props = defineProps<{
 }>();
 const manual = defineModel<boolean>("manual", { required: true });
 const address = defineModel<string>("address", { required: true });
-const expanded = ref(false);
+// 自动识别失败时直接把「高级」区展开，让管理员看到原因并切手动兜底；
+// 正常情况（自动地址已识别或已手动配置）默认收起，页面上只留一行摘要。
+const expanded = ref(!props.savedManual && !!props.automaticError);
+watch(
+  () => props.automaticError,
+  error => {
+    if (error && !props.savedManual) expanded.value = true;
+  }
+);
 const editorId = useId();
 const summaryAddress = computed(() => props.effectiveAddress || (!props.savedManual && props.automaticError) || "未配置");
 const visible = ref(false);
@@ -119,7 +127,7 @@ onBeforeUnmount(cancelTest);
           :aria-controls="editorId"
           @click="expanded = !expanded"
         >
-          {{ expanded ? "收起配置" : "配置" }}
+          {{ expanded ? "收起" : "高级" }}
         </a-button>
         <a-button size="small" :disabled="!canTest" @click="openTest">测试抓拍</a-button>
       </div>
