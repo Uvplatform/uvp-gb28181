@@ -5,6 +5,7 @@ import { Message, Modal } from "@arco-design/web-vue";
 import { useSystemStore } from "@/store/modules/system";
 import {
   getZLMNodeConfig,
+  checkZLMStoragePath,
   testZLMNodeConnection,
   updateZLMNodeConfig,
   type ConfigGroup,
@@ -18,6 +19,8 @@ import {
   isConfigEditable,
   isHookRoutingChange,
   isNetworkPortChange,
+  isStoragePath,
+  storagePreviewMessage,
   isWebRTCPortChange,
   orderConfigGroups,
   updateResultRows,
@@ -66,6 +69,32 @@ const saveHints = ref<string[]>([]);
 const pendingRestartKeys = ref<string[]>([]);
 const loadError = ref("");
 
+const pathChecks = ref<Record<string, { state: "pending" | "success" | "error" | "warning"; text: string }>>({});
+const checkingPath = computed(() => Object.values(pathChecks.value).some(item => item.state === "pending"));
+
+async function checkDirectory(key: string, path: string) {
+  const nodeId = props.nodeId;
+  pathChecks.value[key] = { state: "pending", text: "正在媒体节点检测目录…" };
+  const pending = pathChecks.value[key];
+  const current = () => props.nodeId === nodeId && pathChecks.value[key] === pending;
+  try {
+    const response = await checkZLMStoragePath(nodeId, key, path);
+    if (!current()) return;
+    const preview = response.data?.pathPreview;
+    if (response.code !== 0 || !preview) {
+      pathChecks.value[key] = { state: "error", text: "未收到目录检测结果，请检查平台版本。" };
+      return;
+    }
+    pathChecks.value[key] = {
+      state: preview.legacy || preview.addDownloadRoot ? "warning" : "success",
+      text: storagePreviewMessage(preview)
+    };
+    return preview;
+  } catch (error) {
+    if (current()) pathChecks.value[key] = { state: "error", text: zlmErrorPresentation(error).label };
+  }
+}
+
 const dirtyCount = computed(() => Object.keys(dirty.value).length);
 // 重启入口的禁用理由：能点但点了没反应是最差的状态，所以把"为什么现在不能重启"
 // 直接写在按钮旁边，而不是让外层安静地 return 掉。
@@ -96,7 +125,7 @@ function dirtyCountInGroup(group: ConfigGroup) {
 }
 
 async function refresh(options: { force?: boolean } = {}) {
-  if (dirtyCount.value > 0 && !options.force) {
+  if ((dirtyCount.value > 0 || checkingPath.value || saving.value) && !options.force) {
     emit("pollingSkipped");
     return false;
   }
@@ -104,7 +133,9 @@ async function refresh(options: { force?: boolean } = {}) {
   loading.value = true;
   loadError.value = "";
   try {
-    const response = await getZLMNodeConfig(props.nodeId);
+    const nodeId = props.nodeId;
+    const response = await getZLMNodeConfig(nodeId);
+    if (nodeId !== props.nodeId || (!options.force && (dirtyCount.value || checkingPath.value || saving.value))) return false;
     if (response.code !== 0) throw new Error(response.message || "节点配置加载失败");
     groups.value = orderConfigGroups(response.data?.groups ?? []);
     dirty.value = {};
@@ -113,6 +144,8 @@ async function refresh(options: { force?: boolean } = {}) {
     // 重启待办都已经失效：换节点是别人的账，重启恢复后新值已经读回来了。
     // 15 秒轮询走的是非 force 路径，不会把待办冲掉。
     if (options.force) pendingRestartKeys.value = [];
+    if (options.force) saveHints.value = [];
+    pathChecks.value = {};
     if (!groups.value.some(group => group.name === activeGroup.value)) activeGroup.value = groups.value[0]?.name ?? "";
     return true;
   } catch (error) {
@@ -124,7 +157,8 @@ async function refresh(options: { force?: boolean } = {}) {
 }
 
 function onChange(item: ConfigItem, value: string) {
-  if (!props.editable || !isConfigEditable(item)) return;
+  if (!props.editable || saving.value || !isConfigEditable(item)) return;
+  delete pathChecks.value[item.key];
   const next = { ...dirty.value };
   if (value === item.value) delete next[item.key];
   else next[item.key] = value;
@@ -138,6 +172,7 @@ function dictionaryOptions(item: ConfigItem) {
 }
 
 function resetItem(key: string) {
+  delete pathChecks.value[key];
   const next = { ...dirty.value };
   delete next[key];
   dirty.value = next;
@@ -145,6 +180,7 @@ function resetItem(key: string) {
 }
 
 function discardDrafts() {
+  pathChecks.value = {};
   dirty.value = {};
   saveResults.value = [];
   // 放弃草稿等于「我现在什么都不想改」，重启待办也跟着收掉；否则会出现
@@ -166,7 +202,8 @@ function applyConfirmedValues(rows: ConfigUpdateResultRow[]) {
 }
 
 async function handleSave() {
-  if (!props.editable || saving.value) return;
+  if (!props.editable || saving.value || checkingPath.value) return;
+  const nodeId = props.nodeId;
   const changes = buildConfigChanges(allItems.value, dirty.value);
   if (Object.keys(changes).length === 0) {
     Message.info("没有可提交的配置改动");
@@ -227,7 +264,36 @@ async function handleSave() {
       });
       if (!confirmed) return;
     }
-    const response = await updateZLMNodeConfig(props.nodeId, changes);
+    let confirmRecordingRoot: string | undefined;
+    for (const [key, path] of Object.entries(changes)) {
+      if (!isStoragePath(key)) continue;
+      if (nodeId !== props.nodeId) return;
+      const preview = await checkDirectory(key, path);
+      if (!preview) {
+        activeGroup.value = groups.value.find(group => group.items.some(item => item.key === key))?.name ?? activeGroup.value;
+        searchKey.value = "";
+        return;
+      }
+      if (key === "protocol.mp4_save_path" && preview.addDownloadRoot) confirmRecordingRoot = preview.path;
+    }
+    if (confirmRecordingRoot) {
+      const confirmed = await new Promise<boolean>(resolve => {
+        Modal.warning({
+          title: "将新录像目录加入下载范围？",
+          content: `保存后，媒体节点将允许通过下载接口访问 ${confirmRecordingRoot} 下的文件。请确保该目录仅用于录像。历史下载目录会保留，已有文件不会移动。`,
+          hideCancel: false,
+          okText: "加入并保存",
+          cancelText: "取消",
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false)
+        });
+      });
+      if (!confirmed) return;
+    }
+    if (nodeId !== props.nodeId || !props.editable || Object.entries(changes).some(([key, value]) => dirty.value[key] !== value))
+      return;
+    const response = await updateZLMNodeConfig(nodeId, changes, confirmRecordingRoot);
+    if (nodeId !== props.nodeId) return;
     if (response.code !== 0) throw new Error(response.message || "配置保存失败");
     const result = response.data;
     const rows = updateResultRows(allItems.value, changes, result);
@@ -237,12 +303,16 @@ async function handleSave() {
     // 而"回读不一致"该做的是重查，不是重启。
     pendingRestartKeys.value = result.requiresRestart ?? [];
     applyConfirmedValues(rows);
+    pathChecks.value = {};
     emit("saved", result);
     if (rows.some(row => row.tone === "danger")) Message.warning("配置命令已返回，但存在回读不一致或未确认项");
     else if (rows.some(row => row.tone === "warning")) Message.warning("配置已保存，部分配置需重启媒体节点后生效");
     else Message.success("配置已下发并完成实际值回读");
   } catch (error) {
-    Message.error(zlmErrorPresentation(error).label);
+    if (nodeId === props.nodeId) {
+      pathChecks.value = {};
+      Message.error(zlmErrorPresentation(error).label);
+    }
   } finally {
     saving.value = false;
   }
@@ -270,6 +340,7 @@ watch(filteredGroups, next => {
 watch(
   () => props.nodeId,
   () => {
+    pathChecks.value = {};
     if (dirtyCount.value > 0) {
       emit("pollingSkipped");
       return;
@@ -294,8 +365,13 @@ defineExpose({ refresh, discardDrafts });
         <a-button class="uvp-page-action-btn uvp-refresh-btn" :loading="loading" :disabled="dirtyCount > 0" @click="refresh()"
           ><template #icon><icon-refresh /></template>刷新</a-button
         >
-        <a-button v-if="dirtyCount" @click="discardDrafts">放弃草稿</a-button>
-        <a-button v-if="editable" type="primary" :loading="saving" :disabled="dirtyCount === 0" @click="handleSave"
+        <a-button v-if="dirtyCount" :disabled="saving" @click="discardDrafts">放弃草稿</a-button>
+        <a-button
+          v-if="editable"
+          type="primary"
+          :loading="saving"
+          :disabled="dirtyCount === 0 || checkingPath"
+          @click="handleSave"
           >保存配置</a-button
         >
       </template>
@@ -399,26 +475,49 @@ defineExpose({ refresh, discardDrafts });
                   <div v-if="dictionaryOptions(record).length" class="config-input">
                     <a-select
                       :model-value="dirty[record.key] ?? record.value"
-                      :disabled="!editable || !isConfigEditable(record)"
+                      :disabled="!editable || saving || !isConfigEditable(record)"
                       :options="dictionaryOptions(record)"
                       :class="{ dirty: dirty[record.key] !== undefined }"
                       @change="(value: string | number) => onChange(record, String(value))"
                     />
-                    <a-button v-if="dirty[record.key] !== undefined" size="small" type="text" @click="resetItem(record.key)"
+                    <a-button
+                      v-if="dirty[record.key] !== undefined"
+                      size="small"
+                      type="text"
+                      :disabled="saving"
+                      @click="resetItem(record.key)"
                       >还原</a-button
                     >
                   </div>
-                  <div v-else-if="isConfigEditable(record)" class="config-input">
-                    <a-input
-                      :model-value="dirty[record.key] ?? record.value"
-                      allow-clear
-                      :disabled="!editable"
-                      :class="{ dirty: dirty[record.key] !== undefined }"
-                      @input="(value: string) => onChange(record, value)"
-                    />
-                    <a-button v-if="dirty[record.key] !== undefined" size="small" type="text" @click="resetItem(record.key)"
-                      >还原</a-button
-                    >
+                  <div v-else-if="isConfigEditable(record)">
+                    <div class="config-input">
+                      <a-input
+                        :model-value="dirty[record.key] ?? record.value"
+                        allow-clear
+                        :disabled="!editable || saving"
+                        :class="{ dirty: dirty[record.key] !== undefined }"
+                        @input="(value: string) => onChange(record, value)"
+                      />
+                      <a-button
+                        v-if="editable && isStoragePath(record.key)"
+                        size="small"
+                        :loading="pathChecks[record.key]?.state === 'pending'"
+                        :disabled="saving || checkingPath"
+                        @click="checkDirectory(record.key, dirty[record.key] ?? record.value)"
+                        >检测目录</a-button
+                      >
+                      <a-button
+                        v-if="dirty[record.key] !== undefined"
+                        size="small"
+                        type="text"
+                        :disabled="saving"
+                        @click="resetItem(record.key)"
+                        >还原</a-button
+                      >
+                    </div>
+                    <div v-if="pathChecks[record.key]" role="status" :class="['path-check', pathChecks[record.key]?.state]">
+                      {{ pathChecks[record.key]?.text }}
+                    </div>
                   </div>
                   <code v-else class="readonly-value">{{ record.value || "—" }}</code>
                 </template></a-table-column
@@ -664,6 +763,21 @@ code {
   display: flex;
   gap: 5px;
   align-items: center;
+}
+.path-check {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--zlm-text-3);
+  overflow-wrap: anywhere;
+}
+.path-check.success {
+  color: rgb(var(--success-6));
+}
+.path-check.error {
+  color: rgb(var(--danger-6));
+}
+.path-check.warning {
+  color: rgb(var(--warning-6));
 }
 .config-input :deep(.dirty) {
   border-color: var(--zlm-warn-500);

@@ -271,13 +271,21 @@ export interface ConfigGroup {
   items: ConfigItem[];
 }
 
+export interface StoragePathPreview {
+  path: string;
+  willCreate: boolean;
+  addDownloadRoot: boolean;
+  legacy?: boolean;
+}
+
 export interface UpdateConfigResp {
+  pathPreview?: StoragePathPreview;
   applied: string[];
   requiresRestart: string[];
   unknown: string[];
   actual?: Record<string, string>;
   mismatched?: string[];
-  /** 保存后还需要人做的事（目前只有改 WebRTC 端口后的防火墙放行清单）。 */
+  /** 保存后的变更说明和操作提示。 */
   hints?: string[];
 }
 
@@ -290,10 +298,21 @@ export interface TestConnectionResult {
 export const getZLMNodeConfig = (id: number) =>
   http.request<BaseResult<{ groups: ConfigGroup[] }>>("get", baseUrlApi(`gb28181/zlm/nodes/${id}/config`));
 
-export const updateZLMNodeConfig = (id: number, changes: Record<string, string>) =>
-  http.request<BaseResult<UpdateConfigResp>>("put", baseUrlApi(`gb28181/zlm/nodes/${id}/config`), {
-    data: { changes }
-  });
+export const checkZLMStoragePath = (id: number, key: string, path: string) =>
+  http.request<BaseResult<UpdateConfigResp>>(
+    "put",
+    baseUrlApi(`gb28181/zlm/nodes/${id}/config`),
+    { data: { changes: {}, checkPath: { key, path } } },
+    { showErrorMessage: false }
+  );
+
+export const updateZLMNodeConfig = (id: number, changes: Record<string, string>, confirmRecordingRoot?: string) =>
+  http.request<BaseResult<UpdateConfigResp>>(
+    "put",
+    baseUrlApi(`gb28181/zlm/nodes/${id}/config`),
+    { data: { changes, confirmRecordingRoot } },
+    { showErrorMessage: false }
+  );
 
 export const testZLMNodeConnection = (id: number) =>
   http.request<BaseResult<TestConnectionResult>>("post", baseUrlApi(`gb28181/zlm/nodes/${id}/config/test-connection`));

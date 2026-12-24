@@ -1,4 +1,4 @@
-import type { ConfigGroup, ConfigItem, ConfigMode, UpdateConfigResp } from "@/api/gb28181-zlm";
+import type { ConfigGroup, ConfigItem, ConfigMode, StoragePathPreview, UpdateConfigResp } from "@/api/gb28181-zlm";
 
 export const CONFIG_GROUP_ORDER = [
   "GB28181 国标",
@@ -153,4 +153,14 @@ export function updateResultRows(
     }
     return { key, oldValue, newValue, commandResult: "未确认生效", actualValue, tone: "danger" };
   });
+}
+
+export function isStoragePath(key: string) {
+  return key === "protocol.mp4_save_path" || key === "api.snapRoot";
+}
+
+export function storagePreviewMessage(result: StoragePathPreview) {
+  if (result.legacy) return "旧版节点无法检测上级目录权限，保存时将尝试创建目录。";
+  const state = result.willCreate ? "上级目录可写，保存时将创建目录。" : "目录存在，已通过写入测试。";
+  return state + (result.addDownloadRoot ? "保存前需确认加入录像下载范围。" : "");
 }
