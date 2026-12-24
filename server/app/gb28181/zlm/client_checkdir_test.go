@@ -53,3 +53,16 @@ func TestClientCheckDir_NonZeroCodeIsError(t *testing.T) {
 		t.Fatal("code=-300 应返回错误")
 	}
 }
+
+func TestClientCheckDir_PreviewIncludesOnlyProbeParameters(t *testing.T) {
+	c := newCheckDirTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("create") {
+			t.Error("检测不得创建目标目录")
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"path":"/data/new","can_create":true,"can_add_download_root":true}}`))
+	})
+	result, err := c.CheckDir(context.Background(), "/data/new", false)
+	if err != nil || !result.CanCreate || !result.CanAddDownloadRoot || result.OK {
+		t.Fatalf("错误的预检结果 %+v %v", result, err)
+	}
+}

@@ -17,15 +17,18 @@ var ErrDirCheckUnsupported = errors.New("zlm dir check unsupported")
 // 它只描述目标机器上的事实，业务策略（例如录像目录必须在下载根内）
 // 由平台 service 层判定。
 type DirCheckResult struct {
-	OK             bool   `json:"ok"`               // 路径可用于落盘（合法 + 存在/已创建 + 目录 + 可写）
-	Path           string `json:"path"`             // 规范化后的绝对路径
-	Exists         bool   `json:"exists"`           // 检查后目录是否存在（本次新建也记为 true）
-	Created        bool   `json:"created"`          // 是否本次自动创建
-	IsDir          bool   `json:"is_dir"`           // 是否是目录
-	Writable       bool   `json:"writable"`         // 是否实测可写
-	UnderExeDir    bool   `json:"under_exe_dir"`    // 是否落在 ZLM 程序目录内
-	InDownloadRoot bool   `json:"in_download_root"` // 是否在 api.downloadRoot 覆盖范围内
-	Reason         string `json:"reason"`           // 失败原因（中文）
+	OK                 bool   `json:"ok"`               // 路径可用于落盘（合法 + 存在/已创建 + 目录 + 可写）
+	Path               string `json:"path"`             // 规范化后的绝对路径
+	Exists             bool   `json:"exists"`           // 检查后目录是否存在（本次新建也记为 true）
+	Created            bool   `json:"created"`          // 是否本次自动创建
+	IsDir              bool   `json:"is_dir"`           // 是否是目录
+	Writable           bool   `json:"writable"`         // 是否实测可写
+	UnderExeDir        bool   `json:"under_exe_dir"`    // 是否落在 ZLM 程序目录内
+	InDownloadRoot     bool   `json:"in_download_root"` // 是否在 api.downloadRoot 覆盖范围内
+	CanCreate          bool   `json:"can_create"`
+	CanAddDownloadRoot bool   `json:"can_add_download_root"`
+	RootReason         string `json:"root_reason"`
+	Reason             string `json:"reason"` // 失败原因（中文）
 }
 
 // CheckDir 调 ZLM 的目录探针，检查 path 在媒体节点所在机器上是否可用于落盘。

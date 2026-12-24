@@ -207,3 +207,93 @@ func TestConfigUpdate_StoragePathFailureDoesNotPartialSet(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrInvalidConfigValue)
 	require.Empty(t, cli.sets, "路径校验失败时整批配置都不得下发")
 }
+
+func TestStoragePathPreviewNeverSetsOrCreates(t *testing.T) {
+	for _, key := range []string{"protocol.mp4_save_path", "api.snapRoot"} {
+		t.Run(key, func(t *testing.T) {
+			cli := &storagePathConfigClient{checkFunc: func(path string, create bool) (*service.DirCheckResult, error) {
+				require.False(t, create)
+				return &service.DirCheckResult{Path: "/data/new", CanCreate: true, CanAddDownloadRoot: true}, nil
+			}}
+			svc, id := newStoragePathConfig(t, cli)
+			req := service.UpdateConfigReq{Changes: map[string]string{}, CheckPath: &service.StoragePathCheck{Key: key, Path: "/data/new/"}}
+			resp, err := svc.Update(context.Background(), id, req)
+			require.NoError(t, err)
+			require.Equal(t, &service.StoragePathPreview{Path: "/data/new", WillCreate: true, AddDownloadRoot: key == "protocol.mp4_save_path"}, resp.PathPreview)
+			req.Changes[key] = "/data/new"
+			_, err = svc.Update(context.Background(), id, req)
+			require.ErrorIs(t, err, service.ErrInvalidConfigValue)
+			require.Empty(t, cli.sets)
+			require.Equal(t, 1, cli.checkCalls)
+		})
+	}
+}
+
+func TestStoragePathExpansionRequiresExactConsentAndReadback(t *testing.T) {
+	for _, tc := range []struct {
+		confirm, roots string
+		want           error
+	}{
+		{"", "", service.ErrInvalidConfigValue},
+		{"/data/other", "", service.ErrInvalidConfigValue},
+		{"/data/new", "/data/old;/data/new2", service.ErrConfigReadbackMismatch},
+		{"/data/new", "/data/old;/data/new", nil},
+	} {
+		cli := &storagePathConfigClient{getReturn: map[string]string{"api.downloadRoot": tc.roots}, checkFunc: func(path string, create bool) (*service.DirCheckResult, error) {
+			return &service.DirCheckResult{OK: true, Exists: true, Writable: true, Path: "/data/new", CanAddDownloadRoot: true}, nil
+		}}
+		svc, id := newStoragePathConfig(t, cli)
+		resp, err := svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"protocol.mp4_save_path": "/data/new/"}, ConfirmRecordingRoot: tc.confirm})
+		require.ErrorIs(t, err, tc.want)
+		if tc.want == service.ErrInvalidConfigValue {
+			require.Empty(t, cli.sets)
+			continue
+		}
+		require.Equal(t, map[string]string{"protocol.mp4_save_path": "/data/new", "uvp.addRecordingRoot": "1"}, cli.sets[0])
+		if err == nil {
+			require.Equal(t, []string{"protocol.mp4_save_path"}, resp.Applied)
+			require.Equal(t, map[string]string{"protocol.mp4_save_path": "/data/new"}, resp.Actual)
+		}
+	}
+}
+
+func TestStoragePathSnapNeverExpandsDownloadRoot(t *testing.T) {
+	cli := &storagePathConfigClient{getReturn: map[string]string{}, checkFunc: func(path string, create bool) (*service.DirCheckResult, error) {
+		return &service.DirCheckResult{OK: true, Path: path, CanAddDownloadRoot: true}, nil
+	}}
+	svc, id := newStoragePathConfig(t, cli)
+	resp, err := svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"api.snapRoot": "/snap", "uvp.addRecordingRoot": "1", "api.downloadRoot": "/"}, ConfirmRecordingRoot: "/snap"})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"uvp.addRecordingRoot", "api.downloadRoot"}, resp.Unknown)
+	require.Equal(t, map[string]string{"api.snapRoot": "/snap"}, cli.sets[0])
+}
+
+func TestStoragePathLegacyMissingAndRejectedPaths(t *testing.T) {
+	cli := &storagePathConfigClient{checkFunc: func(path string, _ bool) (*service.DirCheckResult, error) {
+		return &service.DirCheckResult{Path: path, Reason: "目录不存在", InDownloadRoot: true}, nil
+	}}
+	svc, id := newStoragePathConfig(t, cli)
+	check := &service.StoragePathCheck{Key: "api.snapRoot", Path: "/snap"}
+	result, err := svc.Update(context.Background(), id, service.UpdateConfigReq{CheckPath: check})
+	require.NoError(t, err)
+	require.True(t, result.PathPreview.Legacy)
+	for _, path := range []string{"/data/a;/data/b", "/data/a\n[api]", "/data/../b"} {
+		check.Path = path
+		_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{CheckPath: check})
+		require.ErrorIs(t, err, service.ErrInvalidConfigValue)
+	}
+	require.Equal(t, 1, cli.checkCalls)
+	require.Empty(t, cli.sets)
+}
+
+func TestStoragePathExpansionCannotIncludeSnapshotCache(t *testing.T) {
+	cli := &storagePathConfigClient{checkFunc: func(path string, create bool) (*service.DirCheckResult, error) {
+		return &service.DirCheckResult{OK: true, Path: path, CanAddDownloadRoot: true}, nil
+	}}
+	svc, id := newStoragePathConfig(t, cli)
+	for _, snap := range []string{"D:/media", "d:/media/cache"} {
+		_, err := svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"protocol.mp4_save_path": "D:/media", "api.snapRoot": snap}, ConfirmRecordingRoot: "D:/media"})
+		require.ErrorContains(t, err, "不能包含抓图缓存目录")
+		require.Empty(t, cli.sets)
+	}
+}

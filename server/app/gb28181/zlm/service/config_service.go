@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -216,21 +218,14 @@ var configCatalog = []ConfigGroup{
 		// 键名现在必须与 deploy/standalone{,-windows}/bin/zlm/config.ini 逐字一致，
 		// 由 config_catalog_keys_test.go 做护栏。
 		//
-		// 两个「路径」项从 2026-12-16 起放开为可热改，但必须先由节点上的
-		// /index/api/checkDir 探针实测（合法性/自动建目录/可写），再叠加平台策略：
-		//   ① 不能落在 ZLM 程序目录内（升级会被清掉，且启动脚本会钉回）；
-		//   ② protocol.mp4_save_path 必须在 [api] downloadRoot 覆盖范围内，否则
-		//      新录的录像 downloadFile 读不到 ⇒ 云端录像下载 502。api.downloadRoot
-		//      被 ZLM 禁止通过 setServerConfig 修改，只能走部署配置/重启脚本。
-		// 跨机部署时平台无法自己 stat 对端磁盘，探针接口是唯一可靠的检查点；
-		// 老版本 ZLM 没有该接口时 fail-closed 拒绝保存路径配置。
+		// 目录由目标节点实测。仅支持受控扩展的节点可在确认后追加独立录像目录。
 		Name: "录制与截图",
 		Items: []ConfigItem{
 			{Key: "record.appName", Default: "record", HotReloadable: true, Comment: "录像 app 名"},
-			{Key: pathMP4SavePathKey, Default: "./www", Mode: ConfigModeHotReload, HotReloadable: true, Comment: "录像保存目录（绝对路径）；保存时由媒体节点校验可创建/可写，且必须位于下载根 api.downloadRoot 内（否则云端录像无法下载）；目录不存在会自动创建"},
+			{Key: pathMP4SavePathKey, Default: "./www", Mode: ConfigModeHotReload, HotReloadable: true, Comment: "录像保存目录（绝对路径）。换盘请选择专用空目录，保存后新录像写入此处，历史录像保留在原位置。"},
 			{Key: "protocol.mp4_max_second", Default: "3600", HotReloadable: true, Comment: "单个录像文件的切片秒数；保存后对新建录像立即生效，已录制的文件不受影响"},
 			{Key: "record.sampleMS", Default: "500", HotReloadable: true, Comment: "录像采样间隔(毫秒)"},
-			{Key: pathSnapRootKey, Default: "./www/snap/", Mode: ConfigModeHotReload, HotReloadable: true, Comment: "ZLM 抓图中转目录（绝对路径）；保存时由媒体节点校验可创建/可写，目录不存在会自动创建（图像库的图另存 data/gb-device-snapshots）"},
+			{Key: pathSnapRootKey, Default: "./www/snap/", Mode: ConfigModeHotReload, HotReloadable: true, Comment: "媒体节点抓图缓存目录（绝对路径）。保存时可自动创建，不会迁移图像库中的图片。"},
 		},
 	},
 	{
@@ -293,14 +288,31 @@ func configMode(item ConfigItem) ConfigMode {
 // UpdateConfigReq 更新请求
 type UpdateConfigReq struct {
 	Changes map[string]string `json:"changes" binding:"required"`
+	// 检测时 changes 必须为空，旧平台忽略新字段时也不会意外保存。
+	CheckPath            *StoragePathCheck `json:"checkPath,omitempty"`
+	ConfirmRecordingRoot string            `json:"confirmRecordingRoot,omitempty"`
+}
+
+type StoragePathCheck struct {
+	Key  string `json:"key"`
+	Path string `json:"path"`
+}
+
+type StoragePathPreview struct {
+	Path            string `json:"path"`
+	WillCreate      bool   `json:"willCreate"`
+	AddDownloadRoot bool   `json:"addDownloadRoot"`
+	Legacy          bool   `json:"legacy,omitempty"`
 }
 
 // UpdateConfigResp 更新结果
 type UpdateConfigResp struct {
-	Applied         []string `json:"applied"`         // 已生效(热改成功)
-	RequiresRestart []string `json:"requiresRestart"` // 需要重启 ZLM 才生效
-	Unknown         []string `json:"unknown"`         // 未在 catalog 中的 key(原样下发)
-	// Hints 是保存后**还需要人做的事**（目前只有改端口后的防火墙放行）。
+	Applied         []string            `json:"applied"`         // 已生效(热改成功)
+	RequiresRestart []string            `json:"requiresRestart"` // 需要重启 ZLM 才生效
+	Unknown         []string            `json:"unknown"`         // 未在 catalog 中的 key（不下发）
+	PathPreview     *StoragePathPreview `json:"pathPreview,omitempty"`
+	Actual          map[string]string   `json:"actual,omitempty"`
+	// Hints 包含保存后的操作提示及目录变更结果。
 	// 单独一列而不是塞进 RequiresRestart：后者是"配置项状态"，这里是"操作清单"，
 	// 混在一起前端只能靠猜文案。
 	Hints []string `json:"hints,omitempty"`
@@ -383,15 +395,18 @@ type ZLMConfigClient interface {
 // DirCheckResult 是媒体节点目录探针（ZLM /index/api/checkDir）的实测结果。
 // 只描述节点机器上的事实；业务策略（是否允许用作存储目录）由本服务判定。
 type DirCheckResult struct {
-	OK             bool
-	Path           string
-	Exists         bool
-	Created        bool
-	IsDir          bool
-	Writable       bool
-	UnderExeDir    bool
-	InDownloadRoot bool
-	Reason         string
+	OK                 bool
+	Path               string
+	Exists             bool
+	Created            bool
+	IsDir              bool
+	Writable           bool
+	UnderExeDir        bool
+	InDownloadRoot     bool
+	CanCreate          bool
+	CanAddDownloadRoot bool
+	RootReason         string
+	Reason             string
 }
 
 // ZLMDirChecker 目录探针能力（ZLM >= 带 checkDir 接口的二开版本）。
@@ -477,6 +492,26 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 		Applied:         []string{},
 		RequiresRestart: []string{},
 		Unknown:         []string{},
+	}
+	if check := req.CheckPath; check != nil {
+		if len(req.Changes) != 0 || req.ConfirmRecordingRoot != "" || (check.Key != pathMP4SavePathKey && check.Key != pathSnapRootKey) {
+			return nil, fmt.Errorf("%w: %s请单独检测录像或抓图目录", ErrInvalidConfigValue, pathValidationPrefix)
+		}
+		target := snapshotConfigTarget(n)
+		result, err := s.checkStoragePath(ctx, n, check.Key, check.Path, false)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.ensureConfigTargetUnchanged(target); err != nil {
+			return nil, err
+		}
+		resp.PathPreview = &StoragePathPreview{
+			Path:            result.Path,
+			WillCreate:      !result.Exists,
+			AddDownloadRoot: check.Key == pathMP4SavePathKey && !result.InDownloadRoot,
+			Legacy:          !result.OK && !result.CanCreate,
+		}
+		return resp, nil
 	}
 	hotParams := map[string]string{}
 	keys := make([]string, 0, len(req.Changes))
@@ -566,14 +601,19 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 		// 路径类配置必须先由节点探针实测（跨机时平台看不到对端磁盘）。
 		// 探针发生在快照之后：若期间节点身份变更，这里的 ensure 会把它拦下，
 		// 不会把对旧节点的检查结果套到新节点上。
-		pathHints, err := s.prepareStoragePaths(ctx, n, hotParams)
+		pathHints, addRoot, err := s.prepareStoragePaths(ctx, n, hotParams, req.ConfirmRecordingRoot)
 		if err != nil {
 			return nil, err
 		}
 		if err := s.ensureConfigTargetUnchanged(target); err != nil {
 			return nil, err
 		}
-		if err := s.client.SetServerConfig(ctx, n, hotParams); err != nil {
+		command := hotParams
+		if addRoot {
+			command = maps.Clone(hotParams)
+			command["uvp.addRecordingRoot"] = "1"
+		}
+		if err := s.client.SetServerConfig(ctx, n, command); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrConfigSetFailed, redactConfigError(err, n, hotParams))
 		}
 		if err := s.ensureConfigTargetUnchanged(target); err != nil {
@@ -591,7 +631,7 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 			return nil, err
 		}
 		actualVisible := visibleConfigValues(actual, hotParams)
-		mismatch := false
+		mismatch := addRoot && !slices.Contains(strings.Split(actual["api.downloadRoot"], ";"), hotParams[pathMP4SavePathKey])
 		for key, expected := range hotParams {
 			if actual[key] != expected {
 				mismatch = true
@@ -605,6 +645,12 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 			}
 		}
 		for key := range hotParams {
+			if key == pathMP4SavePathKey || key == pathSnapRootKey {
+				if resp.Actual == nil {
+					resp.Actual = map[string]string{}
+				}
+				resp.Actual[key] = actual[key]
+			}
 			if configMode(catalogIndex[key]) == ConfigModeRestartRequired {
 				resp.RequiresRestart = append(resp.RequiresRestart, key)
 			} else {
@@ -630,63 +676,70 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 	return resp, nil
 }
 
-// prepareStoragePaths 在真正下发前校验路径类配置（protocol.mp4_save_path /
-// api.snapRoot），并把规范化后的绝对路径写回 params（后续回读比对用规范化值）。
-//
-// 流程：必填检查 → 节点 checkDir 探针（create=1，不存在会自动建目录并实测可写）
-// → 平台策略（不许落在程序目录内；录像目录必须在 downloadRoot 内）。
-// 任何一步失败都发生在 SetServerConfig 之前，保证不会出现「已下发一半」。
-//
-// ⛔ 为什么录像目录必须在 downloadRoot 内：ZLM 的 downloadFile 接口只允许读
-// downloadRoot 覆盖范围，云端录像下载/播放都走它；而 api.downloadRoot 被 ZLM
-// 明确禁止通过 setServerConfig 修改（安全加固），运行时改不掉 —— 放到下载根
-// 之外会让新录的录像全部 502。要换盘请先把目录加入下载根（部署配置/启动脚本）
-// 并重启节点，再在页面里切换到该下载根内的目录。
-func (s *ConfigService) prepareStoragePaths(ctx context.Context, n *node.Node, params map[string]string) ([]string, error) {
+// 预检只在最近已存在的父目录做临时写入测试。提交时重新检测，并允许创建目标目录。
+func (s *ConfigService) checkStoragePath(ctx context.Context, n *node.Node, key, raw string, create bool) (*DirCheckResult, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" || strings.ContainsAny(raw, ";\x00\r\n") || strings.Contains(value, "..") {
+		return nil, fmt.Errorf("%w: %s%s 不能为空或包含连续两点、分号及换行符", ErrInvalidConfigValue, pathValidationPrefix, key)
+	}
+	if s.dirChecker == nil {
+		return nil, fmt.Errorf("%w: %s媒体节点不支持目录检查接口，请先升级媒体节点", ErrDirCheckUnsupported, dirCheckFailurePrefix)
+	}
+	result, err := s.dirChecker.CheckDir(ctx, n, value, create)
+	if errors.Is(err, ErrDirCheckUnsupported) {
+		return nil, fmt.Errorf("%w: %s媒体节点版本过旧，不支持目录检查接口（checkDir），请先升级媒体节点", ErrDirCheckUnsupported, dirCheckFailurePrefix)
+	}
+	if err != nil || result == nil {
+		return nil, fmt.Errorf("%w: %s未收到有效的目录检测结果，请检查节点连接", ErrDirCheckFailed, dirCheckFailurePrefix)
+	}
+	if result.UnderExeDir {
+		return nil, fmt.Errorf("%w: %s%s 不能位于媒体程序目录内，请使用独立目录", ErrInvalidConfigValue, pathValidationPrefix, key)
+	}
+	// 旧版 checkDir 在不创建时只知道目录缺失。保持原有保存能力，但不宣称可写。
+	legacyMissing := !create && !result.Exists && result.Reason == "目录不存在" && (key == pathSnapRootKey || result.InDownloadRoot)
+	if !result.OK && !legacyMissing && (create || !result.CanCreate) {
+		reason := strings.TrimSpace(result.Reason)
+		if reason == "" {
+			reason = "目录不可用"
+		}
+		if !create && reason == "目录不存在" && key == pathMP4SavePathKey && !result.InDownloadRoot {
+			reason = "当前节点不支持自动追加下载根，请升级节点或选择 api.downloadRoot 内的目录"
+		}
+		return nil, fmt.Errorf("%w: %s%s 不可用：%s", ErrInvalidConfigValue, pathValidationPrefix, key, reason)
+	}
+	if result.Path == "" || strings.ContainsAny(result.Path, ";\x00\r\n") {
+		return nil, fmt.Errorf("%w: %s节点未返回有效的绝对路径", ErrDirCheckFailed, dirCheckFailurePrefix)
+	}
+	if key == pathMP4SavePathKey && !result.InDownloadRoot && !result.CanAddDownloadRoot {
+		reason := result.RootReason
+		if reason == "" {
+			reason = "当前节点不支持自动追加下载根，请升级节点或选择 api.downloadRoot 内的目录"
+		}
+		return nil, fmt.Errorf("%w: %s%s", ErrInvalidConfigValue, pathValidationPrefix, reason)
+	}
+	return result, nil
+}
+
+func (s *ConfigService) prepareStoragePaths(ctx context.Context, n *node.Node, params map[string]string, confirmed string) ([]string, bool, error) {
 	var hints []string
+	addRoot := false
 	for _, key := range []string{pathMP4SavePathKey, pathSnapRootKey} {
 		raw, ok := params[key]
 		if !ok {
 			continue
 		}
-		value := strings.TrimSpace(raw)
-		if value == "" {
-			return nil, fmt.Errorf("%w: %s%s 不能为空", ErrInvalidConfigValue, pathValidationPrefix, key)
-		}
-		if s.dirChecker == nil {
-			return nil, fmt.Errorf("%w: %s媒体节点不支持目录检查接口，无法保存路径配置，请先升级媒体节点",
-				ErrDirCheckUnsupported, dirCheckFailurePrefix)
-		}
-		result, err := s.dirChecker.CheckDir(ctx, n, value, true)
+		result, err := s.checkStoragePath(ctx, n, key, raw, true)
 		if err != nil {
-			if errors.Is(err, ErrDirCheckUnsupported) {
-				return nil, fmt.Errorf("%w: %s媒体节点版本过旧，不支持目录检查接口（checkDir），请先升级媒体节点",
-					ErrDirCheckUnsupported, dirCheckFailurePrefix)
-			}
-			return nil, fmt.Errorf("%w: %s无法检查媒体节点上的目录：%v",
-				ErrDirCheckFailed, dirCheckFailurePrefix, redactConfigError(err, n, params))
-		}
-		if result == nil {
-			return nil, fmt.Errorf("%w: %s媒体节点未返回目录检查结果", ErrDirCheckFailed, dirCheckFailurePrefix)
-		}
-		if !result.OK {
-			reason := strings.TrimSpace(result.Reason)
-			if reason == "" {
-				reason = "目录不可用"
-			}
-			return nil, fmt.Errorf("%w: %s%s 不可用：%s", ErrInvalidConfigValue, pathValidationPrefix, key, reason)
-		}
-		if result.UnderExeDir {
-			return nil, fmt.Errorf("%w: %s%s 不能位于媒体程序目录内（升级会被清理且启动脚本会改回默认目录），请使用独立目录",
-				ErrInvalidConfigValue, pathValidationPrefix, key)
+			return nil, false, err
 		}
 		if key == pathMP4SavePathKey && !result.InDownloadRoot {
-			return nil, fmt.Errorf("%w: %s%s 必须位于媒体节点的下载根（api.downloadRoot）内，否则新录制的云端录像无法下载；请先把该目录加入节点配置并重启媒体节点，或选择下载根内的目录",
-				ErrInvalidConfigValue, pathValidationPrefix, key)
+			if confirmed != result.Path {
+				return nil, false, fmt.Errorf("%w: %s请先检测并确认将该录像目录加入下载范围", ErrInvalidConfigValue, pathValidationPrefix)
+			}
+			addRoot = true
+			hints = append(hints, "已将录像目录加入下载范围，历史下载根已保留")
 		}
-		if result.Path != "" {
-			params[key] = result.Path
-		}
+		params[key] = result.Path
 		if result.Created {
 			label := "截图"
 			if key == pathMP4SavePathKey {
@@ -695,7 +748,16 @@ func (s *ConfigService) prepareStoragePaths(ctx context.Context, n *node.Node, p
 			hints = append(hints, fmt.Sprintf("已自动创建%s目录：%s", label, result.Path))
 		}
 	}
-	return hints, nil
+	if addRoot && params[pathSnapRootKey] != "" {
+		root, snap := params[pathMP4SavePathKey], params[pathSnapRootKey]
+		if len(root) >= 3 && root[1] == ':' {
+			root, snap = strings.ToLower(root), strings.ToLower(snap)
+		}
+		if strings.HasPrefix(snap+"/", root+"/") {
+			return nil, false, fmt.Errorf("%w: %s新录像下载范围不能包含抓图缓存目录，请使用独立目录", ErrInvalidConfigValue, pathValidationPrefix)
+		}
+	}
+	return hints, addRoot, nil
 }
 
 // pairWebRTCPorts 让成对端口一起变，返回需要写回部署端口规划的 (媒体端口, STUN 端口)。
@@ -829,6 +891,9 @@ func (e redactedConfigError) Error() string { return e.message }
 func (e redactedConfigError) Unwrap() error { return e.err }
 
 func validateConfigValue(key, value, mediaServerUUID string) error {
+	if strings.ContainsAny(value, "\x00\r\n") {
+		return fmt.Errorf("%w: %s 含有非法控制字符", ErrInvalidConfigValue, key)
+	}
 	if err := validateNetworkPortConfig(key, value); err != nil {
 		return err
 	}

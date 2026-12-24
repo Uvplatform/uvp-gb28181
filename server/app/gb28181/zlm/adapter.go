@@ -43,15 +43,18 @@ func (a *ServiceAdapter) CheckDir(ctx context.Context, n *node.Node, path string
 		return nil, err
 	}
 	return &service.DirCheckResult{
-		OK:             res.OK,
-		Path:           res.Path,
-		Exists:         res.Exists,
-		Created:        res.Created,
-		IsDir:          res.IsDir,
-		Writable:       res.Writable,
-		UnderExeDir:    res.UnderExeDir,
-		InDownloadRoot: res.InDownloadRoot,
-		Reason:         res.Reason,
+		OK:                 res.OK,
+		Path:               res.Path,
+		Exists:             res.Exists,
+		Created:            res.Created,
+		IsDir:              res.IsDir,
+		Writable:           res.Writable,
+		UnderExeDir:        res.UnderExeDir,
+		InDownloadRoot:     res.InDownloadRoot,
+		CanCreate:          res.CanCreate,
+		CanAddDownloadRoot: res.CanAddDownloadRoot,
+		RootReason:         res.RootReason,
+		Reason:             res.Reason,
 	}, nil
 }
 
