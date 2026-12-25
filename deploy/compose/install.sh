@@ -794,7 +794,20 @@ chmod 0640 "$ROOT/.env"
 # 抓拍上传收图入口：首次安装生成默认 nginx 配置（监听 0.0.0.0，公网设备可直接回传）。
 # 已存在就不覆盖（升级/重装保留现场自定义的监听地址与端口）。
 SNAPSHOT_UPLOAD_CONF="$ROOT/config/nginx.d/snapshot-upload.conf"
-if [ ! -f "$SNAPSHOT_UPLOAD_CONF" ]; then
+# ⛔ 现场可能把同功能配置存成别的文件名（如 snapshot-upload-62.conf）：再生成默认文件
+#   会让 limit_req_zone uvp_snapshot_per_address 重复声明，nginx 校验直接失败。
+SNAPSHOT_UPLOAD_EXISTING=""
+for snapshot_conf in "$ROOT"/config/nginx.d/*.conf; do
+  [ -f "$snapshot_conf" ] || continue
+  [ "$snapshot_conf" = "$SNAPSHOT_UPLOAD_CONF" ] && continue
+  if grep -qE 'server_name[[:space:]]+uvp-snapshot-upload|/api/gb28181/device-snapshots/uploads/|zone=uvp_snapshot_per_address' "$snapshot_conf" 2>/dev/null; then
+    SNAPSHOT_UPLOAD_EXISTING="$snapshot_conf"
+    break
+  fi
+done
+if [ -n "$SNAPSHOT_UPLOAD_EXISTING" ]; then
+  log "检测到已有的抓拍上传入口配置：${SNAPSHOT_UPLOAD_EXISTING}（跳过自动生成）"
+elif [ ! -f "$SNAPSHOT_UPLOAD_CONF" ]; then
   cat > "$SNAPSHOT_UPLOAD_CONF" <<'SNAPSHOT_CONF'
 # 由 install.sh 首次安装时生成（默认监听 0.0.0.0，公网设备可直接回传）。
 # 现场可手工修改，升级不会覆盖；端口须与 .env 的

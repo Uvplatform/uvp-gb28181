@@ -2472,10 +2472,21 @@ ensure_nginx_can_serve() {
 # 首次启动按默认值生成 config/nginx.d/snapshot-upload.conf（监听 0.0.0.0:51065），
 # 让公网部署开箱即可用自动模式，不必手工复制示例再改监听地址。现场已经自己
 # 建过这份文件（例如改成监听内网/VPN 地址）就不覆盖，避免升级冲掉自定义。
+# ⛔ 现场可能把同功能配置存成别的文件名（如 snapshot-upload-62.conf）：此时也不能
+#   再生成一份 —— 两份都会声明 limit_req_zone uvp_snapshot_per_address，nginx 校验
+#   直接报 "is already bound"，升级提交与回滚都会卡死。
 ensure_snapshot_upload_conf() {
-  local dir="$ROOT/config/nginx.d" conf="$ROOT/config/nginx.d/snapshot-upload.conf"
+  local dir="$ROOT/config/nginx.d" conf="$ROOT/config/nginx.d/snapshot-upload.conf" other
   mkdir -p "$dir" || fail "创建抓拍上传配置目录失败（${dir}）"
   [ -f "$conf" ] && return 0
+  for other in "$dir"/*.conf; do
+    [ -f "$other" ] || continue
+    [ "$other" = "$conf" ] && continue
+    if grep -qE 'server_name[[:space:]]+uvp-snapshot-upload|/api/gb28181/device-snapshots/uploads/|zone=uvp_snapshot_per_address' "$other" 2>/dev/null; then
+      log "检测到已有的抓拍上传入口配置（${other}），跳过自动生成"
+      return 0
+    fi
+  done
   cat > "$conf" <<'EOF'
 # 由 uvp-gb28181-ctl.sh 首次启动时生成（默认监听 0.0.0.0，公网设备可直接回传）。
 # 现场可手工修改，升级不会覆盖；端口须与 config.env 的

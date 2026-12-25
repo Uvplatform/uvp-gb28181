@@ -1238,6 +1238,15 @@ function Ensure-SnapshotUploadConf {
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     # 现场已经自己建过（例如改成监听内网/VPN 地址）就不覆盖，升级不冲掉自定义。
     if (Test-Path -LiteralPath $conf) { return }
+    # 现场可能把同功能配置存成别的文件名：再生成一份会让 limit_req_zone
+    # uvp_snapshot_per_address 重复声明，nginx 校验直接失败、升级回滚一起卡死。
+    $existing = @(Get-ChildItem -LiteralPath $dir -Filter '*.conf' -File -ErrorAction SilentlyContinue | Where-Object {
+        $_.FullName -ne $conf -and (Select-String -LiteralPath $_.FullName -Pattern 'server_name\s+uvp-snapshot-upload|/api/gb28181/device-snapshots/uploads/|zone=uvp_snapshot_per_address' -Quiet)
+    })
+    if ($existing.Count -gt 0) {
+        Write-UvpWarn "检测到已有的抓拍上传入口配置（$($existing[0].FullName)），跳过自动生成"
+        return
+    }
     $text = @'
 # 由 uvp-gb28181-ctl.ps1 首次启动时生成（默认监听 0.0.0.0，公网设备可直接回传）。
 # 现场可手工修改，升级不会覆盖；端口须与自动模式使用的收图端口一致。
