@@ -14,6 +14,37 @@ import (
 	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
+// migrationDialectSuffixes are the dialect-owned filename suffixes. MySQL
+// owns every up migration without one of them; keep this list in sync with
+// app/gb28181/migration/files.go.
+var migrationDialectSuffixes = []string{"-postgresql.sql", "-sqlserver.sql", "-sqlite.sql", "-dm.sql"}
+
+// matchesMigrationDialect must agree with app/gb28181/migration.isUpFile.
+// ⛔ 判据只能是文件名后缀，不能用 strings.Contains：MySQL 自己的迁移名里就带
+// "-sqlite"（如 2026-11-21-sqlite-index-name-dedupe.sql）。用 Contains 会把
+// MySQL runner 已经执行并写入台账的合法记录误判成「无法识别」。
+func matchesMigrationDialect(name, dialect string) bool {
+	switch dialect {
+	case "postgresql":
+		return strings.HasSuffix(name, "-postgresql.sql")
+	case "sqlserver":
+		return strings.HasSuffix(name, "-sqlserver.sql")
+	case "sqlite":
+		return strings.HasSuffix(name, "-sqlite.sql")
+	case "dm":
+		return strings.HasSuffix(name, "-dm.sql")
+	case "mysql":
+		for _, suffix := range migrationDialectSuffixes {
+			if strings.HasSuffix(name, suffix) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 // AvailableMigrationFiles exposes the embedded dialect-specific migration set
 // for the read-only upgrade preview. It never executes SQL.
 func AvailableMigrationFiles(dialect string) ([]string, error) {
@@ -31,11 +62,7 @@ func AvailableMigrationFiles(dialect string) ([]string, error) {
 		if !strings.HasSuffix(name, ".sql") || strings.HasSuffix(name, "-down.sql") {
 			continue
 		}
-		matches := (dialect == "postgresql" && strings.HasSuffix(name, "-postgresql.sql")) ||
-			(dialect == "sqlserver" && strings.HasSuffix(name, "-sqlserver.sql")) ||
-			(dialect == "sqlite" && strings.HasSuffix(name, "-sqlite.sql")) ||
-			(dialect == "mysql" && !strings.Contains(name, "-postgresql") && !strings.Contains(name, "-sqlserver") && !strings.Contains(name, "-sqlite"))
-		if matches {
+		if matchesMigrationDialect(name, dialect) {
 			files = append(files, name)
 		}
 	}

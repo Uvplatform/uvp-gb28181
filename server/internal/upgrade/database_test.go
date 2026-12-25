@@ -5,8 +5,65 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	gbmigration "uvplatform.com/uvp-gb28181/app/gb28181/migration"
 )
+
+func TestAvailableMigrationFilesMatchesRunnerPerDialect(t *testing.T) {
+	cases := []struct {
+		previewDialect string
+		runnerDialect  gbmigration.Dialect
+	}{
+		{"mysql", gbmigration.DialectMySQL},
+		{"postgres", gbmigration.DialectPostgres},
+		{"postgresql", gbmigration.DialectPostgres},
+		{"sqlserver", gbmigration.DialectSQLServer},
+		{"sqlite", gbmigration.DialectSQLite},
+		{"dm", gbmigration.DialectDM},
+	}
+	for _, tc := range cases {
+		got, err := AvailableMigrationFiles(tc.previewDialect)
+		if err != nil {
+			t.Fatalf("AvailableMigrationFiles(%q): %v", tc.previewDialect, err)
+		}
+		want, err := gbmigration.AvailableUpFiles(tc.runnerDialect)
+		if err != nil {
+			t.Fatalf("AvailableUpFiles(%q): %v", tc.runnerDialect, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("preview migration set for %q diverges from runner:\n got=%v\nwant=%v", tc.previewDialect, got, want)
+		}
+	}
+}
+
+func TestAvailableMigrationFilesMySQLKeepsSQLiteNamedBaseMigrations(t *testing.T) {
+	files, err := AvailableMigrationFiles("mysql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := make(map[string]bool, len(files))
+	for _, name := range files {
+		set[name] = true
+	}
+	for _, name := range []string{
+		"2026-11-21-sqlite-index-name-dedupe.sql",
+		"2026-11-21-sqlite-seed-catchup.sql",
+	} {
+		if !set[name] {
+			t.Fatalf("MySQL base migration %s must be recognized by preflight (got %d files)", name, len(files))
+		}
+	}
+	for _, name := range []string{
+		"2026-11-21-sqlite-index-name-dedupe-sqlite.sql",
+		"2026-11-21-sqlite-seed-catchup-sqlite.sql",
+	} {
+		if set[name] {
+			t.Fatalf("SQLite-only migration %s must not be listed for MySQL preflight", name)
+		}
+	}
+}
 
 func TestBuildMigrationPlanBlocksUnknownAndDestructiveChanges(t *testing.T) {
 	plan := BuildMigrationPlan("sqlite", []string{"a", "legacy"}, []string{"a", "b"}, []string{"b"})
