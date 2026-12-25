@@ -51,6 +51,8 @@ const (
 	VideoShareTTLSecondsConfigKey             = "gb28181.video_share.ttl_seconds"
 	GlobalSubscriptionItemsConfigKey          = "gb28181.subscribe.global_items"
 	SIPTraceEnabledConfigKey                  = "gb28181.trace.enabled"
+	SIPTraceAutoCloseConfigKey                = "gb28181.trace.auto_close_minutes"
+	SIPTraceExpiresAtConfigKey                = "gb28181.trace.expires_at"
 	SIPTraceRetentionDaysConfigKey            = "gb28181.trace.retention_days"
 	RecordCacheTailToleranceSecConfigKey      = "gb28181.record_cache.tail_tolerance_sec"
 	// ChannelTypeFilterConfigKey 全局过滤通道类型：列出的类型码在 Catalog 入库时
@@ -75,7 +77,9 @@ const (
 	MaxPlayRequestTimeoutMs              = 300000
 	DefaultChannelOnDemandLive           = true
 	DefaultChannelCloudRecordingEnabled  = false
-	DefaultSIPTraceRetentionDays         = 7
+	DefaultSIPTraceRetentionDays         = 1
+	DefaultSIPTraceAutoCloseMinutes      = 30
+	MaxSIPTraceAutoCloseMinutes          = 1440
 	MinSIPTraceRetentionDays             = 1
 	MaxSIPTraceRetentionDays             = 365
 
@@ -542,7 +546,26 @@ func SaveFixedAddressPlaybackSettings(c mutableValueSource, settings FixedAddres
 // Missing configuration intentionally defaults to false because trace storage
 // may contain sensitive signaling payloads and can incur business-database writes.
 func SIPTraceEnabledFrom(c valueSource) bool {
-	return c != nil && c.Get(SIPTraceEnabledConfigKey) != nil && c.GetBool(SIPTraceEnabledConfigKey)
+	if c == nil || !c.GetBool(SIPTraceEnabledConfigKey) {
+		return false
+	}
+	// Legacy installations get their first deadline on startup. A malformed
+	// or expired persisted deadline must never resume capture on reload.
+	raw := c.GetString(SIPTraceExpiresAtConfigKey)
+	if raw == "" {
+		return true
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, raw)
+	return err == nil && time.Now().Before(deadline)
+}
+
+func SIPTraceAutoCloseMinutesFrom(c valueSource) int {
+	if c != nil {
+		if n := c.GetInt(SIPTraceAutoCloseConfigKey); n >= 1 && n <= MaxSIPTraceAutoCloseMinutes {
+			return n
+		}
+	}
+	return DefaultSIPTraceAutoCloseMinutes
 }
 
 // SIPTraceEnabled reads the live configuration used by the service-config API.
@@ -1050,7 +1073,7 @@ func loadFrom(c valueSource) (Config, error) {
 			UDPRecvBufferKB: SIPUDPRecvBufferKBFrom(c),
 		},
 		Trace: TraceConfig{
-			Enabled:          c.GetBool("gb28181.trace.enabled"),
+			Enabled:          SIPTraceEnabledFrom(c),
 			QueueCapacity:    c.GetInt("gb28181.trace.queue_capacity"),
 			BatchSize:        c.GetInt("gb28181.trace.batch_size"),
 			FlushIntervalMS:  c.GetInt("gb28181.trace.flush_interval_ms"),

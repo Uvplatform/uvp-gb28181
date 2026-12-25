@@ -756,6 +756,7 @@ func finalizeProcessShutdown(_ context.Context, run *bootstrapShutdownRun, err e
 // StopContext begins or joins the process shutdown generation. The lifecycle
 // mutex is never held while waiting for any component.
 func StopContext(ctx context.Context) error {
+	gbroutes.StopSIPLogTimer()
 	if ctx == nil {
 		ctx = context.Background()
 	}

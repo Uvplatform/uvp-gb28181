@@ -260,3 +260,25 @@ func TestSetupController_SaveConfigFailedRuntimeIsReported(t *testing.T) {
 	runtimeView := data["runtime"].(map[string]any)
 	require.Equal(t, string(gbsetup.RuntimeFailed), runtimeView["state"])
 }
+
+// 旧 SIP 还在优雅收尾（线上实测 ~30s）时，新 SIP 会在后台拉起：这属于"正在重启"，
+// 不能回报 reloadedOk=false 让前端停在"启动失败"。
+func TestSetupController_SaveConfigPendingReloadIsReportedAsRestarting(t *testing.T) {
+	db := newSetupControllerDB(t)
+	runtime := gbsetup.NewRuntimeStatus()
+	reload := func() error {
+		runtime.MarkStarting()
+		return gbsetup.ErrSIPReloadPending
+	}
+	router := newSetupControllerRouter(NewSetupController(db, runtime, nil, reload))
+	body := `{"deploymentMode":"lan","listenIp":"0.0.0.0","advertiseIp":"192.168.1.10","port":5061,"domain":"3402000000","serverId":"34020000002000000001","hookIp":"192.168.1.10","sdpIp":"192.168.1.10","streamIp":"192.168.1.10","password":"Sec12345Aa!!"}`
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/config", bytes.NewBufferString(body)))
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	data := decodeSetupResponse(t, recorder)["data"].(map[string]any)
+	require.Equal(t, true, data["reloadedOk"], "仍在收尾不算启动失败")
+	require.Equal(t, true, data["reloading"], "必须告诉前端这是后台重启中")
+	require.Equal(t, "", data["reloadError"])
+	require.Equal(t, string(gbsetup.RuntimeStarting), data["runtime"].(map[string]any)["state"])
+}

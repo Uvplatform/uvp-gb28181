@@ -423,7 +423,8 @@ gb28181:
     batch_size: 500                                       # 单批入库条数
     flush_interval_ms: 500                                # 未攒满时的最大落库间隔(毫秒)
     encryption_key_env: "UVP_SIP_TRACE_ENCRYPTION_KEY"    # 存放报文加密密钥的环境变量名，不在此文件写明文
-    retention_days: 7                                     # 报文保留天数，到期清理
+    auto_close_minutes: 30                                # 每次开启后自动停止采集，1–1440 分钟
+    retention_days: 1                                     # 报文保留天数，到期清理
   device:
     default_owner_dept_id: 1 # 首次自动建档默认归属部门；建议改成"待分配/接入池"部门
     keepalive_interval: 60   # 设备心跳周期(秒)

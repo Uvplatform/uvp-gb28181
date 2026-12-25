@@ -16,7 +16,7 @@ const regularConfig = {
 describe("日志清理配置状态", () => {
   it("提供确认过的默认保留期和服务端托管标记", () => {
     expect(defaultLogCleanupConfig).toEqual({
-      sipRetentionDays: 7,
+      sipRetentionDays: 1,
       // 2026-10-19 老板定：登录/操作日志出厂默认 7 天（上一版 180）。
       operationRetentionDays: 7,
       loginRetentionDays: 7,
@@ -54,7 +54,7 @@ describe("日志清理配置状态", () => {
 
     expect(payload).toEqual({
       logCleanup: {
-        sipRetentionDays: 7,
+        sipRetentionDays: 1,
         operationRetentionDays: 7,
         loginRetentionDays: 7,
         jobRetentionDays: 30,

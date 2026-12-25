@@ -42,7 +42,7 @@ export type LogCleanupDraft = Omit<LogCleanupConfig, keyof LogCleanupUpdateConfi
   Record<keyof LogCleanupUpdateConfig, number | null>;
 
 export const defaultLogCleanupConfig: LogCleanupConfig = {
-  sipRetentionDays: 7,
+  sipRetentionDays: 1,
   // ⛔ 与后端 logcleanup/config.go 的 default*RetentionDays 及
   //   server/config/config.example.yml 的 log_cleanup 段保持同一组值
   //   （2026-10-19 老板定 7 天，上一版 180）。

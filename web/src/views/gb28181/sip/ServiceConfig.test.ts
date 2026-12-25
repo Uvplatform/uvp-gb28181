@@ -115,6 +115,7 @@ function installAggregateApiMocks() {
       next.deviceTimeSync = { ...structuredClone(deviceTimeSyncSnapshot), status: { ...defaultTimeSyncStatus } };
     }
     for (const [section, , updateName] of aggregateSections) {
+      if (section === "sipLog" && !payload.sipLog) continue;
       if (JSON.stringify(payload[section]) === JSON.stringify(aggregateSnapshot[section])) continue;
       const value = payload[section];
       const legacyValue =
@@ -133,7 +134,7 @@ function installAggregateApiMocks() {
               : section === "defaultPlaybackProtocol"
                 ? value.protocol
                 : section === "sipLog"
-                  ? { enabled: value.enabled }
+                  ? { enabled: value.enabled, autoCloseMinutes: value.autoCloseMinutes }
                   : section === "sipCommandTimeout"
                     ? value.timeoutSec
                     : section === "globalSubscriptions"
@@ -215,6 +216,11 @@ function mountPage() {
   return mount(ServiceConfig, {
     global: {
       stubs: {
+        "a-modal": {
+          props: ["visible", "title"],
+          template: `<div v-if="visible" role="dialog">{{ title }}<slot /><slot name="footer" /></div>`
+        },
+        "a-link": ButtonStub,
         "a-tabs": { template: `<div><slot name="extra" /><slot /></div>` },
         "a-tab-pane": { template: `<section><slot /></section>` },
         "a-card": { template: `<div><slot /></div>` },
@@ -429,7 +435,7 @@ describe("ServiceConfig edit mode", () => {
     expect(wrapper.find("[data-field='saveMobilePositionHistory']").attributes("data-tooltip")).toBe(
       "关闭后仍更新设备和通道的最新位置，不再新增轨迹点。"
     );
-    expect(wrapper.find("[data-field='sipLogEnabled']").attributes("data-tooltip")).toContain("保存后会热重载 SIP 服务");
+    expect(wrapper.find("[data-field='sipLogEnabled']").attributes("data-tooltip")).toContain("不会重启 SIP 服务");
     expect(wrapper.find("[data-field='qrProvisionBaseUrl']").exists()).toBe(false);
     expect(wrapper.find("[data-field='snapshotUploadBaseUrl']").exists()).toBe(false);
   });
@@ -1278,7 +1284,7 @@ describe("ServiceConfig edit mode", () => {
 
     expect(api.fetchSIPLogConfig).toHaveBeenCalledOnce();
     expect(wrapper.text()).toContain("是否开启 SIP 日志");
-    expect(wrapper.find("[data-field='sipLogEnabled']").attributes("data-tooltip")).toContain("热重载 SIP 服务");
+    expect(wrapper.find("[data-field='sipLogEnabled']").attributes("data-tooltip")).toContain("不会重启 SIP 服务");
     const sipLogSwitch = wrapper
       .findAll("label")
       .find(label => label.text().includes("是否开启 SIP 日志"))
@@ -1287,12 +1293,71 @@ describe("ServiceConfig edit mode", () => {
 
     expect(sipLogSwitch?.element).toHaveProperty("disabled", false);
     await sipLogSwitch?.trigger("click");
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.get("input").element.value).toBe("30");
+    await dialog.get("input").setValue("45");
+    await dialog.findAll("button")[1].trigger("click");
+    expect(wrapper.text()).toContain("保存后采集 45 分钟");
+    expect(api.updateServiceConfig).not.toHaveBeenCalled();
 
     const saveButton = wrapper.findAll("button").find(button => button.text().includes("保存"));
     await saveButton?.trigger("click");
     await flushPromises();
 
-    expect(api.updateSIPLogConfig).toHaveBeenCalledWith({ enabled: true });
+    expect(api.updateSIPLogConfig).toHaveBeenCalledWith({ enabled: true, autoCloseMinutes: 45 });
+  });
+
+  it("validates duration, cancels without enabling, and resets the confirmed change", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const toggle = wrapper.get("[data-field='sipLogEnabled'] button");
+    await toggle.trigger("click");
+    const dialog = wrapper.get('[role="dialog"]');
+    for (const value of ["", "0", "1.5", "1441", "-1"]) {
+      await dialog.get("input").setValue(value);
+      await dialog.findAll("button")[1].trigger("click");
+      expect(dialog.text()).toContain("请输入 1 至 1440 之间的整数");
+      expect(toggle.text()).toBe("false");
+    }
+    await dialog.findAll("button")[0].trigger("click");
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(toggle.text()).toBe("false");
+    await toggle.trigger("click");
+    await wrapper.get('[role="dialog"]').findAll("button")[1].trigger("click");
+    expect(toggle.text()).toBe("true");
+    await wrapper
+      .findAll("button")
+      .find(b => b.text().includes("重置"))!
+      .trigger("click");
+    expect(toggle.text()).toBe("false");
+    expect(api.updateServiceConfig).not.toHaveBeenCalled();
+  });
+
+  it("refreshes expiry without submitting the old switch or discarding other edits", async () => {
+    vi.useFakeTimers();
+    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    api.fetchSIPLogConfig.mockResolvedValueOnce({
+      code: 0,
+      data: { enabled: true, applied: true, expiresAt, autoCloseMinutes: 5 }
+    });
+    const wrapper = mountPage();
+    try {
+      await flushPromises();
+      expect(wrapper.get("[data-field='sipLogEnabled']").text()).toContain("自动关闭");
+      await wrapper.get("[data-field='saveMobilePositionHistory'] button").trigger("click");
+      await vi.advanceTimersByTimeAsync(61000);
+      expect(wrapper.get("[data-field='sipLogEnabled'] button").text()).toBe("false");
+      expect(wrapper.text()).toContain("未保存");
+      await wrapper
+        .findAll("button")
+        .find(b => b.text().includes("保存配置"))!
+        .trigger("click");
+      await flushPromises();
+      expect(api.updateServiceConfig.mock.calls[0][0]).not.toHaveProperty("sipLog");
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("no longer renders the SIP retention entry on the service config page", async () => {

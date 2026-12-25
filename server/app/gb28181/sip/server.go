@@ -23,6 +23,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/netif"
 	gbsecurity "uvplatform.com/uvp-gb28181/app/gb28181/security"
 	gbtrace "uvplatform.com/uvp-gb28181/app/gb28181/trace"
+	"uvplatform.com/uvp-gb28181/app/gb28181/trace/diagnosis"
 	"uvplatform.com/uvp-gb28181/app/gb28181/uac"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/utils/asyncgroup"
@@ -33,33 +34,36 @@ import (
 
 // Server 封装 GB28181 SIP 服务(双栈 UDP+TCP)
 type Server struct {
-	cascadeDialog      func(*siplib.Request, siplib.ServerTransaction) bool
-	cascadeCancel      func(*siplib.Request, siplib.ServerTransaction) bool
-	cascadeMessageMu   sync.RWMutex
-	cascadeMessage     func(*siplib.Request, siplib.ServerTransaction) bool
-	cascadeSubscribe   func(*siplib.Request, siplib.ServerTransaction) bool
-	logger             *slog.Logger
-	cfg                gbconfig.Config
-	ua                 *sipgo.UserAgent
-	srv                *sipgo.Server
-	regH               *handler.RegisterHandler // 暴露给测试/扩展注入 CatalogTrigger
-	msgH               *handler.MessageHandler
-	notifyH            *handler.NotifyHandler
-	uac                *uac.UAC // 供 play service 等业务模块复用
-	recorder           metrics.Recorder
-	onError            func(error)
-	cancel             context.CancelFunc
-	listenerWork       *asyncgroup.Group
-	businessWork       *requestBusinessGate
-	deviceInfoWork     *asyncgroup.Group
-	quiesce            lifecyclePhase
-	shutdown           lifecyclePhase
-	lifecycleStateMu   sync.Mutex
-	started            bool
-	stopping           bool
-	trace              gbtrace.Runtime
-	traceOnce          sync.Once
-	traceErr           error
+	cascadeDialog    func(*siplib.Request, siplib.ServerTransaction) bool
+	cascadeCancel    func(*siplib.Request, siplib.ServerTransaction) bool
+	cascadeMessageMu sync.RWMutex
+	cascadeMessage   func(*siplib.Request, siplib.ServerTransaction) bool
+	cascadeSubscribe func(*siplib.Request, siplib.ServerTransaction) bool
+	logger           *slog.Logger
+	cfg              gbconfig.Config
+	ua               *sipgo.UserAgent
+	srv              *sipgo.Server
+	regH             *handler.RegisterHandler // 暴露给测试/扩展注入 CatalogTrigger
+	msgH             *handler.MessageHandler
+	notifyH          *handler.NotifyHandler
+	uac              *uac.UAC // 供 play service 等业务模块复用
+	recorder         metrics.Recorder
+	onError          func(error)
+	cancel           context.CancelFunc
+	listenerWork     *asyncgroup.Group
+	businessWork     *requestBusinessGate
+	deviceInfoWork   *asyncgroup.Group
+	quiesce          lifecyclePhase
+	shutdown         lifecyclePhase
+	lifecycleStateMu sync.Mutex
+	started          bool
+	stopping         bool
+	// traceRef 持有当前挂载的报文采集运行时。采集开关需要能在不重建 SIP
+	// 传输层的前提下在线切换（旧实现靠热重载整个 SIP 代际，线上关停要 ~30s，
+	// 超时后新 SIP 起不来）；transport 钩子只安装一次，每次调用现查这里。
+	traceRef           atomic.Pointer[traceRuntimeRef]
+	traceFactory       TraceFactory
+	traceSwitchMu      sync.Mutex
 	security           handler.RegisterSecurity
 	broadcastDialogs   *sipgo.DialogServerCache
 	broadcastProcessor handler.BroadcastInviteProcessor
@@ -259,6 +263,9 @@ func waitLifecyclePhase(ctx context.Context, done <-chan struct{}, p *lifecycleP
 
 type TraceFactory func(gbconfig.TraceConfig) gbtrace.Runtime
 
+// traceRuntimeRef 包一层，便于用 atomic.Pointer 在线替换采集运行时。
+type traceRuntimeRef struct{ runtime gbtrace.Runtime }
+
 type ServerOption func(*serverOptions)
 
 type serverOptions struct {
@@ -349,8 +356,74 @@ func (s *Server) cascadeClientHostname() string {
 	return ""
 }
 
-// TraceRuntime returns the optional trace runtime for controller bootstrap wiring.
-func (s *Server) TraceRuntime() gbtrace.Runtime { return s.trace }
+// TraceRuntime returns the currently attached trace runtime, if any.
+func (s *Server) TraceRuntime() gbtrace.Runtime {
+	if s == nil {
+		return nil
+	}
+	if holder := s.traceRef.Load(); holder != nil {
+		return holder.runtime
+	}
+	return nil
+}
+
+// EnableTrace attaches a fresh trace runtime to the running transport. It
+// deliberately does not touch listeners or active dialogs: toggling capture
+// must not interrupt device registrations, playback or talk sessions.
+func (s *Server) EnableTrace(traceCfg gbconfig.TraceConfig) error {
+	s.traceSwitchMu.Lock()
+	defer s.traceSwitchMu.Unlock()
+	if s.traceFactory == nil {
+		return errors.New("当前 SIP 服务不支持日志采集")
+	}
+	if s.TraceRuntime() != nil {
+		return nil
+	}
+	s.lifecycleStateMu.Lock()
+	stopping := s.stopping
+	s.lifecycleStateMu.Unlock()
+	if stopping {
+		return errors.New("SIP 服务正在停止,无法开启日志采集")
+	}
+	runtime := s.traceFactory(traceCfg)
+	if runtime == nil {
+		return errors.New("无法创建 SIP 日志采集运行时")
+	}
+	applyTracePlatformAddr(runtime, s.cfg.SIP)
+	s.traceRef.Store(&traceRuntimeRef{runtime: runtime})
+	return nil
+}
+
+// DisableTrace detaches the active trace runtime first so no new packets reach
+// it, then drains whatever was already queued.
+func (s *Server) DisableTrace(ctx context.Context) error {
+	s.traceSwitchMu.Lock()
+	holder := s.traceRef.Swap(nil)
+	s.traceSwitchMu.Unlock()
+	if holder == nil {
+		return nil
+	}
+	return holder.runtime.Shutdown(ctx)
+}
+
+// applyTracePlatformAddr 把采集拿到的 wildcard 本地地址([::]:port / 0.0.0.0:port)
+// 替换成平台真实 AdvertiseIP:Port，让界面上的 Source/Destination 可读。
+func applyTracePlatformAddr(traceRuntime gbtrace.Runtime, sipCfg gbconfig.SIPConfig) {
+	if setter, ok := traceRuntime.(interface{ SetPlatformAddr(string) }); ok && !sipCfg.DynamicAdvertise && sipCfg.AdvertiseIP != "" && sipCfg.Port > 0 {
+		setter.SetPlatformAddr(fmt.Sprintf("%s:%d", sipCfg.AdvertiseIP, sipCfg.Port))
+	}
+}
+
+// serverDiagnosticSink 每次事件现查当前采集运行时，采集在运行中被打开时
+// 注册诊断也能立刻生效（旧实现只认构造那一刻的 runtime）。
+type serverDiagnosticSink struct{ server *Server }
+
+func (s serverDiagnosticSink) Emit(ctx context.Context, event diagnosis.Event) error {
+	if runtime := s.server.TraceRuntime(); runtime != nil {
+		return gbtrace.DiagnosisSinkFromRuntime(runtime).Emit(ctx, event)
+	}
+	return nil
+}
 
 // SetRecorder 注入 metrics Recorder,会同时下发到 register/message handler 和 uac
 // 必须在 NewServer 之后、Start 之前调用
@@ -388,18 +461,26 @@ func NewServer(cfg gbconfig.Config, options ...ServerOption) (*Server, error) {
 	if cfg.Trace.Enabled && opts.traceFactory != nil {
 		traceRuntime = opts.traceFactory(cfg.Trace)
 		if traceRuntime != nil {
-			// 采集拿到的 LocalAddr 是 [::]:port 通配符,注入平台实际 AdvertiseIP:Port
-			// 让 Source/Destination 显示真实端点
-			if setter, ok := traceRuntime.(interface{ SetPlatformAddr(string) }); ok && !cfg.SIP.DynamicAdvertise && cfg.SIP.AdvertiseIP != "" && cfg.SIP.Port > 0 {
-				setter.SetPlatformAddr(fmt.Sprintf("%s:%d", cfg.SIP.AdvertiseIP, cfg.SIP.Port))
-			}
+			applyTracePlatformAddr(traceRuntime, cfg.SIP)
 		}
 	}
+	var serverRef *Server
 	var readFilter siplib.TransportReadFilter
 	var closeObserver siplib.TransportConnectionCloseObserver
-	if traceRuntime != nil {
-		readFilter = traceRuntime.ReadFilter
-		closeObserver = traceRuntime.ConnectionClosed
+	if opts.traceFactory != nil {
+		// 钩子只安装一次，每次调用现查当前 runtime：这样「开/关 SIP 日志」
+		// 可以在线挂载/摘除采集，不必重建 SIP 传输层。
+		readFilter = func(props siplib.TransportReadProps, data []byte) ([]byte, error) {
+			if runtime := serverRef.TraceRuntime(); runtime != nil {
+				return runtime.ReadFilter(props, data)
+			}
+			return data, nil
+		}
+		closeObserver = func(props siplib.TransportReadProps) {
+			if runtime := serverRef.TraceRuntime(); runtime != nil {
+				runtime.ConnectionClosed(props)
+			}
+		}
 	}
 	if opts.securityAdmission != nil {
 		opts.securityAdmission.SetTraceFilter(readFilter)
@@ -419,7 +500,6 @@ func NewServer(cfg gbconfig.Config, options ...ServerOption) (*Server, error) {
 	//
 	// ⛔ 这里用 serverRef 而不是直接捕获 s:closeObserver 在 NewServer 里构造时
 	// Server 实例还没 new 出来(它在下面才创建)。也别改成"在闭包里查全局单例"。
-	var serverRef *Server
 	if opts.deviceLinkSink != nil {
 		previousClose := closeObserver
 		closeObserver = func(info siplib.TransportReadProps) {
@@ -439,8 +519,12 @@ func NewServer(cfg gbconfig.Config, options ...ServerOption) (*Server, error) {
 		if opts.securityAdmission != nil {
 			transportOptions = append(transportOptions, siplib.WithTransportLayerTCPAcceptFilter(opts.securityAdmission.RejectBannedSource))
 		}
-		if traceRuntime != nil {
-			transportOptions = append(transportOptions, siplib.WithTransportLayerWriteObserver(traceRuntime.WriteObserver))
+		if opts.traceFactory != nil {
+			transportOptions = append(transportOptions, siplib.WithTransportLayerWriteObserver(func(props siplib.TransportWriteProps, data []byte) {
+				if runtime := serverRef.TraceRuntime(); runtime != nil {
+					runtime.WriteObserver(props, data)
+				}
+			}))
 		}
 		if closeObserver != nil {
 			transportOptions = append(transportOptions, siplib.WithTransportLayerConnectionCloseObserver(closeObserver))
@@ -468,7 +552,7 @@ func NewServer(cfg gbconfig.Config, options ...ServerOption) (*Server, error) {
 		cfg:            cfg,
 		ua:             ua,
 		srv:            srv,
-		trace:          traceRuntime,
+		traceFactory:   opts.traceFactory,
 		security:       opts.registerSecurity,
 		businessWork:   businessWork,
 		deviceInfoWork: &asyncgroup.Group{},
@@ -477,6 +561,9 @@ func NewServer(cfg gbconfig.Config, options ...ServerOption) (*Server, error) {
 	}
 	// 让上面那个连接断开观察者拿到 Server —— 它是在 NewServer 前段构造的闭包,
 	// 那时还没有 Server 实例可取。
+	if traceRuntime != nil {
+		s.traceRef.Store(&traceRuntimeRef{runtime: traceRuntime})
+	}
 	serverRef = s
 	s.registerHandlers()
 	return s, nil
@@ -488,7 +575,7 @@ func (s *Server) registerHandlers() {
 	regHandler.SetSecurity(s.security)
 	// 一设备一密码:设备行配了独立密码时 REGISTER 只认它,否则回落统一接入密码。
 	regHandler.SetDevicePasswordResolver(device.ResolveRegisterCredential)
-	regHandler.SetDiagnosticSink(gbtrace.DiagnosisSinkFromRuntime(s.trace))
+	regHandler.SetDiagnosticSink(serverDiagnosticSink{server: s})
 	msgHandler := handler.NewMessageHandler(s.cfg)
 
 	// UAC:用于注册成功后向设备发 MESSAGE(Catalog 查询等),也供 play service 发 INVITE/BYE
@@ -1123,12 +1210,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 func (s *Server) shutdownTrace(ctx context.Context) error {
-	s.traceOnce.Do(func() {
-		if s.trace != nil {
-			s.traceErr = s.trace.Shutdown(ctx)
-		}
-	})
-	return s.traceErr
+	s.traceSwitchMu.Lock()
+	holder := s.traceRef.Swap(nil)
+	s.traceSwitchMu.Unlock()
+	if holder == nil {
+		return nil
+	}
+	return holder.runtime.Shutdown(ctx)
 }
 
 func (s *Server) SetCascadeMessageHandler(hook func(*siplib.Request, siplib.ServerTransaction) bool) {

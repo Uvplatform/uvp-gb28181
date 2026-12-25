@@ -66,3 +66,26 @@ func TestRelationalRuntimeDegradesWhenBusinessDBIsUnavailable(t *testing.T) {
 	require.Equal(t, HealthDegraded, runtime.Health().State)
 	require.NoError(t, runtime.Shutdown(context.Background()))
 }
+
+func TestTraceExpiryStopsCollectionAndClosesLiveStreams(t *testing.T) {
+	m := NewModule(gbconfig.TraceConfig{QueueCapacity: 8}, &recordingStore{}, testPayloadCipher())
+	sub := m.StreamHub().Subscribe(t.Context(), StreamFilter{}, false)
+	require.NoError(t, m.Shutdown(t.Context()))
+	require.True(t, m.Closed())
+	raw := sipMessage("MESSAGE", "after-expiry", nil)
+	filtered, err := m.ReadFilter(testReadProps("UDP", 5060, 15060), raw)
+	require.NoError(t, err)
+	require.Equal(t, raw, filtered)
+	m.WriteObserver(testWriteProps(), raw)
+	require.Zero(t, m.collector.Depth())
+	late := m.StreamHub().Subscribe(t.Context(), StreamFilter{}, false)
+	for _, s := range []StreamSubscription{sub, late} {
+		select {
+		case _, ok := <-s.Events:
+			require.False(t, ok)
+		case <-time.After(time.Second):
+			t.Fatal("SSE subscription survived expiry")
+		}
+	}
+	require.NoError(t, m.Shutdown(t.Context()))
+}

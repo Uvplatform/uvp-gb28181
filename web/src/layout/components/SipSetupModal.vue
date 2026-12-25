@@ -27,6 +27,10 @@ const emit = defineEmits<{
 const modalTitle = computed(() => (props.editing ? "编辑平台接入配置" : "平台接入配置"));
 
 const setup = useSipSetup();
+// runtime.state=failed 时后端其实已配置好、只是 SIP 服务没起来：别再拿
+// 「首次接入」文案冒充，直接把失败原因摆出来（否则用户以为配置丢了要重走引导）。
+const runtimeFailed = computed(() => setup.status.value?.runtime?.state === "failed");
+const runtimeError = computed(() => setup.status.value?.runtime?.errorSummary ?? "");
 const step = ref(1);
 // reloadError 用于保存后热启动失败时,把后端的错误信息展示在 Modal 里,让用户改端口/IP 后重试.
 const reloadError = ref("");
@@ -82,7 +86,9 @@ async function save() {
   try {
     const result = await setup.save();
     if (result.reloadedOk) {
-      if (result.mediaDefaultsApplied === false) {
+      if (result.reloading) {
+        Message.info("SIP 配置已保存，SIP 服务正在重启，请稍候查看状态");
+      } else if (result.mediaDefaultsApplied === false) {
         Message.warning(`SIP 服务已启动，但媒体节点默认值更新失败：${result.mediaDefaultsError || "请检查媒体节点状态"}`);
       } else {
         Message.success("SIP 配置已保存并成功启动");
@@ -138,13 +144,20 @@ function skipLater() {
     unmount-on-close
     @cancel="skipLater"
   >
-    <div v-if="!editing" class="sip-modal-intro">
+    <div v-if="!editing" class="sip-modal-intro" :class="{ 'sip-modal-intro--failed': runtimeFailed }">
       <span class="sip-modal-intro-badge">
-        <Bell :size="14" />
+        <AlertCircle v-if="runtimeFailed" :size="14" />
+        <Bell v-else :size="14" />
       </span>
       <div class="sip-modal-intro-text">
-        <strong>首次接入国标设备前需要完成平台接入配置</strong>
-        <span>点稍后再配也可以先进入系统,右上角铃铛会一直提醒你完成配置</span>
+        <template v-if="runtimeFailed">
+          <strong>SIP 服务启动失败</strong>
+          <span>{{ runtimeError || "SIP 服务当前未运行，请核对下方配置后重新保存" }}</span>
+        </template>
+        <template v-else>
+          <strong>首次接入国标设备前需要完成平台接入配置</strong>
+          <span>点稍后再配也可以先进入系统,右上角铃铛会一直提醒你完成配置</span>
+        </template>
       </div>
     </div>
 
@@ -247,6 +260,21 @@ function skipLater() {
   font-size: 13px;
   font-weight: 620;
   color: var(--uvp-text-primary);
+}
+
+.sip-setup-dialog .sip-modal-intro--failed {
+  background: var(--uvp-danger-soft);
+  border-color: var(--uvp-danger-border);
+}
+
+.sip-setup-dialog .sip-modal-intro--failed .sip-modal-intro-badge {
+  color: var(--uvp-danger);
+  background: transparent;
+}
+
+.sip-setup-dialog .sip-modal-intro--failed .sip-modal-intro-text strong,
+.sip-setup-dialog .sip-modal-intro--failed .sip-modal-intro-text span {
+  color: var(--uvp-danger);
 }
 
 .sip-setup-dialog .sip-modal-steps {

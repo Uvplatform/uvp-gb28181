@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 )
 
 const (
@@ -25,7 +27,7 @@ type TracePruner struct {
 
 func NewTracePruner(store PrunableStore, retentionDays, batchSize int, now func() time.Time) *TracePruner {
 	if retentionDays <= 0 {
-		retentionDays = 7
+		retentionDays = gbconfig.DefaultSIPTraceRetentionDays
 	}
 	if batchSize <= 0 {
 		batchSize = DefaultTracePruneBatchSize

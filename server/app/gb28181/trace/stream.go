@@ -91,6 +91,7 @@ type subscriber struct {
 type StreamHub struct {
 	mu          sync.RWMutex
 	subscribers map[string]*subscriber
+	closed      bool
 	// bufferSize 每个订阅者的消息通道缓冲,慢消费者超过就 drop
 	bufferSize int
 }
@@ -132,6 +133,11 @@ func (h *StreamHub) Subscribe(ctx context.Context, filter StreamFilter, sensitiv
 		ctx:       ctx,
 	}
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		close(sub.ch)
+		return StreamSubscription{ID: sub.id, Events: sub.ch, Sensitive: sensitive}
+	}
 	h.subscribers[sub.id] = sub
 	h.mu.Unlock()
 
@@ -146,6 +152,18 @@ func (h *StreamHub) Subscribe(ctx context.Context, filter StreamFilter, sensitiv
 		Events:    sub.ch,
 		Sensitive: sensitive,
 		dropped:   &sub.dropped,
+	}
+}
+
+// close ends existing SSE requests and rejects late subscriptions from
+// handlers that resolved the old controller just before capture expired.
+func (h *StreamHub) close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	for id, sub := range h.subscribers {
+		delete(h.subscribers, id)
+		close(sub.ch)
 	}
 }
 

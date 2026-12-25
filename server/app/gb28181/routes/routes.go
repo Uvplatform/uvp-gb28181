@@ -151,8 +151,14 @@ func SetServiceConfigSnapshotUploadDB(db *gorm.DB) {
 	serviceConfigController.SetSnapshotUploadDB(db)
 }
 
-func SetServiceConfigSIPTraceReloader(reload gbcontrollers.SIPTraceReloader) {
-	serviceConfigController.SetSIPTraceReloader(reload)
+func StartSIPLogTimer(stopTrace func() error) {
+	serviceConfigController.StartSIPLogTimer(stopTrace)
+}
+
+func StopSIPLogTimer() { serviceConfigController.StopSIPLogTimer() }
+
+func SetServiceConfigSIPTraceSwitcher(switcher gbcontrollers.SIPTraceSwitcher) {
+	serviceConfigController.SetSIPTraceSwitcher(switcher)
 }
 
 func SetServiceConfigSIPTraceRuntimeProvider(provider gbcontrollers.SIPTraceRuntimeProvider) {

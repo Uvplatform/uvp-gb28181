@@ -196,7 +196,17 @@ func diagnosisSinkForServer(server sipRuntimeServer) diagnosis.DiagnosticSink {
 	if !ok {
 		return diagnosis.NoopSink{}
 	}
-	return gbtrace.DiagnosisSinkFromRuntime(provider.TraceRuntime())
+	// 每次事件现查当前采集运行时：采集可以在运行中开关，不能只认装配
+	// 那一刻的 runtime（否则先关后开时诊断事件永远进 NoopSink）。
+	return serverDiagnosticSink{provider: provider}
+}
+
+type serverDiagnosticSink struct {
+	provider interface{ TraceRuntime() gbtrace.Runtime }
+}
+
+func (s serverDiagnosticSink) Emit(ctx context.Context, event diagnosis.Event) error {
+	return gbtrace.DiagnosisSinkFromRuntime(s.provider.TraceRuntime()).Emit(ctx, event)
 }
 
 var playbackService *gbplayback.Service
@@ -349,7 +359,85 @@ func SIPTraceRuntimeEnabled() bool {
 	sipLifecycleMu.Lock()
 	defer sipLifecycleMu.Unlock()
 	traceServer, ok := sipServer.(interface{ TraceRuntime() gbtrace.Runtime })
-	return ok && traceServer.TraceRuntime() != nil
+	if !ok || traceServer.TraceRuntime() == nil {
+		return false
+	}
+	if module, ok := traceServer.TraceRuntime().(*gbtrace.Module); ok {
+		return !module.Closed()
+	}
+	return true
+}
+
+// setSIPTraceEnabled attaches or detaches the SIP trace runtime on the live
+// SIP server. Toggling log capture must never rebuild the SIP generation:
+// a graceful SIP shutdown waits for in-flight request handlers (measured
+// ~30s on the production box), so the old reload path both interrupted
+// registrations/playback and, when it outlived the 5s deadline, left the
+// platform with no SIP listener at all.
+func setSIPTraceEnabled(enabled bool) error {
+	sipLifecycleMu.Lock()
+	stoppingNow := stopping
+	server := sipServer
+	sipLifecycleMu.Unlock()
+	if stoppingNow {
+		return errors.New("gb28181 正在停止,拒绝切换 SIP 日志")
+	}
+	if server == nil {
+		return errors.New("SIP 服务未运行,无法切换 SIP 日志")
+	}
+	if enabled {
+		cfg := gbconfig.Load()
+		cfg.Trace.Enabled = true
+		enabler, ok := server.(interface {
+			EnableTrace(gbconfig.TraceConfig) error
+		})
+		if !ok {
+			return errors.New("当前 SIP 服务不支持在线开启 SIP 日志")
+		}
+		if err := enabler.EnableTrace(cfg.Trace); err != nil {
+			return err
+		}
+		if traceServer, ok := server.(interface{ TraceRuntime() gbtrace.Runtime }); ok {
+			setupTraceController(cfg, traceServer.TraceRuntime())
+		}
+		return nil
+	}
+	disabler, ok := server.(interface{ DisableTrace(context.Context) error })
+	if !ok {
+		return errors.New("当前 SIP 服务不支持在线关闭 SIP 日志")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := disabler.DisableTrace(ctx)
+	setupTraceController(gbconfig.Config{}, nil)
+	// 采集运行时已先摘除（不会再采新包）；排空超时只是队列里剩余数据被丢弃，
+	// 不能因此把"已关闭"回报成"尚未生效"。
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	return err
+}
+
+// stopExpiredSIPTrace 只摘除采集并排空管道，不重建 SIP 服务；重启 SIP 栈
+// 会中断无关的点播、回放与设备订阅。
+func stopExpiredSIPTrace() error {
+	if gbconfig.SIPTraceEnabled() {
+		return nil
+	}
+	return setSIPTraceEnabled(false)
+}
+
+// applySIPTraceRetention applies a changed retention window to the running
+// trace runtime without rebuilding the SIP generation. When capture is off
+// there is no runtime to update: the next enable reads the new config.
+func applySIPTraceRetention() error {
+	if !gbconfig.SIPTraceEnabled() {
+		return nil
+	}
+	if err := setSIPTraceEnabled(false); err != nil {
+		return err
+	}
+	return setSIPTraceEnabled(true)
 }
 
 // MetricsAggregator 返回全局聚合器(controllers/dashboard 用)
@@ -393,25 +481,12 @@ func startControlPlane(cfg gbconfig.Config, authority *processauthority.Authorit
 	setupCascadeManagement(nil, cascadeCipher, nil)
 	sipReload := func() error { return ReloadSIP(authority) }
 	mediaDefaultsReload := func() error { return reloadZLMPlatformMediaDefaults() }
-	reload := func() error {
-		var reloadErr error
-		if err := sipReload(); err != nil {
-			reloadErr = errors.Join(reloadErr, err)
-		}
-		// SIP and media-node runtime are independent consumers of the same
-		// persisted wizard row; a transient SIP restart failure must not leave
-		// a newly saved Hook/Stream default unapplied.
-		if err := mediaDefaultsReload(); err != nil {
-			reloadErr = errors.Join(reloadErr, err)
-		}
-		return reloadErr
-	}
 	setupController := gbcontrollers.NewSetupController(app.DB(), sipRuntimeStatus, nil, sipReload)
 	setupController.SetPlatformMediaDefaultsReloader(mediaDefaultsReload)
 	gbroutes.SetSetupController(setupController)
 	gbroutes.SetServiceConfigSnapshotUploadDB(app.DB())
-	gbroutes.SetServiceConfigSIPTraceReloader(reload)
-	logcleanup.SetSIPReloader(reload)
+	gbroutes.SetServiceConfigSIPTraceSwitcher(setSIPTraceEnabled)
+	logcleanup.SetSIPReloader(applySIPTraceRetention)
 	gbroutes.SetServiceConfigSIPTraceRuntimeProvider(SIPTraceRuntimeEnabled)
 	gbroutes.SetPlatformController(gbcontrollers.NewConfiguredPlatformController(
 		app.DB(), sipRuntimeStatus, cfg.Enabled, cfg.SIP.Transport,
@@ -831,6 +906,8 @@ func Start(authority *processauthority.Authority) {
 		app.ZapLog.Info("GB28181 未启用,跳过 SIP 服务启动")
 		return
 	}
+	gbroutes.StartSIPLogTimer(stopExpiredSIPTrace)
+	cfg.Trace.Enabled = gbconfig.SIPTraceEnabled()
 	credentialWarningReported := startControlPlane(cfg, authority)
 
 	// 老 stack 升级迁移:如果 DB 空 + YAML 有 SIP 段 + gb_device 有历史数据 → 一次性 seed.
@@ -1989,12 +2066,25 @@ func stopTalkRuntime(ctx context.Context) error {
 	return stopErr
 }
 
+// sipReloadSyncWait 是一次保存请求愿意同步等待旧 SIP 收尾的上限。
+// 线上旧 SIP 的优雅关闭要等在途请求处理器收尾（实测 ~30s），远超前端
+// 15s 的请求超时；等不完不能报错收场（旧实现在此返回错误后新 SIP 永远
+// 起不来），而是转后台继续，先把运行态标成 starting 让界面知道正在重启。
+const sipReloadSyncWait = 10 * time.Second
+
 // ReloadSIP 触发一次热重启:关旧 SIP 依赖 → 从 DB 重新读配置 → 启新的.
 // 由 SetupController.SaveConfig 保存后调用,让用户不需要重启进程.
 // 失败时 runtime state 会被 MarkFailed,不 panic.
+// 旧 SIP 在 sipReloadSyncWait 内没收尾完时返回 gbsetup.ErrSIPReloadPending，
+// 新 SIP 会在旧代际排空后由后台拉起（调用方据此提示"正在重启"而非失败）。
 func ReloadSIP(authority *processauthority.Authority) error {
 	reloadMu.Lock()
-	defer reloadMu.Unlock()
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			reloadMu.Unlock()
+		}
+	}()
 
 	cfg := gbconfig.Load()
 	sipLifecycleMu.Lock()
@@ -2023,7 +2113,7 @@ func ReloadSIP(authority *processauthority.Authority) error {
 		// 降 INFO：判定同 Start 里那一处（鉴权本就关闭 → 没牺牲任何能力），见上文注释。
 		app.ZapLog.Info("GB28181 播放鉴权密钥初始化失败,鉴权保持关闭", zap.String("event", "gb28181.playauth.reload_key_init_failed_auth_off"), zap.Error(err))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sipReloadSyncWait)
 	defer cancel()
 	run, err := reloadSIPGeneration(ctx)
 	if err != nil {
@@ -2034,9 +2124,15 @@ func ReloadSIP(authority *processauthority.Authority) error {
 		if err := run.generation.Wait(ctx); err != nil {
 			if shutdownDone(run.generation) {
 				finishReloadGeneration(run, err)
+				sipRuntimeStatus.MarkFailed(err.Error())
+				return err
 			}
-			sipRuntimeStatus.MarkFailed(err.Error())
-			return err
+			// 旧 SIP 仍在优雅收尾：把 reloadMu 的所有权交给后台收尾协程，
+			// 由它在旧代际排空后完成 finishReloadGeneration + 启动新 SIP。
+			sipRuntimeStatus.MarkStarting()
+			handedOff = true
+			go completeReloadAfterDrain(run, sipCfg, authority)
+			return gbsetup.ErrSIPReloadPending
 		}
 		finishReloadGeneration(run, nil)
 	}
@@ -2052,6 +2148,27 @@ func ReloadSIP(authority *processauthority.Authority) error {
 		return err
 	}
 	return nil
+}
+
+// completeReloadAfterDrain 等旧 SIP 代际排空后拉起新代际。调用方已把
+// reloadMu 的所有权转交给本协程（defer 释放），期间新的 ReloadSIP 会排队。
+func completeReloadAfterDrain(run *bootstrapShutdownRun, sipCfg gbconfig.Config, authority *processauthority.Authority) {
+	defer reloadMu.Unlock()
+	if err := run.generation.Wait(context.Background()); err != nil {
+		sipRuntimeStatus.MarkFailed(err.Error())
+		return
+	}
+	finishReloadGeneration(run, nil)
+	sipLifecycleMu.Lock()
+	if stopping {
+		sipLifecycleMu.Unlock()
+		return
+	}
+	err := startSIPDependencies(sipCfg, authority, false)
+	sipLifecycleMu.Unlock()
+	if err != nil {
+		sipRuntimeStatus.MarkFailed(err.Error())
+	}
 }
 
 // reloadZLMPlatformMediaDefaults reloads the Hook/Stream defaults saved by the

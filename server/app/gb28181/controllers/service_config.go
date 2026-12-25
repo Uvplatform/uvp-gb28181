@@ -160,12 +160,15 @@ type PTZDefaultSpeedConfig struct {
 // 保留天数不在这里配置：唯一入口是系统配置的日志清理页签，由它写入
 // gbconfig.SIPTraceRetentionDaysConfigKey 并负责重载 SIP 运行时。
 type SIPLogUpdateResult struct {
-	Enabled    bool   `json:"enabled"`
-	Applied    bool   `json:"applied"`
-	ApplyError string `json:"applyError,omitempty"`
+	Enabled          bool   `json:"enabled"`
+	AutoCloseMinutes *int   `json:"autoCloseMinutes,omitempty"`
+	ExpiresAt        string `json:"expiresAt,omitempty"`
+	Applied          bool   `json:"applied"`
+	ApplyError       string `json:"applyError,omitempty"`
 }
 
-type SIPTraceReloader func() error
+// SIPTraceSwitcher 在线挂载/摘除运行中 SIP 服务的报文采集，不重建 SIP 栈。
+type SIPTraceSwitcher func(enabled bool) error
 type SIPTraceRuntimeProvider func() bool
 type PlayAuthTTLUpdater func(time.Duration) error
 
@@ -258,6 +261,7 @@ type ServiceConfig struct {
 	// deviceTimeSyncPresent 记录请求里有没有整个 deviceTimeSync 键：缺了它时
 	// 「零值 = 关」会顺手把用户配好的 NTP 服务器地址一起抹掉。
 	deviceTimeSyncPresent bool
+	sipLogPresent         bool
 }
 
 // UnmarshalJSON remembers whether the optional compatibility field was sent.
@@ -279,6 +283,7 @@ func (s *ServiceConfig) UnmarshalJSON(data []byte) error {
 	_, s.alarmPopupPresent = fields["alarmPopup"]
 	_, s.pushAuthPresent = fields["pushAuth"]
 	_, s.deviceTimeSyncPresent = fields["deviceTimeSync"]
+	_, s.sipLogPresent = fields["sipLog"]
 	return nil
 }
 
@@ -288,6 +293,7 @@ func (sc *ServiceConfigController) GetServiceConfig(c *gin.Context) {
 		defer unlock()
 	}
 	config := sc.currentServiceConfig()
+	config.SIPLog.Applied = sc.sipTraceApplied(config.SIPLog.Enabled)
 	config.SnapshotUpload = sc.snapshotUploadSettings(c.Request.Context())
 	sc.Success(c, config)
 }
@@ -320,7 +326,8 @@ func (sc *ServiceConfigController) currentServiceConfig() ServiceConfig {
 		DefaultPlaybackProtocol: DefaultPlaybackProtocolConfig{Protocol: gbconfig.CurrentDefaultPlaybackProtocol()}, GlobalSubscriptions: GlobalSubscriptionConfig{Items: gbconfig.GlobalSubscriptionItems()},
 		ChannelTypeFilter:   ChannelTypeFilterConfig{Types: gbconfig.ChannelTypeFilter()},
 		DefaultChannelAudio: DefaultChannelAudioConfig{Enabled: gbconfig.DefaultChannelAudioEnabled()}, PlaybackSettings: gbconfig.CurrentPlaybackSettings(), FixedAddressPlayback: sc.fixedPlaybackSettings(),
-		PlayAuth: gbconfig.CurrentPlayAuthSettings(), PushAuth: gbconfig.CurrentPushAuthSettings(), VideoShare: currentVideoShareConfig(), RecordCacheTailToleranceSec: gbconfig.CurrentRecordCacheTailToleranceSec(), SIPLog: SIPLogUpdateResult{Enabled: gbconfig.SIPTraceEnabled(), Applied: sc.sipTraceApplied(gbconfig.SIPTraceEnabled())},
+		PlayAuth: gbconfig.CurrentPlayAuthSettings(), PushAuth: gbconfig.CurrentPushAuthSettings(), VideoShare: currentVideoShareConfig(), RecordCacheTailToleranceSec: gbconfig.CurrentRecordCacheTailToleranceSec(),
+		SIPLog:  currentSIPLog(),
 		Cascade: &cascade,
 	}
 }
@@ -378,6 +385,13 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 	defer sc.playbackSettingsMu.Unlock()
 	unlock := logcleanup.LockConfig()
 	previous := sc.currentServiceConfig()
+	if !request.sipLogPresent {
+		request.SIPLog = previous.SIPLog
+	} else if err := prepareSIPLog(&request.SIPLog, previous.SIPLog, time.Now()); err != nil {
+		unlock()
+		sc.Fail(c, err.Error(), err, http.StatusBadRequest)
+		return
+	}
 	previous.SnapshotUpload = sc.snapshotUploadSettings(c.Request.Context())
 	if request.SnapshotUpload == nil {
 		request.SnapshotUpload = previous.SnapshotUpload
@@ -401,15 +415,19 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 			return
 		}
 	}
+	sc.scheduleSIPLogLocked(request.SIPLog.ExpiresAt)
 	unlock()
 	if previous.SIPLog.Enabled != request.SIPLog.Enabled {
-		if sc.reload != nil {
-			if err := sc.reload(); err != nil {
+		if sc.traceSwitcher != nil {
+			// 只在线挂载/摘除采集运行时，不触发热重载：重载 SIP 代际会中断
+			// 注册、点播与对讲，且线上关闭耗时远超等待预算。
+			if err := sc.traceSwitcher(request.SIPLog.Enabled); err != nil {
 				request.SIPLog.Applied = false
 				request.SIPLog.ApplyError = err.Error()
 			}
 		}
 	}
+	request.SIPLog.Applied = request.SIPLog.ApplyError == "" && sc.sipTraceApplied(request.SIPLog.Enabled)
 	request.FixedAddressPlayback = sc.fixedPlaybackSettings()
 	request.SnapshotUpload = sc.snapshotUploadSettings(c.Request.Context())
 	// 校时配置有变化（或调用方带了 ?sync=1）时立刻取一次时：用户改完服务器
@@ -536,6 +554,10 @@ func applyServiceConfig(v ServiceConfig) {
 	app.ConfigYml.Set(gbconfig.VideoShareTTLSecondsConfigKey, v.VideoShare.TTLSeconds)
 	app.ConfigYml.Set(gbconfig.RecordCacheTailToleranceSecConfigKey, v.RecordCacheTailToleranceSec)
 	app.ConfigYml.Set(gbconfig.SIPTraceEnabledConfigKey, v.SIPLog.Enabled)
+	if v.SIPLog.AutoCloseMinutes != nil {
+		app.ConfigYml.Set(gbconfig.SIPTraceAutoCloseConfigKey, *v.SIPLog.AutoCloseMinutes)
+	}
+	app.ConfigYml.Set(gbconfig.SIPTraceExpiresAtConfigKey, v.SIPLog.ExpiresAt)
 }
 
 func (sc *ServiceConfigController) snapshotUploadSettings(ctx context.Context) *gbconfig.SnapshotUploadSettings {
@@ -593,7 +615,9 @@ func triggerDeviceTimeSync(baseCtx context.Context, enabled bool, rawServer stri
 type ServiceConfigController struct {
 	controllers.Common
 	snapshotUploadDB      atomic.Pointer[gorm.DB]
-	reload                SIPTraceReloader
+	sipLogTimer           *time.Timer // guarded by logcleanup.LockConfig
+	stopTrace             func() error
+	traceSwitcher         SIPTraceSwitcher
 	runtimeEnabled        SIPTraceRuntimeProvider
 	playAuthTTLUpdater    PlayAuthTTLUpdater
 	playbackSettingsMu    sync.Mutex
@@ -619,8 +643,8 @@ func NewServiceConfigController() *ServiceConfigController {
 	return &ServiceConfigController{}
 }
 
-func (sc *ServiceConfigController) SetSIPTraceReloader(reload SIPTraceReloader) {
-	sc.reload = reload
+func (sc *ServiceConfigController) SetSIPTraceSwitcher(switcher SIPTraceSwitcher) {
+	sc.traceSwitcher = switcher
 }
 
 func (sc *ServiceConfigController) SetSIPTraceRuntimeProvider(provider SIPTraceRuntimeProvider) {

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 )
 
 var (
@@ -57,7 +59,7 @@ func NewService(repository Repository, config ServiceConfig) (*Service, error) {
 		config.FlushInterval = 500 * time.Millisecond
 	}
 	if config.Retention <= 0 {
-		config.Retention = 7 * 24 * time.Hour
+		config.Retention = gbconfig.DefaultSIPTraceRetentionDays * 24 * time.Hour
 	}
 	if config.PruneBatchSize <= 0 {
 		config.PruneBatchSize = 500

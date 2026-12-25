@@ -5,7 +5,7 @@ const configApi = vi.hoisted(() => ({
   getConfigAPI: vi.fn(),
   updateConfigAPI: vi.fn(),
   defaultLogCleanupConfig: {
-    sipRetentionDays: 7,
+    sipRetentionDays: 1,
     // 与 web/src/api/sysconfig.ts 的真实默认值同形（2026-10-19 起 7 天）
     operationRetentionDays: 7,
     loginRetentionDays: 7,

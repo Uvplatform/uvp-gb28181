@@ -72,7 +72,7 @@ func TestTraceDisabledDoesNotCreateRuntime(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.Zero(t, factoryCalls.Load())
-	require.Nil(t, server.trace)
+	require.Nil(t, server.TraceRuntime())
 	require.NoError(t, server.Shutdown(context.Background()))
 }
 
@@ -87,8 +87,72 @@ func TestTraceEnabledCreatesAndClosesRuntime(t *testing.T) {
 		return runtime
 	}))
 	require.NoError(t, err)
-	require.Same(t, runtime, server.trace)
+	require.Same(t, runtime, server.TraceRuntime())
 	require.True(t, gotConfig.Enabled)
 	require.NoError(t, server.Shutdown(context.Background()))
 	require.EqualValues(t, 1, runtime.closed.Load())
+}
+
+// The transport hooks are installed once at construction; attaching a runtime
+// later (enabling SIP log on a live server) must still receive traffic events
+// without rebuilding the transport.
+func TestTraceEnabledAtRuntimeReceivesTransportEvents(t *testing.T) {
+	cfg := testConfig()
+	cfg.Trace.Enabled = false
+	runtime := &lifecycleTraceRuntime{}
+	server, err := NewServer(cfg, WithTraceFactory(func(gbconfig.TraceConfig) gbtrace.Runtime {
+		return runtime
+	}))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, server.Shutdown(context.Background())) }()
+
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+	go func() { _ = server.srv.ServeTCP(listener) }()
+
+	enabledCfg := cfg.Trace
+	enabledCfg.Enabled = true
+	require.NoError(t, server.EnableTrace(enabledCfg))
+
+	conn, err := net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	require.Eventually(t, func() bool {
+		return runtime.connectionsClosed.Load() == 1
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestTraceCanBeEnabledAndDisabledOnRunningServer(t *testing.T) {
+	cfg := testConfig()
+	cfg.Trace.Enabled = false
+	var factoryCalls atomic.Int32
+	server, err := NewServer(cfg, WithTraceFactory(func(gbconfig.TraceConfig) gbtrace.Runtime {
+		factoryCalls.Add(1)
+		return &lifecycleTraceRuntime{}
+	}))
+	require.NoError(t, err)
+	require.Nil(t, server.TraceRuntime())
+	require.Zero(t, factoryCalls.Load())
+
+	enabledCfg := cfg.Trace
+	enabledCfg.Enabled = true
+	require.NoError(t, server.EnableTrace(enabledCfg))
+	require.EqualValues(t, 1, factoryCalls.Load())
+	require.NotNil(t, server.TraceRuntime())
+	// Idempotent: enabling twice must not build a second runtime.
+	require.NoError(t, server.EnableTrace(enabledCfg))
+	require.EqualValues(t, 1, factoryCalls.Load())
+
+	first := server.TraceRuntime().(*lifecycleTraceRuntime)
+	require.NoError(t, server.DisableTrace(context.Background()))
+	require.EqualValues(t, 1, first.closed.Load())
+	require.Nil(t, server.TraceRuntime())
+
+	// Re-enabling after disable creates a fresh runtime.
+	require.NoError(t, server.EnableTrace(enabledCfg))
+	require.EqualValues(t, 2, factoryCalls.Load())
+	require.NotNil(t, server.TraceRuntime())
+	require.NoError(t, server.Shutdown(context.Background()))
+	require.EqualValues(t, 2, factoryCalls.Load())
 }

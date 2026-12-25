@@ -135,13 +135,23 @@ func (sc *SetupController) SaveConfig(c *gin.Context) {
 	// 避免媒体节点配置冲突被展示成 SIP 监听启动失败。
 	reloadOK := true
 	reloadErrText := ""
+	reloading := false
 	if sc.reload != nil {
 		if err := sc.reload(); err != nil {
-			reloadOK = false
-			reloadErrText = err.Error()
-			app.Log(c.Request.Context()).Warn("SIP 保存后热启动失败", zap.String("event", "setup.sip_reload_failed"),
-				zap.String("server_id", view.ServerID),
-				logging.Error(err))
+			if errors.Is(err, gbsetup.ErrSIPReloadPending) {
+				// 旧 SIP 还在优雅收尾（等在途请求处理器），新 SIP 会在后台
+				// 拉起；这不是失败，别让前端停在"启动失败"。
+				reloading = true
+				app.Log(c.Request.Context()).Info("SIP 旧运行时仍在优雅收尾，新 SIP 将在后台启动",
+					zap.String("event", "setup.sip_reload_pending"),
+					zap.String("server_id", view.ServerID))
+			} else {
+				reloadOK = false
+				reloadErrText = err.Error()
+				app.Log(c.Request.Context()).Warn("SIP 保存后热启动失败", zap.String("event", "setup.sip_reload_failed"),
+					zap.String("server_id", view.ServerID),
+					logging.Error(err))
+			}
 		}
 	}
 	// ⛔⛔ SIP 监听失败**不一定**从 reload() 的返回值冒出来：SIP 自己的 error handler
@@ -166,6 +176,7 @@ func (sc *SetupController) SaveConfig(c *gin.Context) {
 		"config":      view,
 		"reloadedOk":  reloadOK,
 		"reloadError": reloadErrText,
+		"reloading":   reloading,
 		"runtime":     runtimeSnapshot,
 	}
 	if sc.mediaDefaultsReloader != nil {

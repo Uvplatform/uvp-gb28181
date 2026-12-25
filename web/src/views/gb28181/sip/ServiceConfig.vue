@@ -13,6 +13,7 @@ import {
   type CascadeSettingsConfig,
   type DeviceTimeSyncStatus,
   type PlaybackSettingsConfig,
+  type SIPLogConfig,
   type SnapshotUploadConfig
 } from "@/api/gb28181";
 import { useDevicesSize } from "@/hooks/useDevicesSize";
@@ -179,6 +180,85 @@ const savedSIPCommandTimeoutSec = ref(10);
 const savedPreallocationMode = ref(false);
 const savedIgnoreChannelOfflineStatusNotify = ref(false);
 const savedSIPLogEnabled = ref(false);
+const savedSipLogMinutes = ref(30);
+const sipLogMinutes = ref(30);
+const sipLogExpiresAt = ref("");
+const sipLogDialog = ref(false);
+const sipLogInput = ref("");
+const sipLogTouched = ref(false);
+const sipLogError = computed(() => {
+  const value = sipLogInput.value.trim();
+  return /^[0-9]+$/.test(value) && Number(value) >= 1 && Number(value) <= 1440 ? "" : "请输入 1 至 1440 之间的整数";
+});
+let sipExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+let sipPageDisposed = false;
+
+function toggleSipLog(enabled: boolean | string | number) {
+  if (!enabled) {
+    draft.sipLogEnabled = false;
+    sipLogMinutes.value = savedSipLogMinutes.value;
+    return;
+  }
+  sipLogInput.value = String(sipLogMinutes.value);
+  sipLogTouched.value = false;
+  sipLogDialog.value = true;
+}
+
+function confirmSipLog() {
+  sipLogTouched.value = true;
+  if (sipLogError.value) return;
+  sipLogMinutes.value = Number(sipLogInput.value.trim());
+  draft.sipLogEnabled = true;
+  sipLogDialog.value = false;
+}
+
+function applySipLog(state: SIPLogConfig) {
+  if (sipPageDisposed) return;
+  clearTimeout(sipExpiryTimer);
+  draft.sipLogEnabled = savedSIPLogEnabled.value = state.enabled;
+  sipLogApplied.value = state.applied ?? true;
+  sipLogMinutes.value = savedSipLogMinutes.value = state.autoCloseMinutes ?? 30;
+  sipLogExpiresAt.value = state.enabled ? (state.expiresAt ?? "") : "";
+  if (!sipLogExpiresAt.value) return;
+  // The server stops capture. Only refresh this switch, leaving other edits intact.
+  const expires = sipLogExpiresAt.value;
+  const delay = Date.parse(expires) - Date.now();
+  if (!Number.isFinite(delay)) return;
+  sipExpiryTimer = setTimeout(
+    async () => {
+      try {
+        const response = await fetchServiceConfig();
+        if (response.code !== 0) throw new Error();
+        if (sipPageDisposed || expires !== sipLogExpiresAt.value || aggregateSaving.value) return;
+        const latest = response.data.sipLog;
+        if (!sipLogChanged.value) applySipLog(latest);
+        else if (!latest.enabled) {
+          savedSIPLogEnabled.value = false;
+          sipLogExpiresAt.value = "";
+        }
+      } catch {
+        if (!sipPageDisposed) Message.warning("无法确认 SIP 日志是否已关闭，请刷新页面查看");
+      }
+    },
+    Math.min(2147483647, Math.max(5000, delay + 500))
+  );
+}
+
+const sipLogSchedule = computed(() => {
+  if (!sipLogChanged.value && sipLogExpiresAt.value) {
+    return (
+      new Date(sipLogExpiresAt.value).toLocaleString("zh-CN", {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      }) + " 自动关闭"
+    );
+  }
+  return `保存后采集 ${sipLogMinutes.value} 分钟`;
+});
 const savedCloudRecordingRetentionDays = ref(7);
 const savedRecordCacheTailToleranceSec = ref(2);
 const savedCascadeSettings = reactive(createCascadeSettingsDraft());
@@ -261,7 +341,10 @@ const preallocationModeChanged = computed(() => draft.preallocationMode !== save
 const ignoreChannelOfflineStatusNotifyChanged = computed(
   () => draft.ignoreChannelOfflineStatusNotify !== savedIgnoreChannelOfflineStatusNotify.value
 );
-const sipLogChanged = computed(() => draft.sipLogEnabled !== savedSIPLogEnabled.value);
+const sipLogChanged = computed(
+  () =>
+    draft.sipLogEnabled !== savedSIPLogEnabled.value || (draft.sipLogEnabled && sipLogMinutes.value !== savedSipLogMinutes.value)
+);
 const cloudRecordingRetentionChanged = computed(
   () => draft.cloudRecordingRetentionDays !== savedCloudRecordingRetentionDays.value
 );
@@ -440,6 +523,7 @@ function resetDraft() {
   draft.preallocationMode = savedPreallocationMode.value;
   draft.ignoreChannelOfflineStatusNotify = savedIgnoreChannelOfflineStatusNotify.value;
   draft.sipLogEnabled = savedSIPLogEnabled.value;
+  sipLogMinutes.value = savedSipLogMinutes.value;
 }
 
 watch(
@@ -579,10 +663,8 @@ async function saveConfig(forceTimeSync = false) {
         defaultEnabled: draft.videoShare.defaultEnabled,
         ttlSeconds: videoShareTTLSeconds.value!
       },
-      sipLog: {
-        enabled: draft.sipLogEnabled,
-        applied: sipLogApplied.value
-      },
+      // 其他设置保存时不回写旧开关，防止重新开启已经到期的采集。
+      ...(sipLogChanged.value ? { sipLog: { enabled: draft.sipLogEnabled, autoCloseMinutes: sipLogMinutes.value } } : {}),
       cascade: { ...draft.cascade }
     };
     // 普通保存保持单参数调用：「立即校时」才额外带选项，
@@ -621,8 +703,7 @@ async function saveConfig(forceTimeSync = false) {
     applyFixedAddressPlaybackConfig(v.fixedAddressPlayback);
     applyPlayAuthConfig(v.playAuth);
     applyPushAuthConfig(v.pushAuth);
-    draft.sipLogEnabled = v.sipLog.enabled;
-    sipLogApplied.value = v.sipLog.applied ?? true;
+    applySipLog(v.sipLog);
     savedPositionHistoryEnabled.value = v.positionHistory.enabled;
     savedVideoShareDefaultEnabled.value = v.videoShare.defaultEnabled;
     savedVideoShareTTLSeconds.value = v.videoShare.ttlSeconds;
@@ -647,8 +728,8 @@ async function saveConfig(forceTimeSync = false) {
     savedSIPCommandTimeoutSec.value = v.sipCommandTimeout.timeoutSec;
     savedPreallocationMode.value = v.preallocationMode.enabled;
     savedIgnoreChannelOfflineStatusNotify.value = v.ignoreChannelOfflineStatusNotify.enabled;
-    savedSIPLogEnabled.value = v.sipLog.enabled;
-    Message.success("国标服务配置已更新");
+    if (!sipLogApplied.value) Message.warning(v.sipLog.applyError || "配置已保存，SIP 日志开关尚未生效");
+    else Message.success("国标服务配置已更新");
     return;
   } catch (error: any) {
     restoreFixedAddressPlaybackDraft();
@@ -746,9 +827,7 @@ async function loadServiceConfig() {
     savedPreallocationMode.value = v.preallocationMode.enabled;
     draft.ignoreChannelOfflineStatusNotify = v.ignoreChannelOfflineStatusNotify.enabled;
     savedIgnoreChannelOfflineStatusNotify.value = v.ignoreChannelOfflineStatusNotify.enabled;
-    draft.sipLogEnabled = v.sipLog.enabled;
-    sipLogApplied.value = v.sipLog.applied ?? true;
-    savedSIPLogEnabled.value = v.sipLog.enabled;
+    applySipLog(v.sipLog);
     applyPlaybackSettings(v.playbackSettings);
     applyFixedAddressPlaybackConfig(v.fixedAddressPlayback);
     draft.deviceTimeSyncServer = v.deviceTimeSync?.ntpServer ?? "";
@@ -830,6 +909,8 @@ onMounted(async () => {
 // 「立即校时」的结果要异步回读（服务端取时是 go 出去的，返回时可能还没结果），
 // 组件卸载时必须把定时器清掉，否则单测里会串到后续用例。
 onUnmounted(() => {
+  sipPageDisposed = true;
+  clearTimeout(sipExpiryTimer);
   if (timeSyncStatusTimer) clearTimeout(timeSyncStatusTimer);
   timeSyncStatusTimer = null;
 });
@@ -1034,18 +1115,23 @@ onUnmounted(() => {
                 label="是否开启 SIP 日志"
                 :tooltip="
                   sipLogApplied
-                    ? '保存后会热重载 SIP 服务，采集原始信令并写入 Trace 存储；默认关闭。'
-                    : '保存后会热重载 SIP 服务，采集原始信令并写入 Trace 存储；默认关闭。配置尚未应用，SIP 服务当前状态与开关不一致。'
+                    ? '保存后在线开启/关闭原始信令采集并写入 Trace 存储，不会重启 SIP 服务，也不中断设备注册与点播；默认关闭。'
+                    : '保存后在线开启/关闭原始信令采集并写入 Trace 存储，不会重启 SIP 服务；默认关闭。配置尚未应用，SIP 服务当前状态与开关不一致。'
                 "
               >
                 <a-switch
-                  v-model="draft.sipLogEnabled"
+                  :model-value="draft.sipLogEnabled"
+                  @update:model-value="toggleSipLog"
                   :loading="sipLogLoading || sipLogSaving"
-                  :disabled="sipLogLoading || sipLogSaving || !sipLogReady"
+                  :disabled="sipLogLoading || sipLogSaving || configSaving || !sipLogReady"
                 >
                   <template #checked>开启</template>
                   <template #unchecked>关闭</template>
                 </a-switch>
+                <span v-if="draft.sipLogEnabled" class="sip-log-schedule">
+                  {{ sipLogSchedule }}
+                  <a-link :disabled="configSaving" @click="toggleSipLog(true)">设置</a-link>
+                </span>
               </a-form-item>
             </a-col>
             <a-col :span="isMobile ? 24 : 12">
@@ -1528,10 +1614,59 @@ onUnmounted(() => {
         @syncNow="handleTimeSyncNow"
       />
     </section>
+    <a-modal
+      v-model:visible="sipLogDialog"
+      title="开启 SIP 日志"
+      modal-class="uvp-system-dialog"
+      :width="isMobile ? '92%' : 440"
+      :mask-closable="false"
+    >
+      <a-form layout="vertical" class="uvp-system-form" :model="{ sipLogDuration: sipLogInput }">
+        <a-form-item
+          label="自动关闭时间"
+          field="sipLogDuration"
+          required
+          :validate-status="sipLogTouched && sipLogError ? 'error' : undefined"
+          :help="sipLogTouched ? sipLogError : ''"
+        >
+          <a-input
+            v-model="sipLogInput"
+            allow-clear
+            inputmode="numeric"
+            placeholder="1 至 1440"
+            @blur="sipLogTouched = true"
+            @press-enter="confirmSipLog"
+          >
+            <template #suffix>分钟</template>
+          </a-input>
+        </a-form-item>
+      </a-form>
+      <div class="sip-log-hint">
+        将记录所有设备的 SIP 原始报文，可能占用大量磁盘空间。点击页面上的「保存配置」后开始计时，到期自动停止采集。
+      </div>
+      <template #footer>
+        <a-button class="uvp-btn-neutral" @click="sipLogDialog = false">取消</a-button>
+        <a-button type="primary" @click="confirmSipLog">确认</a-button>
+      </template>
+    </a-modal>
   </div>
 </template>
 
 <style lang="scss" scoped>
+.sip-log-schedule {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--color-text-2);
+}
+.sip-log-hint {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--color-text-2);
+}
+
 .service-config-page {
   overflow-y: auto;
 }

@@ -407,6 +407,8 @@ func DiagnosisSinkFromRuntime(runtime Runtime) diagnosis.DiagnosticSink {
 	return provider.DiagnosticSink()
 }
 
+func (m *Module) Closed() bool { return m.closed.Load() }
+
 func (m *Module) Shutdown(ctx context.Context) error {
 	if m.done == nil {
 		m.closed.Store(true)
@@ -418,6 +420,9 @@ func (m *Module) Shutdown(ctx context.Context) error {
 	m.shutdownOnce.Do(func() {
 		m.closed.Store(true)
 		m.stopProbeAdmission()
+		if m.streamHub != nil {
+			m.streamHub.close()
+		}
 		m.collector.Close()
 	})
 	m.cleanupOnce.Do(func() { go m.finishShutdown() })

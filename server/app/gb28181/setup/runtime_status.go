@@ -1,10 +1,17 @@
 package setup
 
 import (
+	"errors"
 	"regexp"
 	"sync"
 	"time"
 )
+
+// ErrSIPReloadPending reports that the previous SIP generation is still
+// draining and the restart will finish in the background. Callers must not
+// present this as a failure: the configuration is already saved and the new
+// SIP listener is about to start.
+var ErrSIPReloadPending = errors.New("SIP 服务正在重启，请稍后刷新")
 
 type RuntimeState string
 

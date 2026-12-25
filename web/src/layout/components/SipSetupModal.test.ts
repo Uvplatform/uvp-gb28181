@@ -18,16 +18,19 @@ const mocks = vi.hoisted(() => ({
   },
   save: vi.fn(),
   loadStatus: vi.fn(),
-  loadNetwork: vi.fn()
+  loadNetwork: vi.fn(),
+  status: null as unknown
 }));
 
 vi.mock("@/views/gb28181/sip/useSipSetup", async () => {
   const vue = await import("vue");
+  const status = vue.ref(null);
+  mocks.status = status;
   return {
     useSipSetup: () => ({
       form: vue.reactive(mocks.form),
       saving: vue.ref(false),
-      status: vue.ref(null),
+      status,
       network: vue.ref(null),
       hasExistingPassword: vue.ref(true),
       error: vue.ref(""),
@@ -70,6 +73,7 @@ describe("SipSetupModal SIP reload confirmation", () => {
     mocks.save.mockReset().mockResolvedValue({ reloadedOk: true, mediaDefaultsApplied: true });
     mocks.loadStatus.mockReset().mockResolvedValue(undefined);
     mocks.loadNetwork.mockReset().mockResolvedValue(undefined);
+    (mocks.status as { value: unknown }).value = null;
     vi.spyOn(Modal, "confirm").mockReset();
   });
 
@@ -91,6 +95,45 @@ describe("SipSetupModal SIP reload confirmation", () => {
     await confirmation.onOk?.();
     await flushPromises();
     expect(mocks.save).toHaveBeenCalledOnce();
+  });
+
+  it("shows the real runtime failure instead of the first-time guide when SIP failed", async () => {
+    (mocks.status as { value: unknown }).value = {
+      configStatus: "configured",
+      runtime: { state: "failed", errorSummary: "context deadline exceeded", updatedAt: "" }
+    };
+    const wrapper = mountModal(false);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("SIP 服务启动失败");
+    expect(wrapper.text()).toContain("context deadline exceeded");
+    expect(wrapper.text()).not.toContain("首次接入国标设备前需要完成平台接入配置");
+  });
+
+  it("keeps the first-time guide for an unconfigured platform", async () => {
+    (mocks.status as { value: unknown }).value = {
+      configStatus: "unconfigured",
+      runtime: { state: "unconfigured", updatedAt: "" }
+    };
+    const wrapper = mountModal(false);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("首次接入国标设备前需要完成平台接入配置");
+    expect(wrapper.text()).not.toContain("SIP 服务启动失败");
+  });
+
+  it("closes with a restarting notice when the old SIP is still draining", async () => {
+    mocks.save.mockResolvedValue({ reloadedOk: true, reloading: true, mediaDefaultsApplied: true });
+    const wrapper = mountModal(false);
+    await advanceToConfirmation(wrapper);
+    await wrapper
+      .findAll("button")
+      .find(button => button.text().includes("保存并启动"))!
+      .trigger("click");
+    await flushPromises();
+
+    expect(wrapper.emitted("saved")).toBeTruthy();
+    expect(wrapper.emitted("close")).toBeTruthy();
   });
 
   it("starts the initial setup without a reload warning", async () => {

@@ -71,6 +71,8 @@ type SaveResult = BaseResult<{
   config: NonNullable<SipSetupStatus["config"]>;
   reloadedOk: boolean;
   reloadError: string;
+  // 旧 SIP 仍在优雅收尾、新 SIP 会在后台拉起（配置已保存，不是失败）。
+  reloading?: boolean;
   mediaDefaultsApplied?: boolean;
   mediaDefaultsError?: string;
   runtime: SipRuntimeStatus;

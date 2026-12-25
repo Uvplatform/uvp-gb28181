@@ -35,7 +35,9 @@ func TestExampleConfigKeepsTraceDisabled(t *testing.T) {
 
 	cfg := LoadFrom(v)
 	require.False(t, cfg.Trace.Enabled)
-	require.Equal(t, DefaultSIPTraceRetentionDays, cfg.Trace.RetentionDays)
+	require.Equal(t, 1, cfg.Trace.RetentionDays)
+	require.Equal(t, 30, v.GetInt(SIPTraceAutoCloseConfigKey))
+	require.Equal(t, 1, v.GetInt(SIPTraceRetentionDaysConfigKey))
 	require.Positive(t, cfg.Trace.QueueCapacity)
 	require.Positive(t, cfg.Trace.BatchSize)
 	require.Positive(t, cfg.Trace.FlushIntervalMS)

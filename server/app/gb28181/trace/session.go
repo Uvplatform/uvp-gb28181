@@ -3,11 +3,13 @@ package trace
 import (
 	"time"
 
+	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
+
 	"uvplatform.com/uvp-gb28181/app/gb28181/trace/diagnosis"
 )
 
 const (
-	RawMessageRetention    = 7 * 24 * time.Hour
+	RawMessageRetention    = gbconfig.DefaultSIPTraceRetentionDays * 24 * time.Hour
 	MaxSessionQueryRange   = 31 * 24 * time.Hour
 	DefaultSessionPageSize = 50
 	MaxSessionPageSize     = 200

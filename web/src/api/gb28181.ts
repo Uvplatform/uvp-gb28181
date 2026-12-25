@@ -2034,6 +2034,8 @@ export interface DefaultChannelAudioConfig {
 }
 
 export interface SIPLogConfig {
+  autoCloseMinutes?: number;
+  expiresAt?: string;
   enabled: boolean;
   applied: boolean;
   applyError?: string;
@@ -2128,7 +2130,10 @@ export const fetchServiceConfig = () =>
  * 的去重，直接用当前服务器地址跑一次。走同一个 PUT 是为了不给一次动作再开一条
  * 路由和一套权限（新增路由忘登记是 403 的高发点）。
  */
-export const updateServiceConfig = (config: ServiceConfigAggregate, options?: { forceTimeSync?: boolean }) =>
+export const updateServiceConfig = (
+  config: Omit<ServiceConfigAggregate, "sipLog"> & { sipLog?: Pick<SIPLogConfig, "enabled" | "autoCloseMinutes"> },
+  options?: { forceTimeSync?: boolean }
+) =>
   http.request<BaseResult<ServiceConfigAggregate>>(
     "put",
     options?.forceTimeSync ? `${baseUrlApi("gb28181/sip/service-config")}?sync=1` : baseUrlApi("gb28181/sip/service-config"),
@@ -2218,6 +2223,7 @@ export const saveSipSetupConfig = (data: SaveSipConfigPayload) =>
       config: SipConfigSummary;
       reloadedOk: boolean;
       reloadError: string;
+      reloading?: boolean;
       mediaDefaultsApplied?: boolean;
       mediaDefaultsError?: string;
       runtime: SipRuntimeStatus;
