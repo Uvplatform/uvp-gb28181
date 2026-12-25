@@ -81,7 +81,10 @@ const pagination = reactive({
 });
 // ⛔ minWidth 必须 ≥ 各列宽之和（240+180+230+190+120+110+170+170+290=1700）：
 //    小于列宽和时 Arco 会把各列**等比压缩**到容器宽度，而不是横向滚动。
-const tableScroll = computed(() => ({ x: "100%", minWidth: 1700 }));
+// ⛔ 纵向滚动由表格自己承担（y: "100%"），不要再让外层 snow 容器滚：
+//    外层改成定高 flex 列布局（见 .openapi-client-page__inner），表格
+//    `.uvp-data-table` 作为 flex:1 子项拿到确定高度，表头固定、表体内部滚动。
+const tableScroll = computed(() => ({ x: "100%", minWidth: 1700, y: "100%" }));
 
 const createVisible = ref(false);
 const createLoading = ref(false);
@@ -476,8 +479,8 @@ defineExpose({
 </script>
 
 <template>
-  <div class="snow-page openapi-client-page">
-    <div class="snow-inner uvp-page-shell-flat openapi-client-page__inner">
+  <div class="snow-fill openapi-client-page">
+    <div class="snow-fill-inner uvp-page-shell-flat openapi-client-page__inner">
       <template v-if="canRead">
         <s-layout-search>
           <template #fields>
@@ -699,7 +702,37 @@ defineExpose({
 
 <style scoped>
 .openapi-client-page__inner {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 查询栏与报错条是固定高度，不参与表格的纵向伸缩 */
+.openapi-client-page__inner :deep(.uvp-search-panel),
+.openapi-client-page__error {
+  flex: none;
+}
+
+/* 表格根节点占满剩余高度，分页条固定在表体下方不随内容滚走 */
+.openapi-client-table {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.openapi-client-table :deep(.arco-table-container) {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.openapi-client-table :deep(.arco-table-pagination) {
+  flex: none;
 }
 
 .openapi-client-filter {

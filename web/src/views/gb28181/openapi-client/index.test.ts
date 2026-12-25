@@ -237,7 +237,7 @@ describe("OpenAPI client page", () => {
     expect(source.default).toContain('<a-table-column title="修改时间" :width="170">');
     expect(source.default).toContain('<a-table-column title="操作" :width="290" align="center" fixed="right">');
     // ⛔ minWidth 小于列宽和时 Arco 会等比压缩各列（不是横向滚动），新增列必须同步抬。
-    expect(source.default).toContain('const tableScroll = computed(() => ({ x: "100%", minWidth: 1700 }));');
+    expect(source.default).toContain('const tableScroll = computed(() => ({ x: "100%", minWidth: 1700, y: "100%" }));');
     expect(source.default).toContain("justify-content: center");
     expect(source.default).toContain('<Ban :size="15" />');
     expect(source.default).toContain('<Eye :size="15" />');
@@ -594,5 +594,25 @@ describe("OpenAPI client page", () => {
     expect(source.default).toContain('class="uvp-refresh-btn"');
     // 允许 `type="primary"`（查询键与新建键都要它），但不许出现「裸 primary 的新建键」
     expect(source.default).not.toMatch(/<a-button type="primary" :disabled="!canCreate"/);
+  });
+
+  /**
+   * ⛔ 契约（老板 2026-12-25）：纵向滚动条必须长在表格上，不能在页面外层容器上。
+   *   实现靠三件套联动，少一件都会退回「外层 .snow-page 整页滚」：
+   *   ① 外层用定高不滚的 snow-fill（不能用 overflow-y:auto 的 snow-page）；
+   *   ② 内层 flex 列 + 表格 flex:1 拿到确定高度（配合 .uvp-data-table 的 flex:1）；
+   *   ③ 表格 scroll 带 y: "100%"，Arco 才会把表体切成滚动区、分页条留在表体下方。
+   */
+  it("保持页面外层不滚动，纵向滚动交给表格自身", async () => {
+    const source = (await import("./index.vue?raw")).default;
+    expect(source).toContain('<div class="snow-fill openapi-client-page">');
+    expect(source).toContain('<div class="snow-fill-inner uvp-page-shell-flat openapi-client-page__inner">');
+    expect(source).not.toContain('class="snow-page openapi-client-page"');
+    expect(source).toContain('const tableScroll = computed(() => ({ x: "100%", minWidth: 1700, y: "100%" }));');
+    expect(source).toMatch(/\.openapi-client-page__inner\s*{[^}]*display: flex;[^}]*flex-direction: column;[^}]*height: 100%;/s);
+    expect(source).toMatch(/\.openapi-client-page__inner\s*{[^}]*overflow: hidden;/s);
+    expect(source).toMatch(/\.openapi-client-table\s*{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow: hidden;/s);
+    expect(source).toMatch(/\.openapi-client-table :deep\(\.arco-table-container\)\s*{[^}]*flex: 1;[^}]*min-height: 0;/s);
+    expect(source).toMatch(/\.openapi-client-table :deep\(\.arco-table-pagination\)\s*{[^}]*flex: none;/s);
   });
 });
