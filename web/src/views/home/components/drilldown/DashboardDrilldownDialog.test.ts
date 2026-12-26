@@ -20,6 +20,10 @@ const APagination = {
   emits: ["change"],
   template: `<button class="pagination-stub" @click="$emit('change', current + 1)">{{ current }}/{{ total }}</button>`
 };
+const AEmpty = {
+  props: ["description"],
+  template: `<div class="empty-stub"><i class="empty-icon" />{{ description }}</div>`
+};
 const result = {
   status: "partial" as const,
   asOf: "2026-09-04T10:00:00+08:00",
@@ -54,7 +58,7 @@ describe("DashboardDrilldownDialog", () => {
         error: "",
         result
       },
-      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination, "a-empty": AEmpty } }
     });
     expect(wrapper.text()).toContain("统计覆盖不完整");
     expect(wrapper.text()).toContain("REGISTER");
@@ -81,7 +85,7 @@ describe("DashboardDrilldownDialog", () => {
         error: "network",
         result
       },
-      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination, "a-empty": AEmpty } }
     });
     expect(wrapper.text()).toContain("继续展示上次数据");
     expect(wrapper.text()).toContain("REGISTER");
@@ -122,7 +126,7 @@ describe("DashboardDrilldownDialog", () => {
           }
         }
       },
-      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination, "a-empty": AEmpty } }
     });
     // ⛔ 防回归(2026-10-18):脚注必须写明「合计」及其时间范围,否则读者会拿它和
     //    悬浮窗里单个时间桶的值对照,误判成数据不一致。
@@ -168,7 +172,7 @@ describe("DashboardDrilldownDialog", () => {
           }
         }
       },
-      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination, "a-empty": AEmpty } }
     });
     expect(wrapper.find(".chart-stub").exists()).toBe(false);
     expect(wrapper.find(".drilldown-ranges").exists()).toBe(false);
@@ -180,7 +184,8 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).not.toContain("共 0 条");
     // 空台账时在表格内展示空提示，分页条照常渲染
     expect(wrapper.get(".drilldown-dialog").classes()).toContain("drilldown-dialog--ledger");
-    expect(wrapper.get(".ledger-empty").text()).toContain("暂无点播记录");
+    expect(wrapper.get(".ledger-empty .empty-stub").text()).toContain("暂无点播记录");
+    expect(wrapper.find(".ledger-empty .empty-icon").exists()).toBe(true);
     expect(wrapper.find(".pagination-stub").exists()).toBe(true);
   });
 
@@ -272,7 +277,7 @@ describe("DashboardDrilldownDialog", () => {
           }
         }
       },
-      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination, "a-empty": AEmpty } }
     });
     expect(wrapper.text()).not.toContain("列出最近 24 小时");
     expect(wrapper.text()).toContain("南门设备");

@@ -234,7 +234,8 @@ function changeLedgerPage(nextPage: number) {
               </tr>
               <tr v-if="!play.ledger.rows.length">
                 <td colspan="9" class="ledger-empty">
-                  <span>{{ loading ? "正在加载点播台账" : "暂无点播记录" }}</span>
+                  <span v-if="loading">正在加载点播台账</span>
+                  <a-empty v-else description="暂无点播记录" />
                 </td>
               </tr>
             </tbody>
@@ -366,7 +367,7 @@ function changeLedgerPage(nextPage: number) {
   white-space: nowrap;
 }
 .ledger-empty {
-  height: 96px;
+  padding: 18px 10px;
   vertical-align: middle;
   color: var(--uvp-text-tertiary);
   text-align: center;
