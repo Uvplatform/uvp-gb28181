@@ -16,9 +16,16 @@ const AModal = {
   template: `<section v-if="visible" class="modal-stub" :data-modal-class="modalClass"><h2>{{ title }}</h2><slot /></section>`
 };
 const APagination = {
-  props: ["current", "pageSize", "total"],
-  emits: ["change"],
-  template: `<button class="pagination-stub" @click="$emit('change', current + 1)">{{ current }}/{{ total }}</button>`
+  props: {
+    current: Number,
+    pageSize: Number,
+    total: Number,
+    showTotal: Boolean,
+    showPageSize: Boolean,
+    pageSizeOptions: Array
+  },
+  emits: ["change", "pageSizeChange"],
+  template: `<div class="pagination-wrap"><button class="pagination-stub" @click="$emit('change', current + 1)">{{ current }}/{{ total }}</button><button class="page-size-stub" :data-page-size="pageSize" :data-show-page-size="String(!!showPageSize)" :data-options="(pageSizeOptions || []).join(',')" @click="$emit('pageSizeChange', 20)">每页条数</button></div>`
 };
 const AEmpty = {
   props: ["description"],
@@ -120,7 +127,7 @@ describe("DashboardDrilldownDialog", () => {
             ledger: {
               total: 1,
               page: 1,
-              pageSize: 20,
+              pageSize: 10,
               rows: [{ deviceCode: "device-1", channelCode: "channel-1", upstreamBytes: 1024, downstreamBytes: 512 }]
             }
           }
@@ -168,7 +175,7 @@ describe("DashboardDrilldownDialog", () => {
             summary: { attempts: 1, success: 1, failure: 0, started: 1, staleStarted: 1, rate: 1 },
             failureStages: [],
             reuse: [],
-            ledger: { rows: [], total: 0, page: 1, pageSize: 20 }
+            ledger: { rows: [], total: 0, page: 1, pageSize: 10 }
           }
         }
       },
@@ -219,7 +226,7 @@ describe("DashboardDrilldownDialog", () => {
             ledger: {
               total: 3,
               page: 1,
-              pageSize: 20,
+              pageSize: 10,
               rows: [
                 {
                   lifecycleId: "life-1",
@@ -293,8 +300,15 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).not.toContain("结果分布");
     expect(wrapper.findAll(".play-ledger-table tbody tr")).toHaveLength(3);
     expect(wrapper.find(".ledger-empty").exists()).toBe(false);
+    expect(wrapper.get(".play-ledger-scroll").exists()).toBe(true);
     const tones = wrapper.findAll(".ledger-outcome").map(node => node.attributes("data-tone"));
     expect(tones).toEqual(["success", "danger", "warning"]);
+    const sizeButton = wrapper.get(".page-size-stub");
+    expect(sizeButton.attributes("data-page-size")).toBe("10");
+    expect(sizeButton.attributes("data-show-page-size")).toBe("true");
+    expect(sizeButton.attributes("data-options")).toBe("10,20,50,100");
+    await sizeButton.trigger("click");
+    expect(wrapper.emitted("pageSize")?.[0]).toEqual([20]);
     await wrapper.get(".pagination-stub").trigger("click");
     expect(wrapper.emitted("page")?.[0]).toEqual([2]);
   });

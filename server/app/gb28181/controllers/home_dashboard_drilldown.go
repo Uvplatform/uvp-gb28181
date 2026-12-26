@@ -120,7 +120,7 @@ func (controller *HomeDashboardController) PlayHistory(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"code": 1, "message": err.Error()})
 		return
 	}
-	pageSize, err := positiveQueryInt(c, "pageSize", 20)
+	pageSize, err := positiveQueryInt(c, "pageSize", 10)
 	if err != nil {
 		response.SetBusinessResult(c, 1, false)
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"code": 1, "message": err.Error()})

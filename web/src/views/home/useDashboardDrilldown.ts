@@ -18,7 +18,7 @@ export function useDashboardDrilldown(loader: DashboardDrilldownLoader = default
   const metric = ref<DashboardDrilldownMetric | null>(null);
   const range = ref<DashboardHistoryRange>("24h");
   const page = ref(1);
-  const pageSize = ref(20);
+  const pageSize = ref(10);
   const loading = ref(false);
   const stale = ref(false);
   const error = ref("");
@@ -72,6 +72,21 @@ export function useDashboardDrilldown(loader: DashboardDrilldownLoader = default
     return reload();
   }
 
+  function setPageSize(nextPageSize: number) {
+    // 每页条数变化后页码必须回到第一页，否则会停在超出总页数的空页
+    if (
+      !metric.value ||
+      !Number.isInteger(nextPageSize) ||
+      nextPageSize < 1 ||
+      nextPageSize > 100 ||
+      nextPageSize === pageSize.value
+    )
+      return Promise.resolve();
+    pageSize.value = nextPageSize;
+    page.value = 1;
+    return reload();
+  }
+
   function close() {
     token += 1;
     controller?.abort();
@@ -95,6 +110,7 @@ export function useDashboardDrilldown(loader: DashboardDrilldownLoader = default
     open,
     setRange,
     setPage,
+    setPageSize,
     reload,
     close
   };

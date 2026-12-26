@@ -108,7 +108,7 @@ export function getDashboardDrilldown(
   range: DashboardHistoryRange,
   signal?: AbortSignal,
   page = 1,
-  pageSize = 20
+  pageSize = 10
 ) {
   const endpoint = metric === "sip-rpm" || metric === "sip-today" ? "sip" : metric === "play-success-24h" ? "play" : "traffic";
   if (endpoint === "traffic" && range === "1h") return Promise.reject(new Error("媒体流量仅支持 24h、7d"));

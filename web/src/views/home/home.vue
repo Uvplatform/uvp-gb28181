@@ -252,6 +252,7 @@
       @close="drilldown.close"
       @range="drilldown.setRange"
       @page="drilldown.setPage"
+      @page-size="drilldown.setPageSize"
       @retry="drilldown.reload"
     />
     <MediaRuntimeLedgerDialog

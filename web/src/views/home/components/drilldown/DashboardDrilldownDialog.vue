@@ -22,7 +22,13 @@ const props = defineProps<{
   error: string;
   result: DashboardHistoryEnvelope<DashboardHistoryData> | null;
 }>();
-const emit = defineEmits<{ close: []; range: [value: DashboardHistoryRange]; page: [value: number]; retry: [] }>();
+const emit = defineEmits<{
+  close: [];
+  range: [value: DashboardHistoryRange];
+  page: [value: number];
+  pageSize: [value: number];
+  retry: [];
+}>();
 
 const title = computed(
   () =>
@@ -118,6 +124,9 @@ function formatLedgerTime(value: string) {
 function changeLedgerPage(nextPage: number) {
   emit("page", nextPage);
 }
+function changeLedgerPageSize(nextPageSize: number) {
+  emit("pageSize", nextPageSize);
+}
 </script>
 
 <template>
@@ -191,7 +200,7 @@ function changeLedgerPage(nextPage: number) {
         </div>
       </section>
       <section v-if="play" class="ledger-section play-ledger-section">
-        <div class="ledger-scroll">
+        <div class="ledger-scroll play-ledger-scroll">
           <table class="play-ledger-table">
             <thead>
               <tr>
@@ -247,8 +256,11 @@ function changeLedgerPage(nextPage: number) {
             :current="play.ledger.page"
             :page-size="play.ledger.pageSize"
             :total="play.ledger.total"
+            :page-size-options="[10, 20, 50, 100]"
             show-total
+            show-page-size
             @change="changeLedgerPage"
+            @page-size-change="changeLedgerPageSize"
           />
         </div>
       </section>
@@ -318,6 +330,18 @@ function changeLedgerPage(nextPage: number) {
 }
 .play-ledger-table {
   min-width: 860px;
+}
+
+/* 表格固定高度上限，数据多了在表格内部滚动（表头吸顶），弹窗不再被无限撑高 */
+.play-ledger-scroll {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+.play-ledger-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: inset 0 -1px 0 var(--uvp-panel-border);
 }
 .ledger-identity {
   display: flex;

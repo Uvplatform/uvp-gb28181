@@ -78,19 +78,37 @@ describe("dashboard drilldown request state", () => {
     expect(state.ranges.value).toEqual(["24h", "7d"]);
   });
 
-  it("forwards ledger page to the loader and resets it on range or metric change", async () => {
+  it("forwards ledger page with a default page size of 10 and resets it on range or metric change", async () => {
     const loader = vi.fn<DashboardDrilldownLoader>().mockResolvedValue(response("24h"));
     const state = useDashboardDrilldown(loader);
     await state.open("play-success-24h");
-    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 20]);
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 10]);
     await state.setPage(2);
-    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([2, 20]);
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([2, 10]);
     await state.setPage(2);
     expect(loader).toHaveBeenCalledTimes(2);
     await state.setRange("7d");
-    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 20]);
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 10]);
     await state.setPage(3);
     await state.open("play-success-24h");
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 10]);
+  });
+
+  it("updates page size, resets to first page and ignores invalid sizes", async () => {
+    const loader = vi.fn<DashboardDrilldownLoader>().mockResolvedValue(response("24h"));
+    const state = useDashboardDrilldown(loader);
+    await state.open("play-success-24h");
+    await state.setPage(3);
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([3, 10]);
+    await state.setPageSize(20);
+    expect(state.pageSize.value).toBe(20);
+    expect(state.page.value).toBe(1);
     expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 20]);
+    const calls = loader.mock.calls.length;
+    await state.setPageSize(20);
+    await state.setPageSize(0);
+    await state.setPageSize(1.5);
+    await state.setPageSize(1000);
+    expect(loader).toHaveBeenCalledTimes(calls);
   });
 });
