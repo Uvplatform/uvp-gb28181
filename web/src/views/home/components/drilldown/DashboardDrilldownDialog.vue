@@ -134,7 +134,7 @@ function changeLedgerPageSize(nextPageSize: number) {
     :visible="visible"
     modal-class="uvp-system-dialog"
     :title="title"
-    :width="980"
+    :width="1240"
     :footer="false"
     unmount-on-close
     @cancel="emit('close')"
@@ -329,7 +329,7 @@ function changeLedgerPageSize(nextPageSize: number) {
   font-size: 14px;
 }
 .play-ledger-table {
-  min-width: 860px;
+  min-width: 1160px;
 }
 
 /* 表格固定高度上限，数据多了在表格内部滚动（表头吸顶），弹窗不再被无限撑高 */
