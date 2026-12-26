@@ -15,6 +15,11 @@ const AModal = {
   emits: ["cancel"],
   template: `<section v-if="visible" class="modal-stub" :data-modal-class="modalClass"><h2>{{ title }}</h2><slot /></section>`
 };
+const APagination = {
+  props: ["current", "pageSize", "total"],
+  emits: ["change"],
+  template: `<button class="pagination-stub" @click="$emit('change', current + 1)">{{ current }}/{{ total }}</button>`
+};
 const result = {
   status: "partial" as const,
   asOf: "2026-09-04T10:00:00+08:00",
@@ -49,7 +54,7 @@ describe("DashboardDrilldownDialog", () => {
         error: "",
         result
       },
-      global: { stubs: { "a-modal": AModal } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
     });
     expect(wrapper.text()).toContain("统计覆盖不完整");
     expect(wrapper.text()).toContain("REGISTER");
@@ -76,7 +81,7 @@ describe("DashboardDrilldownDialog", () => {
         error: "network",
         result
       },
-      global: { stubs: { "a-modal": AModal } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
     });
     expect(wrapper.text()).toContain("继续展示上次数据");
     expect(wrapper.text()).toContain("REGISTER");
@@ -117,7 +122,7 @@ describe("DashboardDrilldownDialog", () => {
           }
         }
       },
-      global: { stubs: { "a-modal": AModal } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
     });
     // ⛔ 防回归(2026-10-18):脚注必须写明「合计」及其时间范围,否则读者会拿它和
     //    悬浮窗里单个时间桶的值对照,误判成数据不一致。
@@ -158,12 +163,121 @@ describe("DashboardDrilldownDialog", () => {
             points: [],
             summary: { attempts: 1, success: 1, failure: 0, started: 1, staleStarted: 1, rate: 1 },
             failureStages: [],
-            reuse: []
+            reuse: [],
+            ledger: { rows: [], total: 0, page: 1, pageSize: 20 }
           }
         }
       },
-      global: { stubs: { "a-modal": AModal } }
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
     });
     expect(wrapper.text()).toContain("1 条点播记录超过最大超时仍未终态");
+  });
+
+  it("renders the paged play ledger with outcome labels, names and explanation", async () => {
+    const wrapper = mount(DashboardDrilldownDialog, {
+      props: {
+        visible: true,
+        metric: "play-success-24h",
+        range: "24h",
+        ranges: ["1h", "24h", "7d"],
+        loading: false,
+        stale: false,
+        error: "",
+        result: {
+          status: "partial",
+          asOf: "2026-09-05T10:00:00+08:00",
+          scope: { type: "user-visible" },
+          coverage: "partial",
+          data: {
+            range: "24h",
+            from: "",
+            to: "",
+            bucketSeconds: 3600,
+            timezone: "Asia/Shanghai",
+            status: "partial",
+            coverage: "partial",
+            points: [],
+            summary: { attempts: 2, success: 1, failure: 1, started: 1, staleStarted: 1, rate: 0.5 },
+            failureStages: [{ key: "invite", count: 1, rate: 1 }],
+            reuse: [],
+            ledger: {
+              total: 3,
+              page: 1,
+              pageSize: 20,
+              rows: [
+                {
+                  lifecycleId: "life-1",
+                  deviceCode: "34020000001320000001",
+                  deviceName: "南门设备",
+                  channelCode: "34020000001310000001",
+                  channelName: "南门通道",
+                  outcome: "success",
+                  failureStage: "",
+                  reasonCode: "",
+                  reasonMessage: "",
+                  reused: true,
+                  nodeId: 7,
+                  streamId: "stream-1",
+                  stale: false,
+                  startedAt: "2026-09-05T09:00:00+08:00",
+                  finishedAt: "2026-09-05T09:00:01+08:00"
+                },
+                {
+                  lifecycleId: "life-2",
+                  deviceCode: "dev-2",
+                  deviceName: "dev-2",
+                  channelCode: "ch-2",
+                  channelName: "ch-2",
+                  outcome: "failure",
+                  failureStage: "invite",
+                  reasonCode: "timeout",
+                  reasonMessage: "INVITE 超时",
+                  reused: false,
+                  nodeId: 0,
+                  streamId: "",
+                  stale: false,
+                  startedAt: "2026-09-05T09:01:00+08:00",
+                  finishedAt: "2026-09-05T09:01:01+08:00"
+                },
+                {
+                  lifecycleId: "life-3",
+                  deviceCode: "dev-3",
+                  deviceName: "dev-3",
+                  channelCode: "ch-3",
+                  channelName: "ch-3",
+                  outcome: "started",
+                  failureStage: "",
+                  reasonCode: "",
+                  reasonMessage: "",
+                  reused: false,
+                  nodeId: 0,
+                  streamId: "",
+                  stale: true,
+                  startedAt: "2026-09-05T09:02:00+08:00",
+                  finishedAt: null
+                }
+              ]
+            }
+          }
+        }
+      },
+      global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
+    });
+    expect(wrapper.text()).toContain("点播台账");
+    expect(wrapper.text()).toContain("共 3 条");
+    expect(wrapper.text()).toContain("含进行中、超时未终态");
+    expect(wrapper.text()).toContain("南门设备");
+    expect(wrapper.text()).toContain("南门通道");
+    expect(wrapper.text()).toContain("成功");
+    expect(wrapper.text()).toContain("失败");
+    expect(wrapper.text()).toContain("超时未终态");
+    expect(wrapper.text()).toContain("invite");
+    expect(wrapper.text()).toContain("timeout · INVITE 超时");
+    expect(wrapper.text()).toContain("#7");
+    expect(wrapper.findAll(".play-ledger-table tbody tr")).toHaveLength(3);
+    const tones = wrapper.findAll(".ledger-outcome").map(node => node.attributes("data-tone"));
+    expect(tones).toEqual(["success", "danger", "warning"]);
+    await wrapper.get(".pagination-stub").trigger("click");
+    expect(wrapper.emitted("page")?.[0]).toEqual([2]);
   });
 });

@@ -5,16 +5,20 @@ import { DASHBOARD_DRILLDOWN_RANGES, type DashboardDrilldownMetric, type Dashboa
 export type DashboardDrilldownLoader = (
   metric: DashboardDrilldownMetric,
   range: DashboardHistoryRange,
-  signal: AbortSignal
+  signal: AbortSignal,
+  page: number,
+  pageSize: number
 ) => Promise<DashboardHistoryEnvelope<DashboardHistoryData>>;
 
-const defaultLoader: DashboardDrilldownLoader = async (metric, range, signal) =>
-  (await getDashboardDrilldown(metric, range, signal)).data;
+const defaultLoader: DashboardDrilldownLoader = async (metric, range, signal, page, pageSize) =>
+  (await getDashboardDrilldown(metric, range, signal, page, pageSize)).data;
 
 export function useDashboardDrilldown(loader: DashboardDrilldownLoader = defaultLoader) {
   const visible = ref(false);
   const metric = ref<DashboardDrilldownMetric | null>(null);
   const range = ref<DashboardHistoryRange>("24h");
+  const page = ref(1);
+  const pageSize = ref(20);
   const loading = ref(false);
   const stale = ref(false);
   const error = ref("");
@@ -34,7 +38,7 @@ export function useDashboardDrilldown(loader: DashboardDrilldownLoader = default
     const currentMetric = metric.value;
     const currentRange = range.value;
     try {
-      const next = await loader(currentMetric, currentRange, controller.signal);
+      const next = await loader(currentMetric, currentRange, controller.signal, page.value, pageSize.value);
       if (currentToken !== token || controller.signal.aborted) return;
       result.value = next;
       stale.value = false;
@@ -50,6 +54,7 @@ export function useDashboardDrilldown(loader: DashboardDrilldownLoader = default
   function open(nextMetric: DashboardDrilldownMetric) {
     metric.value = nextMetric;
     range.value = "24h";
+    page.value = 1;
     visible.value = true;
     return reload();
   }
@@ -57,6 +62,13 @@ export function useDashboardDrilldown(loader: DashboardDrilldownLoader = default
   function setRange(nextRange: DashboardHistoryRange) {
     if (!metric.value || !DASHBOARD_DRILLDOWN_RANGES[metric.value].includes(nextRange)) return Promise.resolve();
     range.value = nextRange;
+    page.value = 1;
+    return reload();
+  }
+
+  function setPage(nextPage: number) {
+    if (!metric.value || !Number.isInteger(nextPage) || nextPage < 1 || nextPage === page.value) return Promise.resolve();
+    page.value = nextPage;
     return reload();
   }
 
@@ -69,5 +81,21 @@ export function useDashboardDrilldown(loader: DashboardDrilldownLoader = default
   }
 
   onBeforeUnmount(close);
-  return { visible, metric, range, ranges, loading, stale, error, result, open, setRange, reload, close };
+  return {
+    visible,
+    metric,
+    range,
+    page,
+    pageSize,
+    ranges,
+    loading,
+    stale,
+    error,
+    result,
+    open,
+    setRange,
+    setPage,
+    reload,
+    close
+  };
 }

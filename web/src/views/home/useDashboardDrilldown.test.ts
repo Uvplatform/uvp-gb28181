@@ -77,4 +77,20 @@ describe("dashboard drilldown request state", () => {
     expect(loader).toHaveBeenCalledTimes(1);
     expect(state.ranges.value).toEqual(["24h", "7d"]);
   });
+
+  it("forwards ledger page to the loader and resets it on range or metric change", async () => {
+    const loader = vi.fn<DashboardDrilldownLoader>().mockResolvedValue(response("24h"));
+    const state = useDashboardDrilldown(loader);
+    await state.open("play-success-24h");
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 20]);
+    await state.setPage(2);
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([2, 20]);
+    await state.setPage(2);
+    expect(loader).toHaveBeenCalledTimes(2);
+    await state.setRange("7d");
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 20]);
+    await state.setPage(3);
+    await state.open("play-success-24h");
+    expect(loader.mock.calls.at(-1)?.slice(3)).toEqual([1, 20]);
+  });
 });

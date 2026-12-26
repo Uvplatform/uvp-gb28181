@@ -10,16 +10,16 @@ import {
 } from "./dashboardCardDrilldown";
 
 describe("home dashboard card drilldown", () => {
-  it("opens only media traffic history in browse mode and never in edit mode", () => {
+  it("opens media traffic and play success history in browse mode and never in edit mode", () => {
     const open = vi.fn();
     for (const id of ["sip-rpm", "sip-today", "play-success-24h", "media-traffic-today"] as const)
       openHistoryDrilldown(id, false, open);
-    expect(open.mock.calls.map(call => call[0])).toEqual(["media-traffic-today"]);
+    expect(open.mock.calls.map(call => call[0])).toEqual(["play-success-24h", "media-traffic-today"]);
     openHistoryDrilldown("media-traffic-today", true, open);
-    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledTimes(2);
     expect(isDashboardDrilldownWidget("sip-rpm")).toBe(false);
     expect(isDashboardDrilldownWidget("sip-today")).toBe(false);
-    expect(isDashboardDrilldownWidget("play-success-24h")).toBe(false);
+    expect(isDashboardDrilldownWidget("play-success-24h")).toBe(true);
     expect(isDashboardDrilldownWidget("media-traffic-today")).toBe(true);
   });
 
@@ -55,6 +55,8 @@ describe("home dashboard card drilldown", () => {
     expect(space.defaultPrevented).toBe(true);
     openDashboardCardDrilldown("media-runtime", true, openHistory, openMedia);
     expect(openMedia).toHaveBeenCalledTimes(2);
+    openDashboardCardDrilldown("play-success-24h", false, openHistory, openMedia);
+    expect(openHistory).toHaveBeenLastCalledWith("play-success-24h");
   });
 
   it("wires four media values as stop-propagation buttons using the shared ledger", () => {

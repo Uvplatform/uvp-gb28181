@@ -199,6 +199,8 @@ func TestHomeDrilldownPlayHistoryRejectsInvalidRange(t *testing.T) {
 	router.GET("/drilldown/play", controller.PlayHistory)
 	result := performDashboardRequest(router, http.MethodGet, "/drilldown/play?range=30d", nil)
 	require.Equal(t, http.StatusBadRequest, result.Code)
+	require.Equal(t, http.StatusBadRequest, performDashboardRequest(router, http.MethodGet, "/drilldown/play?range=24h&page=0", nil).Code)
+	require.Equal(t, http.StatusBadRequest, performDashboardRequest(router, http.MethodGet, "/drilldown/play?range=24h&pageSize=0", nil).Code)
 }
 
 func TestHomeDrilldownTrafficHistoryRejectsMinuteRangeAndInvalidPage(t *testing.T) {

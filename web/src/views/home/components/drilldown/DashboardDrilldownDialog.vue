@@ -4,6 +4,7 @@ import type {
   DashboardHistoryEnvelope,
   DashboardHistoryData,
   PlayHistory,
+  PlayLedgerRow,
   SIPHistory,
   TrafficHistory
 } from "@/api/home-dashboard-drilldown";
@@ -21,7 +22,7 @@ const props = defineProps<{
   error: string;
   result: DashboardHistoryEnvelope<DashboardHistoryData> | null;
 }>();
-const emit = defineEmits<{ close: []; range: [value: DashboardHistoryRange]; retry: [] }>();
+const emit = defineEmits<{ close: []; range: [value: DashboardHistoryRange]; page: [value: number]; retry: [] }>();
 
 const title = computed(
   () =>
@@ -82,6 +83,44 @@ function formatBytes(value: number) {
   if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`;
   if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`;
   return `${value} B`;
+}
+function ledgerOutcomeLabel(row: PlayLedgerRow) {
+  if (row.outcome === "success") return "成功";
+  if (row.outcome === "failure") return "失败";
+  if (row.outcome === "started") return row.stale ? "超时未终态" : "进行中";
+  return row.outcome || "-";
+}
+function ledgerOutcomeTone(row: PlayLedgerRow) {
+  if (row.outcome === "success") return "success";
+  if (row.outcome === "failure") return "danger";
+  if (row.outcome === "started") return row.stale ? "warning" : "info";
+  return "neutral";
+}
+function ledgerReason(row: PlayLedgerRow) {
+  const code = row.reasonCode?.trim();
+  const message = row.reasonMessage?.trim();
+  if (code && message) return `${code} · ${message}`;
+  return message || code || "-";
+}
+function ledgerReuse(row: PlayLedgerRow) {
+  if (row.outcome !== "success" && row.outcome !== "failure") return "-";
+  return row.reused ? "是" : "否";
+}
+function ledgerElapsed(row: PlayLedgerRow) {
+  if (!row.finishedAt) return "-";
+  const started = new Date(row.startedAt).getTime();
+  const finished = new Date(row.finishedAt).getTime();
+  if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started) return "-";
+  return `${((finished - started) / 1000).toFixed(1)} 秒`;
+}
+function formatLedgerTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || "--";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+function changeLedgerPage(nextPage: number) {
+  emit("page", nextPage);
 }
 </script>
 
@@ -168,6 +207,71 @@ function formatBytes(value: number) {
           >
         </div>
       </section>
+      <section v-if="play" class="ledger-section play-ledger-section">
+        <h3>
+          点播台账<span class="ledger-count">共 {{ formatNumber(play.ledger.total) }} 条</span
+          ><span v-if="loading" class="ledger-count">加载中…</span>
+        </h3>
+        <p class="ledger-note">
+          列出所选时间范围内全部点播记录（含进行中、超时未终态）；成功率只按已有终态的成功与失败计算，进行中与超时未终态不计入分母。
+        </p>
+        <div class="ledger-scroll">
+          <table class="play-ledger-table">
+            <thead>
+              <tr>
+                <th>发起时间</th>
+                <th>设备</th>
+                <th>通道</th>
+                <th>结果</th>
+                <th>失败阶段</th>
+                <th>原因</th>
+                <th>复用</th>
+                <th>节点</th>
+                <th>耗时</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in play.ledger.rows" :key="row.lifecycleId">
+                <td class="mono">{{ formatLedgerTime(row.startedAt) }}</td>
+                <td>
+                  <div class="ledger-identity">
+                    <strong>{{ row.deviceName || row.deviceCode }}</strong>
+                    <small v-if="row.deviceName && row.deviceName !== row.deviceCode">{{ row.deviceCode }}</small>
+                  </div>
+                </td>
+                <td>
+                  <div class="ledger-identity">
+                    <strong>{{ row.channelName || row.channelCode }}</strong>
+                    <small v-if="row.channelName && row.channelName !== row.channelCode">{{ row.channelCode }}</small>
+                  </div>
+                </td>
+                <td>
+                  <span class="ledger-outcome" :data-tone="ledgerOutcomeTone(row)">{{ ledgerOutcomeLabel(row) }}</span>
+                </td>
+                <td>{{ row.failureStage || "-" }}</td>
+                <td>
+                  <span class="ledger-reason" :title="ledgerReason(row)">{{ ledgerReason(row) }}</span>
+                </td>
+                <td>{{ ledgerReuse(row) }}</td>
+                <td>{{ row.nodeId ? `#${row.nodeId}` : "-" }}</td>
+                <td>{{ ledgerElapsed(row) }}</td>
+              </tr>
+              <tr v-if="!play.ledger.rows.length">
+                <td colspan="9" class="ledger-empty">当前范围暂无可展示的点播记录</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="play.ledger.total > 0" class="ledger-pagination uvp-pagination-bar">
+          <a-pagination
+            :current="play.ledger.page"
+            :page-size="play.ledger.pageSize"
+            :total="play.ledger.total"
+            show-total
+            @change="changeLedgerPage"
+          />
+        </div>
+      </section>
     </div>
   </a-modal>
 </template>
@@ -224,6 +328,75 @@ function formatBytes(value: number) {
 .ledger-section h3 {
   margin: 0 0 9px;
   font-size: 14px;
+}
+.ledger-section h3 .ledger-count {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--uvp-text-tertiary);
+}
+.ledger-note {
+  margin: 0 0 9px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--uvp-text-tertiary);
+}
+.play-ledger-table {
+  min-width: 860px;
+}
+.ledger-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 110px;
+}
+.ledger-identity strong {
+  font-weight: 500;
+}
+.ledger-identity small {
+  font-size: 11px;
+  color: var(--uvp-text-tertiary);
+}
+.ledger-outcome {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--uvp-text-secondary);
+  white-space: nowrap;
+  background: var(--uvp-page-bg);
+  border-radius: 999px;
+}
+.ledger-outcome[data-tone="success"] {
+  color: var(--uvp-success);
+  background: color-mix(in srgb, var(--uvp-success) 12%, transparent);
+}
+.ledger-outcome[data-tone="danger"] {
+  color: var(--uvp-danger);
+  background: color-mix(in srgb, var(--uvp-danger) 12%, transparent);
+}
+.ledger-outcome[data-tone="warning"] {
+  color: var(--uvp-warning);
+  background: color-mix(in srgb, var(--uvp-warning) 12%, transparent);
+}
+.ledger-outcome[data-tone="info"] {
+  color: var(--uvp-brand);
+  background: color-mix(in srgb, var(--uvp-brand) 12%, transparent);
+}
+.ledger-reason {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.ledger-empty {
+  color: var(--uvp-text-tertiary);
+  text-align: center;
+}
+.ledger-pagination {
+  margin-top: 8px;
 }
 .ledger-scroll {
   overflow-x: auto;

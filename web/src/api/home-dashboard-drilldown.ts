@@ -49,11 +49,37 @@ export interface PlayHistoryPoint {
   rate: number | null;
 }
 
+export interface PlayLedgerRow {
+  lifecycleId: string;
+  deviceCode: string;
+  deviceName: string;
+  channelCode: string;
+  channelName: string;
+  outcome: string;
+  failureStage: string;
+  reasonCode: string;
+  reasonMessage: string;
+  reused: boolean;
+  nodeId: number;
+  streamId: string;
+  stale: boolean;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface PlayLedgerPage {
+  rows: PlayLedgerRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export interface PlayHistory extends DashboardHistoryBase {
   points: PlayHistoryPoint[];
   summary: { attempts: number; success: number; failure: number; started: number; staleStarted: number; rate: number | null };
   failureStages: Array<{ key: string; count: number; rate: number }>;
   reuse: Array<{ key: string; count: number; rate: number }>;
+  ledger: PlayLedgerPage;
 }
 
 export interface TrafficHistoryPoint {
@@ -87,6 +113,6 @@ export function getDashboardDrilldown(
   const endpoint = metric === "sip-rpm" || metric === "sip-today" ? "sip" : metric === "play-success-24h" ? "play" : "traffic";
   if (endpoint === "traffic" && range === "1h") return Promise.reject(new Error("媒体流量仅支持 24h、7d"));
   const params: Record<string, string | number> = { range };
-  if (endpoint === "traffic") Object.assign(params, { page, pageSize });
+  if (endpoint === "traffic" || endpoint === "play") Object.assign(params, { page, pageSize });
   return http.request<DashboardHistoryResponse>("get", baseUrlApi(`gb28181/home/drilldown/${endpoint}`), { params, signal });
 }

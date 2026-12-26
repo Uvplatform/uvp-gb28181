@@ -251,6 +251,7 @@
       :result="drilldown.result.value"
       @close="drilldown.close"
       @range="drilldown.setRange"
+      @page="drilldown.setPage"
       @retry="drilldown.reload"
     />
     <MediaRuntimeLedgerDialog

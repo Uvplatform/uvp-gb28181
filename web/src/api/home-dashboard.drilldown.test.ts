@@ -28,16 +28,21 @@ describe("home dashboard drilldown API", () => {
 
   it("maps play and paged traffic without offering traffic 1h", async () => {
     await getDashboardDrilldown("play-success-24h", "24h");
+    await getDashboardDrilldown("play-success-24h", "7d", undefined, 2, 50);
     await getDashboardDrilldown("media-traffic-today", "7d", undefined, 2, 50);
     expect(request).toHaveBeenNthCalledWith(1, "get", "/api/gb28181/home/drilldown/play", {
-      params: { range: "24h" },
+      params: { range: "24h", page: 1, pageSize: 20 },
       signal: undefined
     });
-    expect(request).toHaveBeenNthCalledWith(2, "get", "/api/gb28181/home/drilldown/traffic", {
+    expect(request).toHaveBeenNthCalledWith(2, "get", "/api/gb28181/home/drilldown/play", {
+      params: { range: "7d", page: 2, pageSize: 50 },
+      signal: undefined
+    });
+    expect(request).toHaveBeenNthCalledWith(3, "get", "/api/gb28181/home/drilldown/traffic", {
       params: { range: "7d", page: 2, pageSize: 50 },
       signal: undefined
     });
     await expect(getDashboardDrilldown("media-traffic-today", "1h")).rejects.toThrow("仅支持");
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(3);
   });
 });
