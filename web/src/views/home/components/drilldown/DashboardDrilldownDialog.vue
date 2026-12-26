@@ -33,8 +33,11 @@ const title = computed(
       "media-traffic-today": "媒体流量台账"
     })[props.metric ?? "sip-rpm"]
 );
+// 点播成功率下钻只展示台账表格，不渲染趋势图与结果分布（2026-12-26 老板要求去掉过度设计）。
 const chartSpec = computed(() =>
-  props.metric && props.result ? buildDashboardTrendSpec(props.metric, props.result.data) : null
+  props.metric && props.metric !== "play-success-24h" && props.result
+    ? buildDashboardTrendSpec(props.metric, props.result.data)
+    : null
 );
 const sip = computed(() => (props.metric?.startsWith("sip-") ? (props.result?.data as SIPHistory | undefined) : undefined));
 const play = computed(() => (props.metric === "play-success-24h" ? (props.result?.data as PlayHistory | undefined) : undefined));
@@ -48,9 +51,7 @@ const traffic = computed(() =>
 //    把范围写进句子,并明说「每个点是该时间桶」,两个口径就不会再混。
 const rangeLabel = computed(() => (props.range === "1h" ? "最近 1 小时" : props.range === "7d" ? "最近 7 天" : "最近 24 小时"));
 const coverageNotice = computed(() => {
-  if (play.value?.summary.staleStarted)
-    return `${formatNumber(play.value.summary.staleStarted)} 条点播记录超过最大超时仍未终态，成功率未将其计入分母。`;
-  if (props.result?.coverage !== "partial" || traffic.value) return "";
+  if (props.result?.coverage !== "partial" || traffic.value || play.value) return "";
   return "统计覆盖不完整，图中断点表示该时段数据未知。";
 });
 const chartStatus = computed(() => {
@@ -65,8 +66,6 @@ const chartStatus = computed(() => {
 const summary = computed(() => {
   if (sip.value)
     return `滚动窗口 ${formatNumber(sip.value.rollingRequests)} 次请求，今日 ${formatNumber(sip.value.todayRequests)} 次`;
-  if (play.value)
-    return `终态样本 ${formatNumber(play.value.summary.attempts)}，成功 ${formatNumber(play.value.summary.success)}，失败 ${formatNumber(play.value.summary.failure)}${play.value.summary.staleStarted ? `，超时未终态 ${formatNumber(play.value.summary.staleStarted)}` : ""}`;
   if (traffic.value)
     return `每个点是该时间桶的流量；${rangeLabel.value}合计：上行 ${formatBytes(traffic.value.summary.upstreamBytes)}，已结算下行 ${formatBytes(traffic.value.summary.downstreamBytes)}`;
   return "暂无下钻数据";
@@ -74,9 +73,6 @@ const summary = computed(() => {
 
 function formatNumber(value: number) {
   return value.toLocaleString("zh-CN");
-}
-function formatPercent(value: number | null) {
-  return value == null ? "--" : `${(value * 100).toFixed(1)}%`;
 }
 function formatBytes(value: number) {
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
@@ -154,6 +150,7 @@ function changeLedgerPage(nextPage: number) {
       </p>
       <p v-if="coverageNotice" class="drilldown-notice" role="status">{{ coverageNotice }}</p>
       <MediaVChart
+        v-if="!play"
         :class="{ 'traffic-chart': !!traffic }"
         title="趋势"
         :spec="chartSpec"
@@ -190,21 +187,6 @@ function changeLedgerPage(nextPage: number) {
               </tr>
             </tbody>
           </table>
-        </div>
-      </section>
-      <section v-else-if="play" class="ledger-section">
-        <h3>结果分布</h3>
-        <div class="summary-grid">
-          <span
-            ><small>成功率</small><strong>{{ formatPercent(play.summary.rate) }}</strong></span
-          ><span
-            ><small>进行中</small><strong>{{ formatNumber(play.summary.started) }}</strong></span
-          ><span v-if="play.summary.staleStarted"
-            ><small>超时未终态</small><strong>{{ formatNumber(play.summary.staleStarted) }}</strong></span
-          ><span v-for="row in play.failureStages" :key="row.key"
-            ><small>失败 · {{ row.key }}</small
-            ><strong>{{ formatNumber(row.count) }}</strong></span
-          >
         </div>
       </section>
       <section v-if="play" class="ledger-section play-ledger-section">
@@ -421,22 +403,6 @@ th {
 tbody tr:last-child td {
   border-bottom: 0;
 }
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 8px;
-}
-.summary-grid span {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px;
-  background: var(--uvp-page-bg);
-  border-radius: 8px;
-}
-.summary-grid small {
-  color: var(--uvp-text-tertiary);
-}
 
 @media (width <=600px) {
   .drilldown-dialog {
@@ -456,9 +422,6 @@ tbody tr:last-child td {
   .traffic-chart :deep(.media-vchart__canvas) {
     height: 300px;
     min-height: 300px;
-  }
-  .summary-grid {
-    grid-template-columns: 1fr 1fr;
   }
 }
 </style>

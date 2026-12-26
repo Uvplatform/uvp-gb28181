@@ -137,7 +137,7 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).not.toContain("device-1");
   });
 
-  it("explains stale point-play attempts instead of calling coverage complete", () => {
+  it("shows only the play ledger for point-play drilldown without chart or result distribution", () => {
     const wrapper = mount(DashboardDrilldownDialog, {
       props: {
         visible: true,
@@ -170,7 +170,11 @@ describe("DashboardDrilldownDialog", () => {
       },
       global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
     });
-    expect(wrapper.text()).toContain("1 条点播记录超过最大超时仍未终态");
+    expect(wrapper.find(".chart-stub").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("结果分布");
+    expect(wrapper.text()).not.toContain("趋势");
+    expect(wrapper.text()).not.toContain("统计覆盖不完整");
+    expect(wrapper.text()).toContain("超时未终态不计入分母");
   });
 
   it("renders the paged play ledger with outcome labels, names and explanation", async () => {
@@ -274,6 +278,8 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).toContain("invite");
     expect(wrapper.text()).toContain("timeout · INVITE 超时");
     expect(wrapper.text()).toContain("#7");
+    expect(wrapper.find(".chart-stub").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("结果分布");
     expect(wrapper.findAll(".play-ledger-table tbody tr")).toHaveLength(3);
     const tones = wrapper.findAll(".ledger-outcome").map(node => node.attributes("data-tone"));
     expect(tones).toEqual(["success", "danger", "warning"]);
