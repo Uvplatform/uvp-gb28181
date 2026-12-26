@@ -175,7 +175,9 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).not.toContain("结果分布");
     expect(wrapper.text()).not.toContain("趋势");
     expect(wrapper.text()).not.toContain("统计覆盖不完整");
-    expect(wrapper.text()).toContain("超时未终态不计入分母");
+    // 不再展示台账标题与口径说明行
+    expect(wrapper.text()).not.toContain("列出最近 24 小时");
+    expect(wrapper.text()).not.toContain("共 0 条");
     // 空台账时在表格内展示空提示，分页条照常渲染
     expect(wrapper.get(".ledger-empty").text()).toContain("暂无点播记录");
     expect(wrapper.find(".pagination-stub").exists()).toBe(true);
@@ -271,9 +273,7 @@ describe("DashboardDrilldownDialog", () => {
       },
       global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
     });
-    expect(wrapper.text()).toContain("点播台账");
-    expect(wrapper.text()).toContain("共 3 条");
-    expect(wrapper.text()).toContain("含进行中、超时未终态");
+    expect(wrapper.text()).not.toContain("列出最近 24 小时");
     expect(wrapper.text()).toContain("南门设备");
     expect(wrapper.text()).toContain("南门通道");
     expect(wrapper.text()).toContain("成功");

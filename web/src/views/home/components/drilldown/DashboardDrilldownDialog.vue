@@ -191,13 +191,6 @@ function changeLedgerPage(nextPage: number) {
         </div>
       </section>
       <section v-if="play" class="ledger-section play-ledger-section">
-        <h3>
-          点播台账<span class="ledger-count">共 {{ formatNumber(play.ledger.total) }} 条</span
-          ><span v-if="loading" class="ledger-count">加载中…</span>
-        </h3>
-        <p class="ledger-note">
-          列出最近 24 小时全部点播记录（含进行中、超时未终态）；成功率只按已有终态的成功与失败计算，进行中与超时未终态不计入分母。
-        </p>
         <div class="ledger-scroll">
           <table class="play-ledger-table">
             <thead>
@@ -248,6 +241,7 @@ function changeLedgerPage(nextPage: number) {
           </table>
         </div>
         <div class="ledger-pagination uvp-pagination-bar">
+          <span v-if="loading" class="ledger-loading">加载中…</span>
           <a-pagination
             :current="play.ledger.page"
             :page-size="play.ledger.pageSize"
@@ -314,18 +308,6 @@ function changeLedgerPage(nextPage: number) {
   margin: 0 0 9px;
   font-size: 14px;
 }
-.ledger-section h3 .ledger-count {
-  margin-left: 8px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--uvp-text-tertiary);
-}
-.ledger-note {
-  margin: 0 0 9px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--uvp-text-tertiary);
-}
 .play-ledger-table {
   min-width: 860px;
 }
@@ -386,6 +368,11 @@ function changeLedgerPage(nextPage: number) {
   display: flex;
   justify-content: flex-end;
   margin-top: 8px;
+}
+.ledger-loading {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
 }
 .ledger-scroll {
   overflow-x: auto;
