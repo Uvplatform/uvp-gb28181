@@ -108,6 +108,10 @@ function ledgerReuse(row: PlayLedgerRow) {
   if (row.outcome !== "success" && row.outcome !== "failure") return "-";
   return row.reused ? "是" : "否";
 }
+function ledgerNode(row: PlayLedgerRow) {
+  if (!row.nodeId) return "-";
+  return row.nodeName?.trim() || `节点 #${row.nodeId}`;
+}
 function ledgerElapsed(row: PlayLedgerRow) {
   if (!row.finishedAt) return "-";
   const started = new Date(row.startedAt).getTime();
@@ -238,7 +242,7 @@ function changeLedgerPageSize(nextPageSize: number) {
                   <span class="ledger-reason" :title="ledgerReason(row)">{{ ledgerReason(row) }}</span>
                 </td>
                 <td>{{ ledgerReuse(row) }}</td>
-                <td>{{ row.nodeId ? `#${row.nodeId}` : "-" }}</td>
+                <td>{{ ledgerNode(row) }}</td>
                 <td>{{ ledgerElapsed(row) }}</td>
               </tr>
               <tr v-if="!play.ledger.rows.length">

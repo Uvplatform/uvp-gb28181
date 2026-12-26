@@ -45,6 +45,7 @@ type PlayLedgerRow struct {
 	ReasonMessage string     `json:"reasonMessage"`
 	Reused        bool       `json:"reused"`
 	NodeID        int64      `json:"nodeId"`
+	NodeName      string     `json:"nodeName"`
 	StreamID      string     `json:"streamId"`
 	Stale         bool       `json:"stale"`
 	StartedAt     time.Time  `json:"startedAt"`
@@ -103,6 +104,7 @@ func (store *PlayAttemptStore) HistoryScoped(ctx context.Context, window History
 		ReasonMessage string
 		Reused        bool
 		NodeID        int64
+		NodeName      string
 		StreamID      string
 		StartedAt     time.Time
 		FinishedAt    *time.Time
@@ -112,12 +114,14 @@ func (store *PlayAttemptStore) HistoryScoped(ctx context.Context, window History
 		Table("gb_play_attempt AS attempt").
 		Joins("JOIN gb_device ON gb_device.device_id = attempt.device_code AND gb_device.deleted_at IS NULL").
 		Joins("LEFT JOIN gb_channel ON gb_channel.device_id = attempt.device_code AND gb_channel.channel_id = attempt.channel_code").
+		// 节点名称来自 meta_node（节点被删时为 NULL，前端回退显示节点编号）
+		Joins("LEFT JOIN meta_node ON meta_node.id = attempt.node_id").
 		Select(`attempt.id, attempt.correlation_id, attempt.device_code,
 			COALESCE(NULLIF(gb_device.alias, ''), NULLIF(gb_device.name, ''), attempt.device_code) AS device_name,
 			attempt.channel_code,
 			COALESCE(NULLIF(gb_channel.alias, ''), NULLIF(gb_channel.name, ''), attempt.channel_code) AS channel_name,
 			attempt.outcome, attempt.failure_stage, attempt.reason_code, attempt.reason_message,
-			attempt.reused, attempt.node_id, attempt.stream_id, attempt.started_at, attempt.finished_at`).
+			attempt.reused, attempt.node_id, COALESCE(meta_node.name, '') AS node_name, attempt.stream_id, attempt.started_at, attempt.finished_at`).
 		Where("attempt.started_at >= ? AND attempt.started_at <= ?", window.From, window.To)
 	if scope != nil {
 		dbQuery = scope(dbQuery)
@@ -137,7 +141,7 @@ func (store *PlayAttemptStore) HistoryScoped(ctx context.Context, window History
 			LifecycleID: row.CorrelationID, DeviceCode: row.DeviceCode, DeviceName: row.DeviceName,
 			ChannelCode: row.ChannelCode, ChannelName: row.ChannelName, Outcome: row.Outcome,
 			FailureStage: row.FailureStage, ReasonCode: row.ReasonCode, ReasonMessage: row.ReasonMessage,
-			Reused: row.Reused, NodeID: row.NodeID, StreamID: row.StreamID, Stale: stale,
+			Reused: row.Reused, NodeID: row.NodeID, NodeName: row.NodeName, StreamID: row.StreamID, Stale: stale,
 			StartedAt: row.StartedAt, FinishedAt: row.FinishedAt,
 		})
 		start := bucketStart(row.StartedAt, window)

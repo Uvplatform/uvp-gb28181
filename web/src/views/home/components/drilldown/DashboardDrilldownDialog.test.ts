@@ -240,6 +240,7 @@ describe("DashboardDrilldownDialog", () => {
                   reasonMessage: "",
                   reused: true,
                   nodeId: 7,
+                  nodeName: "zlm-bj",
                   streamId: "stream-1",
                   stale: false,
                   startedAt: "2026-09-05T09:00:00+08:00",
@@ -294,7 +295,8 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).toContain("超时未终态");
     expect(wrapper.text()).toContain("invite");
     expect(wrapper.text()).toContain("timeout · INVITE 超时");
-    expect(wrapper.text()).toContain("#7");
+    expect(wrapper.text()).toContain("zlm-bj");
+    expect(wrapper.text()).not.toContain("#7");
     expect(wrapper.find(".chart-stub").exists()).toBe(false);
     expect(wrapper.find(".drilldown-ranges").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("结果分布");

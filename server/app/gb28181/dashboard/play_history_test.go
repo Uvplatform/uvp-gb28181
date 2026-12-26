@@ -10,12 +10,18 @@ import (
 	"gorm.io/gorm"
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	zlmrepo "uvplatform.com/uvp-gb28181/app/gb28181/zlm/repo"
 )
+
+func migratePlayHistoryTestSchema(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbPlayAttempt{}, &zlmrepo.MetaNode{}))
+}
 
 func TestPlayHistoryUsesTerminalDenominatorAndVisibilityScope(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbPlayAttempt{}))
+	migratePlayHistoryTestSchema(t, db)
 	location := time.UTC
 	now := time.Date(2026, 9, 4, 10, 3, 0, 0, location)
 	require.NoError(t, db.Create(&[]gbmodels.GbDevice{
@@ -50,7 +56,7 @@ func TestPlayHistoryUsesTerminalDenominatorAndVisibilityScope(t *testing.T) {
 func TestPlayHistoryDoesNotInventRateWithoutTerminalAttempts(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbPlayAttempt{}))
+	migratePlayHistoryTestSchema(t, db)
 	now := time.Date(2026, 9, 4, 10, 3, 0, 0, time.UTC)
 	require.NoError(t, db.Create(&gbmodels.GbDevice{DeviceID: "visible", OwnerDeptID: 10}).Error)
 	require.NoError(t, db.Create(&gbmodels.GbPlayAttempt{CorrelationID: "pending", DeviceCode: "visible", Outcome: PlayOutcomeStarted, StartedAt: now.Add(-time.Minute)}).Error)
@@ -66,7 +72,7 @@ func TestPlayHistoryDoesNotInventRateWithoutTerminalAttempts(t *testing.T) {
 func TestPlayHistoryMarksStaleStartedAttemptAsPartial(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbPlayAttempt{}))
+	migratePlayHistoryTestSchema(t, db)
 	now := time.Date(2026, 9, 4, 10, 3, 0, 0, time.UTC)
 	require.NoError(t, db.Create(&gbmodels.GbDevice{DeviceID: "visible", OwnerDeptID: 10}).Error)
 	require.NoError(t, db.Create(&gbmodels.GbPlayAttempt{CorrelationID: "stale", DeviceCode: "visible", Outcome: PlayOutcomeStarted, StartedAt: now.Add(-10 * time.Minute)}).Error)
@@ -84,7 +90,7 @@ func TestPlayHistoryMarksStaleStartedAttemptAsPartial(t *testing.T) {
 func TestPlayHistoryLedgerPaginatesNewestFirstWithNamesAndScope(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbPlayAttempt{}))
+	migratePlayHistoryTestSchema(t, db)
 	now := time.Date(2026, 9, 4, 10, 3, 0, 0, time.UTC)
 	require.NoError(t, db.Create(&[]gbmodels.GbDevice{
 		{DeviceID: "dev-1", Name: "设备原始名", Alias: "南门设备", OwnerDeptID: 10},
@@ -94,6 +100,7 @@ func TestPlayHistoryLedgerPaginatesNewestFirstWithNamesAndScope(t *testing.T) {
 		{DeviceID: "dev-1", ChannelID: "ch-1", Name: "通道原始名", Alias: "南门通道"},
 		{DeviceID: "dev-1", ChannelID: "ch-2", Name: "车库通道"},
 	}).Error)
+	require.NoError(t, db.Create(&zlmrepo.MetaNode{ID: 7, Name: "zlm-bj", MediaServerUUID: "uuid-7"}).Error)
 	finished := now.Add(-30 * time.Second)
 	require.NoError(t, db.Create(&[]gbmodels.GbPlayAttempt{
 		{CorrelationID: "old", DeviceCode: "dev-1", ChannelCode: "ch-1", Outcome: PlayOutcomeFailure, FailureStage: "invite", ReasonCode: "timeout", ReasonMessage: "INVITE 超时", StartedAt: now.Add(-8 * time.Minute), FinishedAt: &finished},
@@ -121,6 +128,9 @@ func TestPlayHistoryLedgerPaginatesNewestFirstWithNamesAndScope(t *testing.T) {
 	require.Equal(t, PlayOutcomeSuccess, first.Ledger.Rows[1].Outcome)
 	require.True(t, first.Ledger.Rows[1].Reused)
 	require.EqualValues(t, 7, first.Ledger.Rows[1].NodeID)
+	require.Equal(t, "zlm-bj", first.Ledger.Rows[1].NodeName)
+	require.EqualValues(t, 0, first.Ledger.Rows[0].NodeID)
+	require.Equal(t, "", first.Ledger.Rows[0].NodeName)
 	require.Equal(t, "stream-1", first.Ledger.Rows[1].StreamID)
 	require.Equal(t, "车库通道", first.Ledger.Rows[1].ChannelName)
 	require.False(t, first.Ledger.Rows[1].Stale)

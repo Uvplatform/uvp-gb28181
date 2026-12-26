@@ -61,6 +61,7 @@ export interface PlayLedgerRow {
   reasonMessage: string;
   reused: boolean;
   nodeId: number;
+  nodeName: string;
   streamId: string;
   stale: boolean;
   startedAt: string;
