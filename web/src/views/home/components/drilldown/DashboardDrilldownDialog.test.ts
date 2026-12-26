@@ -297,6 +297,7 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).toContain("timeout · INVITE 超时");
     expect(wrapper.text()).toContain("zlm-bj");
     expect(wrapper.text()).not.toContain("#7");
+    expect(wrapper.text()).not.toContain("节点 #");
     expect(wrapper.find(".chart-stub").exists()).toBe(false);
     expect(wrapper.find(".drilldown-ranges").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("结果分布");

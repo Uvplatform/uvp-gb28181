@@ -109,8 +109,8 @@ function ledgerReuse(row: PlayLedgerRow) {
   return row.reused ? "是" : "否";
 }
 function ledgerNode(row: PlayLedgerRow) {
-  if (!row.nodeId) return "-";
-  return row.nodeName?.trim() || `节点 #${row.nodeId}`;
+  // 节点列只展示节点名称；节点缺失或名称取不到时显示 -，不回退节点编号
+  return row.nodeName?.trim() || "-";
 }
 function ledgerElapsed(row: PlayLedgerRow) {
   if (!row.finishedAt) return "-";
