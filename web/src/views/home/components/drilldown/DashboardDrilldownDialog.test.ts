@@ -171,10 +171,14 @@ describe("DashboardDrilldownDialog", () => {
       global: { stubs: { "a-modal": AModal, "a-pagination": APagination } }
     });
     expect(wrapper.find(".chart-stub").exists()).toBe(false);
+    expect(wrapper.find(".drilldown-ranges").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("结果分布");
     expect(wrapper.text()).not.toContain("趋势");
     expect(wrapper.text()).not.toContain("统计覆盖不完整");
     expect(wrapper.text()).toContain("超时未终态不计入分母");
+    // 空台账时在表格内展示空提示，分页条照常渲染
+    expect(wrapper.get(".ledger-empty").text()).toContain("暂无点播记录");
+    expect(wrapper.find(".pagination-stub").exists()).toBe(true);
   });
 
   it("renders the paged play ledger with outcome labels, names and explanation", async () => {
@@ -279,8 +283,10 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).toContain("timeout · INVITE 超时");
     expect(wrapper.text()).toContain("#7");
     expect(wrapper.find(".chart-stub").exists()).toBe(false);
+    expect(wrapper.find(".drilldown-ranges").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("结果分布");
     expect(wrapper.findAll(".play-ledger-table tbody tr")).toHaveLength(3);
+    expect(wrapper.find(".ledger-empty").exists()).toBe(false);
     const tones = wrapper.findAll(".ledger-outcome").map(node => node.attributes("data-tone"));
     expect(tones).toEqual(["success", "danger", "warning"]);
     await wrapper.get(".pagination-stub").trigger("click");

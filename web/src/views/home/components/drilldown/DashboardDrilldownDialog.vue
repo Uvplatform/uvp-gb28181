@@ -131,8 +131,9 @@ function changeLedgerPage(nextPage: number) {
     @cancel="emit('close')"
   >
     <div class="drilldown-dialog" :aria-busy="loading">
-      <div class="drilldown-toolbar">
-        <div class="drilldown-ranges" aria-label="时间范围">
+      <!-- 点播台账固定看最近 24 小时（与卡片口径一致），不展示时间范围切换 -->
+      <div v-if="!play || error" class="drilldown-toolbar">
+        <div v-if="!play" class="drilldown-ranges" aria-label="时间范围">
           <button
             v-for="item in ranges"
             :key="item"
@@ -195,7 +196,7 @@ function changeLedgerPage(nextPage: number) {
           ><span v-if="loading" class="ledger-count">加载中…</span>
         </h3>
         <p class="ledger-note">
-          列出所选时间范围内全部点播记录（含进行中、超时未终态）；成功率只按已有终态的成功与失败计算，进行中与超时未终态不计入分母。
+          列出最近 24 小时全部点播记录（含进行中、超时未终态）；成功率只按已有终态的成功与失败计算，进行中与超时未终态不计入分母。
         </p>
         <div class="ledger-scroll">
           <table class="play-ledger-table">
@@ -239,12 +240,14 @@ function changeLedgerPage(nextPage: number) {
                 <td>{{ ledgerElapsed(row) }}</td>
               </tr>
               <tr v-if="!play.ledger.rows.length">
-                <td colspan="9" class="ledger-empty">当前范围暂无可展示的点播记录</td>
+                <td colspan="9" class="ledger-empty">
+                  <span>{{ loading ? "正在加载点播台账" : "暂无点播记录" }}</span>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div v-if="play.ledger.total > 0" class="ledger-pagination uvp-pagination-bar">
+        <div class="ledger-pagination uvp-pagination-bar">
           <a-pagination
             :current="play.ledger.page"
             :page-size="play.ledger.pageSize"
@@ -374,10 +377,14 @@ function changeLedgerPage(nextPage: number) {
   white-space: nowrap;
 }
 .ledger-empty {
+  height: 96px;
+  vertical-align: middle;
   color: var(--uvp-text-tertiary);
   text-align: center;
 }
 .ledger-pagination {
+  display: flex;
+  justify-content: flex-end;
   margin-top: 8px;
 }
 .ledger-scroll {
