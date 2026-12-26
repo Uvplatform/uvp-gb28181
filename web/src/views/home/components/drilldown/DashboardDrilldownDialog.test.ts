@@ -179,6 +179,7 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).not.toContain("列出最近 24 小时");
     expect(wrapper.text()).not.toContain("共 0 条");
     // 空台账时在表格内展示空提示，分页条照常渲染
+    expect(wrapper.get(".drilldown-dialog").classes()).toContain("drilldown-dialog--ledger");
     expect(wrapper.get(".ledger-empty").text()).toContain("暂无点播记录");
     expect(wrapper.find(".pagination-stub").exists()).toBe(true);
   });

@@ -130,7 +130,7 @@ function changeLedgerPage(nextPage: number) {
     unmount-on-close
     @cancel="emit('close')"
   >
-    <div class="drilldown-dialog" :aria-busy="loading">
+    <div class="drilldown-dialog" :class="{ 'drilldown-dialog--ledger': !!play }" :aria-busy="loading">
       <!-- 点播台账固定看最近 24 小时（与卡片口径一致），不展示时间范围切换 -->
       <div v-if="!play || error" class="drilldown-toolbar">
         <div v-if="!play" class="drilldown-ranges" aria-label="时间范围">
@@ -262,6 +262,13 @@ function changeLedgerPage(nextPage: number) {
   max-height: min(76vh, 760px);
   overflow-y: auto;
   color: var(--uvp-text-primary);
+}
+
+/* 点播台账弹窗只有表格：高度随内容，外层不再挂滚动容器，
+   否则内容略超 max-height 就会平白出现一条垂直滚动条 */
+.drilldown-dialog--ledger {
+  max-height: none;
+  overflow-y: visible;
 }
 .drilldown-toolbar {
   display: flex;
@@ -401,6 +408,9 @@ tbody tr:last-child td {
 @media (width <=600px) {
   .drilldown-dialog {
     max-height: 80vh;
+  }
+  .drilldown-dialog--ledger {
+    max-height: none;
   }
   .drilldown-toolbar {
     flex-direction: column;
