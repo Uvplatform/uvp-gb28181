@@ -1,13 +1,9 @@
 name: CI
 
+# 手动触发，避免 push/PR 自动消耗 Actions 算力触发风控
 on:
-  push:
-    branches:
-      - develop
-  pull_request:
-    branches:
-      - develop
-      - main
+  workflow_dispatch:
+
 permissions:
   contents: read
 
