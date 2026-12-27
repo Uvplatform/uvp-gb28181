@@ -33,7 +33,11 @@ type seedAPI struct {
 }
 
 type seedMenu struct {
-	ID int `json:"id"`
+	ID    int    `json:"id"`
+	Path  string `json:"path"`
+	Type  int    `json:"type"`
+	Title string `json:"title"`
+	Hide  int    `json:"hide"`
 }
 
 type seedMenuAPI struct {
@@ -129,4 +133,21 @@ func TestSeedsMenuApiReferencesAreResolvable(t *testing.T) {
 	require.Empty(t, danglingAPI, "sys_menu_api 引用了不存在的 api_id（悬空挂载）: %v", danglingAPI)
 	require.Empty(t, danglingMenu, "sys_menu_api 引用了不存在的 menu_id（悬空挂载）: %v", danglingMenu)
 	require.Empty(t, duplicated, "sys_menu_api 出现重复挂载: %v", duplicated)
+}
+
+// 新装默认隐藏「系统管理 → 代码生成」菜单：它是开发脚手架，交付给客户的环境
+// 不应在主菜单里出现（需要时由管理员在菜单管理里手动打开）。
+// 这里钉住 seeds 真源（新装库的唯一来源）里的隐藏位，防止被误改回显示。
+func TestSeedsCodegenMenuHiddenByDefault(t *testing.T) {
+	menus := readSeedJSONL[seedMenu](t, "sys_menu.jsonl")
+	var codegen *seedMenu
+	for i := range menus {
+		if menus[i].Path == "/system/codegen" {
+			codegen = &menus[i]
+			break
+		}
+	}
+	require.NotNil(t, codegen, "seeds 里找不到 /system/codegen 菜单")
+	require.Equal(t, 2, codegen.Type, "代码生成应为菜单（type=2），当前 id=%d", codegen.ID)
+	require.Equal(t, 1, codegen.Hide, "新装默认应隐藏代码生成菜单（hide=1），当前 hide=%d", codegen.Hide)
 }
