@@ -171,6 +171,9 @@ func (r *GormRepo) ApplyReconcileUnit(ctx context.Context, candidate ReconcileCa
 			}
 			result.Discovered++
 			if created {
+				if err := r.indexStorage(tx, file, now); err != nil {
+					return err
+				}
 				result.Inserted++
 			}
 			if updated {
@@ -180,6 +183,9 @@ func (r *GormRepo) ApplyReconcileUnit(ctx context.Context, candidate ReconcileCa
 
 		var existing []models.GbRecordingFile
 		query := tx.Where("node_id = ? AND vhost = ? AND app = ? AND stream = ? AND record_date = ?", candidate.NodeID, candidate.VHost, candidate.App, candidate.Stream, recordDate)
+		if r.storage != nil {
+			query = query.Where("NOT EXISTS (SELECT 1 FROM gb_storage_job sj WHERE sj.file_id=gb_recording_file.id AND sj.released=1)")
+		}
 		if err := query.Find(&existing).Error; err != nil {
 			return err
 		}

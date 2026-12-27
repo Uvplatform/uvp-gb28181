@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
+	gbcontrollers "uvplatform.com/uvp-gb28181/app/gb28181/controllers"
 	"uvplatform.com/uvp-gb28181/app/gb28181/device"
 	"uvplatform.com/uvp-gb28181/app/gb28181/devicecleanup"
 	gbhandler "uvplatform.com/uvp-gb28181/app/gb28181/handler"
@@ -598,6 +599,9 @@ func stopRecordingSnapshot(ctx context.Context, r sipShutdownSnapshot) error {
 	gbroutes.SetRecordingPlanStreamObserver(nil)
 	executors.SetRecordingPlanRuntime(nil)
 	gbroutes.SetRecordingPlanSourceLeaseChecker(nil)
+	if r.recordingCatalogService != nil {
+		stopErr = errors.Join(stopErr, r.recordingCatalogService.StopStorage())
+	}
 	if r.recordingCatalogCleanup != nil {
 		stopErr = errors.Join(stopErr, shutdownComponentError("recording.catalog_cleanup", r.recordingCatalogCleanup.Stop()))
 	}
@@ -703,6 +707,7 @@ func clearSIPShutdownGlobals() {
 	streamProbeWorkerCancel = nil
 	captureSweepCancel = nil
 	recordingSvc, recordingRepo = nil, nil
+	gbcontrollers.SetStorage(nil)
 	recordingReconciler, recordingCatalogScheduler, recordingCatalogCleanup, recordingCatalogService = nil, nil, nil, nil
 	recordingPlanEngine, recordingPlanLeases = nil, nil
 	talkSvc, talkRepo, talkCleanupWorker = nil, nil, nil

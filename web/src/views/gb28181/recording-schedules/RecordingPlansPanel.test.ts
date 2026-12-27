@@ -16,6 +16,10 @@ const modal = vi.hoisted(() => ({ warning: vi.fn() }));
 const messages = vi.hoisted(() => ({ success: vi.fn() }));
 const permissions = vi.hoisted(() => ({ hasPermission: vi.fn() }));
 vi.mock("@/api/gb28181-recording-plan", () => api);
+vi.mock("../storage/api", async importOriginal => {
+  const actual = await importOriginal<typeof import("../storage/api")>();
+  return { ...actual, overview: vi.fn(async () => actual.emptyOverview()) };
+});
 vi.mock("@arco-design/web-vue", () => ({ Modal: modal, Message: messages }));
 vi.mock("@/hooks/usePermission", () => permissions);
 vi.mock("../useDeviceStatusDict", () => ({ useDeviceStatusLabel: () => () => "在线" }));

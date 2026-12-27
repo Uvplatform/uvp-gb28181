@@ -422,6 +422,9 @@ func needsBaselineTableUpgrade(name string, probe schemaProbe) (bool, error) {
 }
 
 func needsBaselineUpgrade(name string, probe schemaProbe) (bool, error) {
+	if strings.HasPrefix(name, "2026-12-27-storage-center") {
+		return true, nil
+	}
 	// 菜单补全必须在空版本表的快照库上执行，不能因 API 已注册而跳过角色授权。
 	switch name {
 	case "2026-12-22-recording-plan-retired-channels.sql", "2026-12-22-recording-plan-retired-channels-postgresql.sql",

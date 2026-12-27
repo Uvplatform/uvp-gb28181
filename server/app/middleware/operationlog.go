@@ -68,6 +68,10 @@ func OperationLogMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		if c.Request.URL.Path == "/api/gb28181/storage/pools" || c.Request.URL.Path == "/api/gb28181/storage/test" {
+			MarkSensitiveOperation(c, map[string]any{"resource": "storage_pool", "operation": c.Request.URL.Path})
+			c.Header("Cache-Control", "no-store")
+		}
 		// The full quick-access link contains a bearer token inside its fragment.
 		// Mark before authentication/authorization can reject the request.
 		if c.Request.URL.Path == "/api/gb28181/cascade/quick-access/resolve" {
@@ -389,6 +393,7 @@ func getOperationModule(c *gin.Context) string {
 		{"/gb28181/device", "GB28181设备管理"},
 		{"/gb28181/playback-schemes", "GB28181多屏播放"},
 		{"/gb28181/play", "GB28181实时点播"},
+		{"/gb28181/storage", "存储管理"},
 		{"/gb28181/cloud-recordings", "GB28181云端录像"},
 		{"/gb28181/alarms", "GB28181告警管理"},
 		{"/gb28181/cascade", "GB28181级联管理"},

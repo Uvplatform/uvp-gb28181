@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/securestore"
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalog"
 	"uvplatform.com/uvp-gb28181/app/gb28181/civilcode"
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
@@ -1834,6 +1835,12 @@ func setupRecordingRuntime(cfg gbconfig.Config) {
 		return
 	}
 	repo := gbrecording.NewGormRepo(app.DB())
+	cipher, keyErr := securestore.LoadOrCreateCipher("UVP_STORAGE_KEY", filepath.Join(app.BasePath, "data", "secrets", "storage.key"), "v1")
+	if keyErr != nil {
+		app.ZapLog.Error("对象存储凭据密钥加载失败", zap.String("event", "gb28181.storage.credential_key_load_failed"), zap.Error(keyErr))
+	}
+	storage := gbrecording.NewStorage(app.DB(), cipher)
+	repo.SetStorage(storage)
 	recordingRepo = repo
 	recordingSvc = gbrecording.NewService(repo, zlmLocationMap, zlmRegistry,
 		func(n *node.Node) gbrecording.RecorderClient { return gbzlm.NewClientForNode(n) })
@@ -1904,7 +1911,7 @@ func setupRecordingRuntime(cfg gbconfig.Config) {
 		app.ZapLog.Info("GB28181 云端录像 capability signer 已装配", zap.String("event", "gb28181.lifecycle.recording_signer_assembled"), zap.String("key_source", keySource))
 	}
 	catalogService := gbrecording.NewCatalogService(gbrecording.CatalogServiceConfig{
-		Repo: repo, Nodes: zlmRegistry, Scheduler: recordingCatalogScheduler, Signer: capabilitySigner,
+		Storage: storage, Repo: repo, Nodes: zlmRegistry, Scheduler: recordingCatalogScheduler, Signer: capabilitySigner,
 		ResolveAccess: func(ctx context.Context, userID uint) (gbrecording.CatalogAccess, error) {
 			access, err := datascope.ResolveOwnerDeptAccessByUserID(ctx, app.DB(), userID)
 			if errors.Is(err, datascope.ErrOwnerDeptAccessDenied) {
@@ -1930,6 +1937,8 @@ func setupRecordingRuntime(cfg gbconfig.Config) {
 		},
 	})
 	recordingCatalogService = catalogService
+	storage.Start(catalogService)
+	gbcontrollers.SetStorage(storage)
 	if cfg.Recording.CatalogCleanupIntervalSec > 0 {
 		cleanupInterval := time.Duration(cfg.Recording.CatalogCleanupIntervalSec) * time.Second
 		recordingCatalogCleanup = gbrecording.NewCatalogCleanupScheduler(catalogService, cleanupInterval)

@@ -13,6 +13,15 @@ export interface RecordingNode {
 }
 
 export interface RecordingFile {
+  storage?: {
+    policy: string;
+    original: boolean;
+    local: boolean;
+    remote: boolean;
+    state: string;
+    localDays: number;
+    remoteDays: number;
+  };
   id: string;
   fileKey: string;
   channelId: string;

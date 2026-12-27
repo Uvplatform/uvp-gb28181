@@ -14,10 +14,12 @@ import (
 var ErrChannelNotFound = errors.New("通道不存在")
 
 type GormRepo struct {
-	db  *gorm.DB
-	now func() time.Time
+	storage *Storage
+	db      *gorm.DB
+	now     func() time.Time
 }
 
+func (r *GormRepo) SetStorage(s *Storage) { r.storage = s }
 func NewGormRepo(db *gorm.DB) *GormRepo {
 	return &GormRepo{db: db, now: time.Now}
 }

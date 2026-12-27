@@ -99,9 +99,19 @@
                   ><span class="schedule-time"><Clock3 :size="14" />{{ record.timeSummary }}</span></template
                 >
               </a-table-column>
+              <a-table-column v-if="canStore" title="存储策略 / 切片" :width="188">
+                <template #cell="{ record }">
+                  <a-link @click="editStorage(record.id)">{{ storageLabel(record.id) }}</a-link>
+                </template>
+              </a-table-column>
               <a-table-column title="保存天数" :width="120" align="center">
                 <template #cell="{ record }">
-                  <span class="retention-days-cell">{{
+                  <span
+                    v-if="canStore && storageData.plans.some(p => p.id === Number(record.id) && p.policy)"
+                    class="retention-days-cell"
+                    >按存储策略</span
+                  >
+                  <span v-else class="retention-days-cell">{{
                     record.retentionDays > 0 ? `${record.retentionDays} 天` : "跟随默认"
                   }}</span>
                 </template>
@@ -341,6 +351,7 @@
     </div>
   </div>
 
+  <StorageEditor v-if="canStore" ref="storageEditor" :data="storageData" @saved="loadStorage" />
   <RecordingScheduleDrawer
     v-model:visible="detailVisible"
     mode="detail"
@@ -416,6 +427,8 @@ import {
   type RecordingPlanInput,
   type RecordingPlanPeriod
 } from "@/api/gb28181-recording-plan";
+import StorageEditor from "../storage/StorageEditor.vue";
+import { emptyOverview, overview } from "../storage/api";
 import RecordingScheduleDrawer from "./components/RecordingScheduleDrawer.vue";
 import RecordingScheduleEditorDialog from "./components/RecordingScheduleEditorDialog.vue";
 import ChannelAssignmentDialog from "./components/ChannelAssignmentDialog.vue";
@@ -455,6 +468,28 @@ const recordingContextNodeId = computed(() => {
 });
 const canView = computed(() => hasPermission("gb28181:recording-plan:view"));
 const canMaintain = computed(() => hasPermission("gb28181:recording-plan:maintain"));
+const canStore = computed(() => hasPermission("gb28181:storage:manage") && canMaintain.value);
+const storageData = ref(emptyOverview());
+const storageEditor = ref<InstanceType<typeof StorageEditor>>();
+async function loadStorage() {
+  if (!canStore.value) return;
+  try {
+    storageData.value = await overview();
+  } catch {
+    storageData.value = emptyOverview();
+  }
+}
+function storageLabel(id: string) {
+  const plan = storageData.value.plans.find(p => p.id === Number(id));
+  if (!plan) return "未加载";
+  const name = storageData.value.policies.find(p => p.id === plan.policy)?.name ?? "原保留规则";
+  return plan.slice ? name + " · " + plan.slice + " 分钟" : name;
+}
+async function editStorage(id: string) {
+  await loadStorage();
+  const plan = storageData.value.plans.find(p => p.id === Number(id));
+  if (plan) storageEditor.value?.editPlan(plan);
+}
 const canAssign = computed(() => hasPermission("gb28181:recording-plan:assign"));
 const dayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 const plans = ref<RecordingSchedule[]>([]);
@@ -494,12 +529,12 @@ const executionPageState = reactive({ current: 1, pageSize: 10 });
    一个 `overflow-y: hidden` 的内容块 —— 表头不冻结、行数超出时最后几行直接被裁掉
    （2026-10-22 实机：10 行数据只显示 9 行半，且没有任何纵向滚动条）。
    基准写法同 `system/login-log`：空表不设 `y`（避免空白撑满一屏），有行才设。
-   ⛔ `minWidth` 必须等于各列 `width` 之和（计划表 226+132+220+120+126+110+172+280=1386，
+   ⛔ `minWidth` 必须等于各列 `width` 之和（计划表 226+132+220+120+126+110+172+280=1386，显示存储列时另加 188，
    执行表 218+200+104+104+144+150+152+86=1158）：小于列宽和时 Arco 会把列**等比压缩**
    到容器宽度，操作列被压窄 ⇒ 内容溢出 ⇒ 底部常年挂一条只能拖十几像素的横向滚动条。 */
 const planTableScroll = computed(() => ({
   x: "100%",
-  minWidth: 1386,
+  minWidth: 1574 - (canStore.value ? 0 : 188),
   ...(plans.value.length ? { y: "100%" } : {})
 }));
 const executionTableScroll = computed(() => ({
@@ -717,6 +752,7 @@ async function loadPlans() {
     });
     if (requestGeneration !== generation || !props.active) return;
     plans.value = response.data.list.map(toSchedule);
+    void loadStorage();
     planTotal.value = response.data.total;
   } finally {
     if (requestGeneration === generation) plansLoading.value = false;

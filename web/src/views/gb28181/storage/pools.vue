@@ -1,0 +1,4 @@
+<script setup lang="ts">
+import StorageCenter from "./StorageCenter.vue";
+</script>
+<template><StorageCenter page="pools" /></template>

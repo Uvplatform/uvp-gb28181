@@ -407,7 +407,14 @@ func (s *Service) startRecordingLocked(ctx context.Context, channel *models.GbCh
 		return s.markEnableFailure(ctx, channel.ID, session, "查询录像状态失败: "+err.Error())
 	}
 	if !recording {
-		if err := client.StartRecord(ctx, session.VHost, session.App, session.Stream, 0); err != nil {
+		seconds := 0
+		if repo, ok := s.repo.(*GormRepo); ok && repo.storage != nil {
+			var binding PlanStorage
+			if e := channelStorage(repo.db.WithContext(ctx), channel.ID).Select("sb.*").Limit(1).Scan(&binding).Error; e == nil {
+				seconds = binding.SliceMinutes * 60
+			}
+		}
+		if err := client.StartRecord(ctx, session.VHost, session.App, session.Stream, seconds); err != nil {
 			return s.markEnableFailure(ctx, channel.ID, session, "启动录像失败: "+err.Error())
 		}
 	}

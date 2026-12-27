@@ -58,6 +58,7 @@ type CatalogQueryRepository interface {
 }
 
 type CatalogServiceConfig struct {
+	Storage          *Storage
 	Repo             CatalogQueryRepository
 	Nodes            CatalogNodeLookup
 	Scheduler        CatalogScheduler
@@ -79,6 +80,7 @@ type CatalogServiceConfig struct {
 }
 
 type CatalogService struct {
+	storage          *Storage
 	repo             CatalogQueryRepository
 	nodes            CatalogNodeLookup
 	scheduler        CatalogScheduler
@@ -113,7 +115,7 @@ func NewCatalogService(config CatalogServiceConfig) *CatalogService {
 		proxy = NewContentProxy()
 	}
 	return &CatalogService{
-		repo: config.Repo, nodes: config.Nodes, scheduler: config.Scheduler, signer: config.Signer,
+		storage: config.Storage, repo: config.Repo, nodes: config.Nodes, scheduler: config.Scheduler, signer: config.Signer,
 		resolveAccess: config.ResolveAccess, checkPermission: config.CheckPermission,
 		newDownloader: config.NewDownloader, proxy: proxy,
 		newFileClient:    config.NewFileClient,
@@ -208,6 +210,21 @@ func (s *CatalogService) DeleteFile(ctx context.Context, userID uint, fileID uin
 //     永远删不掉（重复点击只会继续报错）；
 //   - 其它失败保留索引，物理文件还在就不该丢索引，留给下一轮重试。
 func (s *CatalogService) deleteCatalogFileRecord(ctx context.Context, file *models.GbRecordingFile) error {
+	if s.storage != nil {
+		j, e := s.storage.job(ctx, file.ID)
+		if e != nil {
+			return e
+		}
+		if j.FileID != 0 {
+			return s.storage.process(ctx, j, true)
+		}
+	}
+	if err := s.deleteOriginal(ctx, file); err != nil {
+		return err
+	}
+	return s.repo.DeleteCatalogFile(ctx, file.ID)
+}
+func (s *CatalogService) deleteOriginal(ctx context.Context, file *models.GbRecordingFile) error {
 	if file.MissingAt == nil {
 		if s.newFileClient == nil {
 			return ErrCatalogAccessUnavailable
@@ -229,7 +246,7 @@ func (s *CatalogService) deleteCatalogFileRecord(ctx context.Context, file *mode
 			}
 		}
 	}
-	return s.repo.DeleteCatalogFile(ctx, file.ID)
+	return nil
 }
 
 func (s *CatalogService) DeleteFiles(ctx context.Context, userID uint, fileIDs []uint64) DeleteBatchResult {
@@ -355,15 +372,15 @@ func (s *CatalogService) ClaimDownload(ctx context.Context, writer http.Response
 		s.downloads.Finish(taskID, DownloadStatusFailed, downloadErrorCode(err))
 		return err
 	}
-	nodeValue, ok := s.nodes.Get(file.NodeID)
-	if !ok {
+	reader, e := s.contentReader(transferCtx, file)
+	if e != nil {
 		s.downloads.Finish(taskID, DownloadStatusFailed, "node_unavailable")
 		return ErrCatalogNodeMissing
 	}
 	if file.FileSize != nil {
 		s.downloads.SetTotal(taskID, *file.FileSize)
 	}
-	err = s.proxy.StreamDownload(transferCtx, writer, s.newDownloader(nodeValue), ContentRequest{FilePath: file.FilePath, FileName: file.FileName, FileSize: file.FileSize, Mode: CapabilityModeDownload}, func(written uint64) { s.downloads.AddBytes(taskID, written) })
+	err = s.proxy.StreamDownload(transferCtx, writer, reader, ContentRequest{FilePath: file.FilePath, FileName: file.FileName, FileSize: file.FileSize, Mode: CapabilityModeDownload}, func(written uint64) { s.downloads.AddBytes(taskID, written) })
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			s.downloads.Finish(taskID, DownloadStatusCancelled, "cancelled")
@@ -396,7 +413,7 @@ func (s *CatalogService) downloadableFile(ctx context.Context, userID uint, file
 		return nil, err
 	}
 	nodes := s.nodeSnapshot()
-	if err := catalogAvailabilityError(CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible)); err != nil {
+	if err := s.checkAvailability(ctx, file, nodes); err != nil {
 		return nil, err
 	}
 	return file, nil
@@ -526,6 +543,9 @@ func (s *CatalogService) ListFiles(ctx context.Context, userID uint, query FileQ
 			effectiveRetentionDays(retention, overrides, file.ChannelID),
 		))
 	}
+	if err := s.enrichStorage(ctx, list); err != nil {
+		return FileDTOPage{}, err
+	}
 	return FileDTOPage{List: list, Total: page.Total, Page: page.Page, PageSize: page.PageSize}, nil
 }
 
@@ -585,10 +605,12 @@ func (s *CatalogService) FileDetail(ctx context.Context, userID uint, fileID uin
 	}
 	nodes := s.nodeSnapshot()
 	overrides := s.channelRetentionOverrides(ctx, []uint{file.ChannelID})
-	return ApplyRetention(
+	items := []FileDTO{ApplyRetention(
 		NewFileDTO(*file, nodes.dto(file.NodeID), CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible)),
 		effectiveRetentionDays(s.currentRetentionDays(), overrides, file.ChannelID),
-	), nil
+	)}
+	err = s.enrichStorage(ctx, items)
+	return items[0], err
 }
 
 func (s *CatalogService) IssueAccess(ctx context.Context, userID uint, fileID uint64, mode string) (AccessDTO, error) {
@@ -607,7 +629,7 @@ func (s *CatalogService) IssueAccess(ctx context.Context, userID uint, fileID ui
 		return AccessDTO{}, err
 	}
 	nodes := s.nodeSnapshot()
-	if err := catalogAvailabilityError(CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible)); err != nil {
+	if err := s.checkAvailability(ctx, file, nodes); err != nil {
 		return AccessDTO{}, err
 	}
 	grant, err := s.signer.Issue(strconv.FormatUint(file.ID, 10), userID, mode, file.TimeLen)
@@ -645,14 +667,14 @@ func (s *CatalogService) StreamContent(ctx context.Context, writer http.Response
 		return err
 	}
 	nodes := s.nodeSnapshot()
-	if err := catalogAvailabilityError(CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible)); err != nil {
+	if err := s.checkAvailability(ctx, file, nodes); err != nil {
 		return err
 	}
-	n, ok := s.nodes.Get(file.NodeID)
-	if !ok {
-		return ErrCatalogNodeMissing
+	reader, e := s.contentReader(ctx, file)
+	if e != nil {
+		return e
 	}
-	return s.proxy.Stream(ctx, writer, s.newDownloader(n), ContentRequest{
+	return s.proxy.Stream(ctx, writer, reader, ContentRequest{
 		FilePath: file.FilePath, FileName: file.FileName, FileSize: file.FileSize, Mode: claims.Mode, Range: byteRange,
 	})
 }

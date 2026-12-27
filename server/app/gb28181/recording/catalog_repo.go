@@ -148,8 +148,11 @@ func (r *GormRepo) ListCatalogFilesForRetention(ctx context.Context, cutoff time
 		limit = CatalogCleanupBatchSize
 	}
 	rows := make([]models.GbRecordingFile, 0, limit)
-	err := r.db.WithContext(ctx).Model(&models.GbRecordingFile{}).
-		Where("id > ?", afterID).
+	base := r.db.WithContext(ctx).Model(&models.GbRecordingFile{})
+	if r.storage != nil {
+		base = base.Where("NOT EXISTS (SELECT 1 FROM gb_storage_job sj WHERE sj.file_id=gb_recording_file.id)")
+	}
+	err := base.Where("id > ?", afterID).
 		Where("(channel_id <> 0 OR owner_type = ?)", models.RecordingOwnerPushIngest).
 		Where("((start_time IS NOT NULL AND start_time <= ?) OR (start_time IS NULL AND discovered_at <= ?))", cutoff, cutoff).
 		Order("id ASC").Limit(limit).Find(&rows).Error
@@ -265,6 +268,16 @@ func (r *GormRepo) catalogFileQuery(ctx context.Context, query FileQuery) *gorm.
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
 		like := "%" + strings.ToLower(keyword) + "%"
 		db = db.Where("LOWER(file_name) LIKE ? OR LOWER(channel_name) LIKE ? OR LOWER(channel_code) LIKE ? OR LOWER(device_id) LIKE ? OR LOWER(device_name) LIKE ?", like, like, like, like, like)
+	}
+	if r.storage != nil && query.Availability != "" {
+		ready := "EXISTS (SELECT 1 FROM gb_storage_job sj WHERE sj.file_id=gb_recording_file.id AND (sj.local_ready=1 OR sj.remote_ready=1))"
+		if query.Availability == AvailabilityAvailable {
+			if len(query.AccessibleNodeIDs) == 0 {
+				return db.Where(ready)
+			}
+			return db.Where("("+ready+" OR (node_id IN ? AND missing_at IS NULL))", query.AccessibleNodeIDs)
+		}
+		db = db.Where("NOT " + ready)
 	}
 	return applyAvailabilityFilter(db, query)
 }

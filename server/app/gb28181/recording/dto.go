@@ -13,11 +13,12 @@ const DefaultRetentionDays = 7
 
 // FileDTO is the public catalog representation of a recording file.
 type FileDTO struct {
-	ID          string `json:"id"`
-	FileKey     string `json:"fileKey"`
-	ChannelID   string `json:"channelId"`
-	ChannelCode string `json:"channelCode"`
-	ChannelName string `json:"channelName"`
+	Storage     *ReplicaDTO `json:"storage,omitempty"`
+	ID          string      `json:"id"`
+	FileKey     string      `json:"fileKey"`
+	ChannelID   string      `json:"channelId"`
+	ChannelCode string      `json:"channelCode"`
+	ChannelName string      `json:"channelName"`
 	// OwnerType 是 channel（国标通道）或 push_ingest（推流接入）。
 	// 前端据此决定是否显示「推流接入」标识、是否隐藏设备相关字段。
 	OwnerType     string     `json:"ownerType"`

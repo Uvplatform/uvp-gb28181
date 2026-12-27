@@ -28,7 +28,12 @@ func (r *GormRepo) UpsertCompleteFile(ctx context.Context, attribution Recording
 		if err := loadRecordingSnapshots(tx, file); err != nil {
 			return err
 		}
+		// A reconcile pass may already have registered an incomplete file.
+		// Only a complete record is eligible to move off the media node.
 		_, _, err := upsertCatalogFile(tx, file, now)
+		if err == nil {
+			return r.indexStorage(tx, file, now)
+		}
 		return err
 	})
 }

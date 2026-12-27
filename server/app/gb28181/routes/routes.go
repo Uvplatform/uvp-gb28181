@@ -791,6 +791,16 @@ func RegisterRoutes(protected *gin.RouterGroup) {
 			channelShares.POST("/link", func(c *gin.Context) { videoShareController.Load().AcquireLink(c) })
 			channelShares.POST("/regenerate", func(c *gin.Context) { videoShareController.Load().Regenerate(c) })
 		}
+		storage := gb.Group("/storage")
+		{
+			storage.GET("/overview", recordingPlanController.Storage("overview"))
+			storage.GET("/jobs", recordingPlanController.Storage("jobs"))
+			storage.POST("/test", recordingPlanController.Storage("test"))
+			storage.POST("/pools", recordingPlanController.Storage("pools"))
+			storage.POST("/policies", recordingPlanController.Storage("policies"))
+			storage.POST("/bindings", recordingPlanController.Storage("bindings"))
+			storage.POST("/actions", recordingPlanController.Storage("actions"))
+		}
 		cloudRecordings := gb.Group("/cloud-recordings")
 		{
 			cloudRecordings.GET("/files", func(c *gin.Context) { currentCloudRecordingCatalogController().ListFiles(c) })

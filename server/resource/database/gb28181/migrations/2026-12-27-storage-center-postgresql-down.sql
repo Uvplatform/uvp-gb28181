@@ -1,0 +1,7 @@
+-- Keep storage metadata and credentials so existing replicas remain recoverable.
+DELETE FROM sys_casbin_rule WHERE ptype='p' AND v1 IN ('/api/gb28181/storage/overview','/api/gb28181/storage/jobs','/api/gb28181/storage/test','/api/gb28181/storage/pools','/api/gb28181/storage/policies','/api/gb28181/storage/bindings','/api/gb28181/storage/actions');
+DELETE FROM sys_menu_api WHERE api_id IN (SELECT id FROM sys_api WHERE path IN ('/api/gb28181/storage/overview','/api/gb28181/storage/jobs','/api/gb28181/storage/test','/api/gb28181/storage/pools','/api/gb28181/storage/policies','/api/gb28181/storage/bindings','/api/gb28181/storage/actions'));
+DELETE FROM sys_api WHERE path IN ('/api/gb28181/storage/overview','/api/gb28181/storage/jobs','/api/gb28181/storage/test','/api/gb28181/storage/pools','/api/gb28181/storage/policies','/api/gb28181/storage/bindings','/api/gb28181/storage/actions');
+DELETE FROM sys_role_menu WHERE menu_id IN (SELECT id FROM sys_menu WHERE path IN ('/storage-center','/storage-center/overview','/storage-center/pools','/storage-center/policies','/storage-center/jobs','/storage-center/alerts') OR permission='gb28181:storage:manage');
+DELETE FROM sys_menu WHERE permission='gb28181:storage:manage';
+DELETE FROM sys_menu WHERE path IN ('/storage-center','/storage-center/overview','/storage-center/pools','/storage-center/policies','/storage-center/jobs','/storage-center/alerts') OR permission='gb28181:storage:manage';

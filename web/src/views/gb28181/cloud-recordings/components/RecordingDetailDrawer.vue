@@ -63,6 +63,20 @@
               bordered
               size="medium"
             >
+              <template v-if="detail.storage">
+                <a-descriptions-item label="存储策略" :span="columns">{{ detail.storage.policy }}</a-descriptions-item>
+                <a-descriptions-item label="录像副本" :span="columns">
+                  <a-space wrap>
+                    <a-tag v-if="detail.storage.original">媒体节点</a-tag>
+                    <a-tag v-if="detail.storage.local" color="green">本地已校验</a-tag>
+                    <a-tag v-if="detail.storage.remote" color="green">远端已校验</a-tag>
+                    <a-tag v-if="detail.storage.state === 'failed'" color="red">存储任务异常</a-tag>
+                    <a-tag v-else-if="detail.storage.state === 'queued'" color="blue">等待迁移</a-tag>
+                    <a-tag v-else-if="detail.storage.state === 'paused'">已暂停</a-tag>
+                    <a-tag v-else-if="detail.storage.state === 'running'" color="blue">处理中</a-tag>
+                  </a-space>
+                </a-descriptions-item>
+              </template>
               <a-descriptions-item label="文件名" :span="columns">{{ detail.fileName || "--" }}</a-descriptions-item>
               <a-descriptions-item label="开始时间">{{ formatDateTime(detail.startTime) }}</a-descriptions-item>
               <a-descriptions-item label="结束时间">{{ formatDateTime(detail.endTime) }}</a-descriptions-item>
