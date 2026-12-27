@@ -3472,7 +3472,8 @@ case "${1:-start}" in
     # ⛔ nginx 在最后起：它要反代后端，后端得先在监听。
     start_nginx
     start_redis          # ⛔ 顺序不能反：后端启动时要连缓存
-    start_backend
+    # 显式传入独立安装模式（一体化入口 source 本脚本时会传 --image-managed）。
+    start_backend --standalone
 
     # 收尾：先给**端口规划**（技术明细，客户要拿去开防火墙），
     # 最后才是「启动完成 + 访问地址」—— 让地址停在屏幕最后、不被一堆端口号冲掉。
