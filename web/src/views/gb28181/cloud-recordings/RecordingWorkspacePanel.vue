@@ -265,11 +265,15 @@
                   </a-table-column>
                   <a-table-column title="录像计划" :width="FILE_TABLE_COLUMN_WIDTHS.recordingPlan">
                     <template #cell="{ record }">
-                      <a-tooltip :content="'按该录像所属通道当前绑定的录像计划判断'">
-                        <a-tag :data-testid="`recording-plan-${record.id}`" :color="record.hasRecordingPlan ? 'blue' : undefined">
-                          {{ record.hasRecordingPlan ? "已关联" : "未关联" }}
-                        </a-tag>
-                      </a-tooltip>
+                      <!-- 未关联不显示占位文案；已关联显示计划名称，过长省略号截断并悬停看全名。 -->
+                      <span
+                        v-if="record.recordingPlanName"
+                        class="recording-plan-cell"
+                        :data-testid="`recording-plan-${record.id}`"
+                        :title="record.recordingPlanName"
+                      >
+                        {{ record.recordingPlanName }}
+                      </span>
                     </template>
                   </a-table-column>
                   <!--
@@ -563,8 +567,8 @@ const FILE_TABLE_COLUMN_WIDTHS = {
   node: 150,
   metadata: 106,
   availability: 118,
-  // 录像计划：「已关联 / 未关联」三字 + tag padding，100 够用。
-  recordingPlan: 100,
+  // 录像计划：显示计划名称，空值不占位，留 140 给常见计划名并将超长名省略号截断。
+  recordingPlan: 140,
   // 剩余清理：最长「365天23时」8 个字/数字 + padding，130 够用且不挤掉状态列。
   retention: 130,
   // ⛔ 不能收到 240 以下：详情/播放/下载/删除 四个 l-link（各 53px + 4px 间距）实测占 224px，
@@ -1255,6 +1259,14 @@ defineExpose({ refresh: refreshCurrent });
 }
 .retention-cell.is-expired {
   color: var(--uvp-danger);
+}
+.recording-plan-cell {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
 }
 .recording-entity-cell span,
 .recording-entity-cell small {

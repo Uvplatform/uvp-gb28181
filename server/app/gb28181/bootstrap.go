@@ -1936,9 +1936,9 @@ func setupRecordingRuntime(cfg gbconfig.Config) {
 		LookupChannelRetentionDays: func(ctx context.Context, channelIDs []uint) (map[uint]int, error) {
 			return gbrecording.LookupChannelRetentionDays(ctx, app.DB(), channelIDs)
 		},
-		// 台账「录像计划」列：所属通道当前是否绑定录像计划。
-		LookupChannelRecordingPlans: func(ctx context.Context, channelIDs []uint) (map[uint]bool, error) {
-			return gbrecording.LookupChannelRecordingPlans(ctx, app.DB(), channelIDs)
+		// 台账「录像计划」列：所属通道当前关联的录像计划名称。
+		LookupChannelRecordingPlanNames: func(ctx context.Context, channelIDs []uint) (map[uint]string, error) {
+			return gbrecording.LookupChannelRecordingPlanNames(ctx, app.DB(), channelIDs)
 		},
 	})
 	recordingCatalogService = catalogService

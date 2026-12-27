@@ -66,7 +66,7 @@ const file = (
   // 后端按「录像结束时间 + 生效保留天数」算出，前端只展示不做二次推算。
   retentionDays: 7,
   expiresAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-  hasRecordingPlan: true
+  recordingPlanName: "全天录像"
 });
 
 const tableStub = {
@@ -638,11 +638,11 @@ describe("CloudRecordings", () => {
     wrapper.unmount();
   });
 
-  it("台账按后端下发标记显示每条录像是否关联录像计划", async () => {
+  it("台账显示录像关联的录像计划名称，未关联则留空", async () => {
     api.listRecordingFiles.mockResolvedValue(
       pageResult([
-        { ...file(), id: "1", hasRecordingPlan: true },
-        { ...file(), id: "2", hasRecordingPlan: false }
+        { ...file(), id: "1", recordingPlanName: "全天录像" },
+        { ...file(), id: "2", recordingPlanName: "" }
       ])
     );
     const wrapper = mount(CloudRecordings, { global: { stubs } });
@@ -650,8 +650,9 @@ describe("CloudRecordings", () => {
 
     expect(source).toContain('title="录像计划"');
     expect(wrapper.text()).toContain("录像计划");
-    expect(wrapper.get('[data-testid="recording-plan-1"]').text()).toBe("已关联");
-    expect(wrapper.get('[data-testid="recording-plan-2"]').text()).toBe("未关联");
+    expect(wrapper.get('[data-testid="recording-plan-1"]').text()).toBe("全天录像");
+    expect(wrapper.get('[data-testid="recording-plan-1"]').attributes("title")).toBe("全天录像");
+    expect(wrapper.find('[data-testid="recording-plan-2"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });

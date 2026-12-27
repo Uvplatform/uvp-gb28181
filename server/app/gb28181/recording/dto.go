@@ -45,10 +45,10 @@ type FileDTO struct {
 	// ExpiresAt 是按保留期推算出的清理时刻，仅供台账展示「剩余清理时间」。
 	// 录像起始时间未知（元数据 partial）时为 nil —— 宁可显示「--」也不要猜。
 	ExpiresAt *time.Time `json:"expiresAt"`
-	// HasRecordingPlan 表示这条录像所属通道当前是否关联录像计划。
-	// 口径按通道现有绑定实时判断（不是录像写入时的历史快照）：通道最多绑定
-	// 一个未删除计划；计划停用但绑定仍在仍算已关联；推流接入没有通道，恒为 false。
-	HasRecordingPlan bool `json:"hasRecordingPlan"`
+	// RecordingPlanName 是这条录像所属通道当前关联的录像计划名称。
+	// 口径按通道现有绑定实时查（不是录像写入时的历史快照）：通道最多绑定
+	// 一个未删除计划；计划停用但绑定仍在仍返回计划名；未关联（含推流接入）为空串。
+	RecordingPlanName string `json:"recordingPlanName"`
 }
 
 // NodeDTO is the public node reference embedded in a file response.

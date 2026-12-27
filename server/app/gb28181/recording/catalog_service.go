@@ -77,9 +77,9 @@ type CatalogServiceConfig struct {
 	// 缺失的通道 / 返回 <=0 时回落 RetentionDays；查询失败也按全局默认展示，
 	// 不能因为计划表查询异常把整页台账拖挂。
 	LookupChannelRetentionDays func(ctx context.Context, channelIDs []uint) (map[uint]int, error)
-	// LookupChannelRecordingPlans 返回哪些通道当前已关联录像计划（未关联的不在表里）。
-	// 查询失败按全部未关联展示，同样不拖挂台账。
-	LookupChannelRecordingPlans func(ctx context.Context, channelIDs []uint) (map[uint]bool, error)
+	// LookupChannelRecordingPlanNames 返回通道当前关联的录像计划名称（未关联的不在表里）。
+	// 查询失败按空表展示，同样不拖挂台账。
+	LookupChannelRecordingPlanNames func(ctx context.Context, channelIDs []uint) (map[uint]string, error)
 }
 
 type CatalogService struct {
@@ -97,7 +97,7 @@ type CatalogService struct {
 	downloads        *DownloadRegistry
 	retentionDays    func() int
 	lookupRetention  func(ctx context.Context, channelIDs []uint) (map[uint]int, error)
-	lookupPlans      func(ctx context.Context, channelIDs []uint) (map[uint]bool, error)
+	lookupPlans      func(ctx context.Context, channelIDs []uint) (map[uint]string, error)
 	// cleanupMu 保证同一时刻只有一轮保留期清理在跑（定时任务与手动触发撞车时后者直接跳过）。
 	cleanupMu sync.Mutex
 }
@@ -127,7 +127,7 @@ func NewCatalogService(config CatalogServiceConfig) *CatalogService {
 		downloads:        config.Downloads,
 		retentionDays:    config.RetentionDays,
 		lookupRetention:  config.LookupChannelRetentionDays,
-		lookupPlans:      config.LookupChannelRecordingPlans,
+		lookupPlans:      config.LookupChannelRecordingPlanNames,
 	}
 }
 
@@ -178,8 +178,8 @@ func effectiveRetentionDays(defaultDays int, overrides map[uint]int, channelID u
 	return defaultDays
 }
 
-// channelPlanLinks 批量解析通道是否关联录像计划；查询失败返回空表（按未关联展示）。
-func (s *CatalogService) channelPlanLinks(ctx context.Context, channelIDs []uint) map[uint]bool {
+// channelPlanNames 批量解析通道关联的录像计划名称；查询失败返回 nil（按未关联展示）。
+func (s *CatalogService) channelPlanNames(ctx context.Context, channelIDs []uint) map[uint]string {
 	if s == nil || s.lookupPlans == nil || len(channelIDs) == 0 {
 		return nil
 	}
@@ -569,10 +569,10 @@ func (s *CatalogService) ListFiles(ctx context.Context, userID uint, query FileQ
 		channelIDs = append(channelIDs, file.ChannelID)
 	}
 	overrides := s.channelRetentionOverrides(ctx, channelIDs)
-	planLinks := s.channelPlanLinks(ctx, channelIDs)
+	planNames := s.channelPlanNames(ctx, channelIDs)
 	for _, file := range page.Files {
 		dto := NewFileDTO(file, nodes.dto(file.NodeID), CatalogAvailability(file, nodes.known, nodes.offline, nodes.accessible))
-		dto.HasRecordingPlan = planLinks[file.ChannelID]
+		dto.RecordingPlanName = planNames[file.ChannelID]
 		list = append(list, ApplyRetention(
 			dto,
 			effectiveRetentionDays(retention, overrides, file.ChannelID),
@@ -640,9 +640,9 @@ func (s *CatalogService) FileDetail(ctx context.Context, userID uint, fileID uin
 	}
 	nodes := s.nodeSnapshot()
 	overrides := s.channelRetentionOverrides(ctx, []uint{file.ChannelID})
-	planLinks := s.channelPlanLinks(ctx, []uint{file.ChannelID})
+	planNames := s.channelPlanNames(ctx, []uint{file.ChannelID})
 	dto := NewFileDTO(*file, nodes.dto(file.NodeID), CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible))
-	dto.HasRecordingPlan = planLinks[file.ChannelID]
+	dto.RecordingPlanName = planNames[file.ChannelID]
 	items := []FileDTO{ApplyRetention(
 		dto,
 		effectiveRetentionDays(s.currentRetentionDays(), overrides, file.ChannelID),

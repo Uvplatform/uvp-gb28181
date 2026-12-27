@@ -12,9 +12,9 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 )
 
-// 台账「录像计划」列的口径：按通道当前绑定判断，不是录像写入时的历史快照。
-// 停用但绑定仍在算已关联；计划被软删除 / 通道无绑定 / 推流接入算未关联。
-func TestCatalogServiceMarksRecordingPlanAssociation(t *testing.T) {
+// 台账「录像计划」列的口径：按通道当前绑定返回计划名称，不是录像写入时的历史快照。
+// 停用但绑定仍在仍显示计划名；计划被软删除 / 通道无绑定 / 推流接入为空。
+func TestCatalogServiceResolvesRecordingPlanNames(t *testing.T) {
 	db := newCatalogServiceDB(t)
 	require.NoError(t, db.AutoMigrate(&models.GbRecordingPlan{}, &models.GbRecordingPlanBinding{}, &models.GbRecordingRetiredChannelRetention{}))
 	start := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
@@ -52,33 +52,33 @@ func TestCatalogServiceMarksRecordingPlanAssociation(t *testing.T) {
 		LookupChannelRetentionDays: func(ctx context.Context, channelIDs []uint) (map[uint]int, error) {
 			return LookupChannelRetentionDays(ctx, db, channelIDs)
 		},
-		LookupChannelRecordingPlans: func(ctx context.Context, channelIDs []uint) (map[uint]bool, error) {
-			return LookupChannelRecordingPlans(ctx, db, channelIDs)
+		LookupChannelRecordingPlanNames: func(ctx context.Context, channelIDs []uint) (map[uint]string, error) {
+			return LookupChannelRecordingPlanNames(ctx, db, channelIDs)
 		},
 	})
 
 	page, err := service.ListFiles(context.Background(), 7, FileQuery{Page: 1, PageSize: 20})
 	require.NoError(t, err)
 	require.Len(t, page.List, 5)
-	linked := map[string]bool{}
+	names := map[string]string{}
 	for _, item := range page.List {
-		linked[item.ID] = item.HasRecordingPlan
+		names[item.ID] = item.RecordingPlanName
 	}
-	require.True(t, linked["501"], "已绑定计划的通道应为已关联")
-	require.False(t, linked["502"], "未绑定计划的通道应为未关联")
-	require.False(t, linked["503"], "推流接入没有通道，恒为未关联")
-	require.True(t, linked["504"], "计划停用但绑定仍在，仍算已关联")
-	require.False(t, linked["505"], "计划被软删除后不算关联")
+	require.Equal(t, "全天录像", names["501"], "已绑定计划的通道应返回计划名称")
+	require.Empty(t, names["502"], "未绑定计划的通道应为空")
+	require.Empty(t, names["503"], "推流接入没有通道，恒为空")
+	require.Equal(t, "已停用", names["504"], "计划停用但绑定仍在，仍返回计划名称")
+	require.Empty(t, names["505"], "计划被软删除后不算关联")
 
 	detail, err := service.FileDetail(context.Background(), 7, 501)
 	require.NoError(t, err)
-	require.True(t, detail.HasRecordingPlan)
+	require.Equal(t, "全天录像", detail.RecordingPlanName)
 
 	// 台账按通道实时判断：解除绑定后立刻翻转，不需要重写历史文件。
 	require.NoError(t, db.Where("channel_id = ?", 501).Delete(&models.GbRecordingPlanBinding{}).Error)
 	detail, err = service.FileDetail(context.Background(), 7, 501)
 	require.NoError(t, err)
-	require.False(t, detail.HasRecordingPlan)
+	require.Empty(t, detail.RecordingPlanName)
 }
 
 // 计划表查询异常不能把整页台账拖挂：按未关联展示即可。
@@ -97,7 +97,7 @@ func TestCatalogServiceDegradesWhenPlanLookupFails(t *testing.T) {
 		ResolveAccess: func(context.Context, uint) (CatalogAccess, error) {
 			return CatalogAccess{DeptIDs: []uint{10}}, nil
 		},
-		LookupChannelRecordingPlans: func(context.Context, []uint) (map[uint]bool, error) {
+		LookupChannelRecordingPlanNames: func(context.Context, []uint) (map[uint]string, error) {
 			called = true
 			return nil, errors.New("plan table unavailable")
 		},
@@ -108,12 +108,12 @@ func TestCatalogServiceDegradesWhenPlanLookupFails(t *testing.T) {
 	require.True(t, called)
 	require.Len(t, page.List, 2)
 	for _, item := range page.List {
-		require.False(t, item.HasRecordingPlan)
+		require.Empty(t, item.RecordingPlanName)
 	}
 }
 
-func TestLookupChannelRecordingPlansHandlesEmptyInput(t *testing.T) {
-	result, err := LookupChannelRecordingPlans(context.Background(), nil, []uint{1, 2})
+func TestLookupChannelRecordingPlanNamesHandlesEmptyInput(t *testing.T) {
+	result, err := LookupChannelRecordingPlanNames(context.Background(), nil, []uint{1, 2})
 	require.NoError(t, err)
 	require.Empty(t, result)
 }
