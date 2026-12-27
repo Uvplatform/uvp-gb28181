@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white&style=flat-square" alt="Go 1.25">
   <img src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vuedotjs&logoColor=white&style=flat-square" alt="Vue 3.5">
   <img src="https://img.shields.io/badge/GB%2FT%2028181-2016%20%2F%202022-1F6FEB?style=flat-square" alt="GB/T 28181-2016/2022">
-  <img src="https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white&style=flat-square" alt="Docker Ready">
+  <a href="https://hub.docker.com/r/uvplatform/uvp-gb28181"><img src="https://img.shields.io/badge/Docker-Hub-2496ED?logo=docker&logoColor=white&style=flat-square" alt="Docker Hub"></a>
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@
 | --- | --- |
 | 许可证 | [MIT](LICENSE) |
 | 原生部署 | [Linux](deploy/standalone/README.md) 或 [Windows](deploy/standalone-windows/README.md) 绿色包 |
-| 容器部署 | Linux 宿主机上使用 [单容器](deploy/all-in-one/README.md) 或 Docker Compose，并采用 host 网络 |
+| 容器部署 | [Docker 单镜像](deploy/all-in-one/README.md) · Linux AMD64 / ARM64 · host 网络 |
 | 设备互通 | 按 GB/T 28181-2016 和 GB/T 28181-2022 接入。请结合设备型号、固件和协议版本验证信令、媒体及所需业务能力 |
 
 ## 在线体验
@@ -71,34 +71,36 @@
 
 ## 快速上手（3 步出画面）
 
-**第 1 步 — 在 Linux 上启动单容器版**
+**第 1 步 — 在 Linux 上启动 Docker 单镜像**
+
+[Docker Hub 上的 `uvplatform/uvp-gb28181`](https://hub.docker.com/r/uvplatform/uvp-gb28181) 支持 Linux AMD64 和 ARM64，一个容器即可运行整套平台。首次部署时，请确保宿主机的 `/opt/uvp` 为空或尚未创建。
 
 ```bash
-docker run -d --name uvp-gb28181 --network host --restart unless-stopped \
-  --stop-timeout 45 -v /opt/uvp:/data uvplatform/uvp-gb28181:latest
+docker pull uvplatform/uvp-gb28181:1.2.14 &&
+docker run -d --name uvp-gb28181 \
+  --network host \
+  --restart unless-stopped \
+  --stop-timeout 45 \
+  -v /opt/uvp:/data \
+  uvplatform/uvp-gb28181:1.2.14
 ```
 
-支持 AMD64 和 ARM64。首次启动自动建库，容器显示 `healthy` 后进入第 2 步。请使用独立数据目录，详见[单镜像部署与升级](deploy/all-in-one/README.md)。
+示例固定使用 `1.2.14`。如需最新发布版，将两处镜像名都换成 `uvplatform/uvp-gb28181:latest`。配置、密钥、数据库和默认录像保存在宿主机的 `/opt/uvp/uvp/` 下。请保留 `--network host`，让设备能向服务器回传媒体流。
 
-Docker 单镜像和 Compose 部署均采用手动升级。请在宿主机拉取指定版本的镜像，停服并备份数据后，使用原数据挂载重建容器。管理页面不支持在线升级或导入离线升级包。
-
-**也可以继续用四镜像 Docker Compose 部署**
+首次启动会自动建库。用下面的命令查看健康状态和最近的日志，显示 `healthy` 后进入第 2 步。
 
 ```bash
-tar -xzf uvp-gb28181-docker-linux-amd64-<版本>.tar.gz
-cd uvp-gb28181-docker-linux-amd64-<版本>
-sudo ./install.sh                          # 离线：docker load 本地镜像
-# sudo ./install.sh --online --registry <你的镜像仓库>/uvp --version <版本号>
-# sudo ./install.sh --port-base 53000        # 端口段冲突时整段平移
+docker inspect --format '{{.State.Health.Status}}' uvp-gb28181
+docker logs --tail 50 uvp-gb28181
 ```
 
-> 容器必须用 `network_mode: host`。走 bridge 时平台会把容器内网地址（172.x）写进 SDP 发给摄像机，设备按它推流连不进来，表现为「信令全成功、就是没画面」。
+**Docker 采用手动升级。** 在宿主机拉取目标版本，停服并备份数据，再用原挂载和网络参数重建容器。管理页面不支持在线升级或导入离线升级包。详见[单镜像升级与回退命令](deploy/all-in-one/README.md#升级与回退)。
 
 绿色包**首次安装**请在空目录解压完整安装包，进入安装目录运行 `./uvp-gb28181-ctl.sh start` 或 Windows 的 `start.cmd`。首次启动会自动建库。**升级现有安装**请使用「系统管理 → 服务升级」在线检查或导入签名的 `.upgrade.tar`。支持 `upgrade help` 的版本也可通过控制脚本手动升级。请先备份，勿用完整包覆盖。详见 [Linux 操作步骤](deploy/standalone/README.md) 和 [Windows 操作步骤](deploy/standalone-windows/README.md)。
 
 **第 2 步 — 打开控制台，完成首次引导**
 
-访问 `http://<本机IP>:51000`，初始账号 `admin` / `123456`，登录后强制修改密码，按引导页设定 SIP 身份（端口 / 服务器 ID / SIP 域 / 口令）。Linux 版端口落在 **51000–51064**，Windows 版为 **15500–15564**，可用 `config/config.env` 整段平移。
+在浏览器打开 `http://服务器IP:51000`，将 `服务器IP` 换成部署 UVP 的 Linux 主机地址。Windows 绿色包默认使用 `http://服务器IP:15500`。首次用 `admin` / `123456` 登录，立即修改密码，按向导设置 SIP 端口、服务器 ID、SIP 域和口令。请选择设备能访问的服务器 IP。
 
 **第 3 步 — 手机扫码，当场出画面**
 
@@ -206,10 +208,10 @@ flowchart TB
 
 ## 部署与限制（先说清楚）
 
-- **端口段很宽**：Linux 默认占用 51000–51064 共 65 个端口，只能整段平移，不能只改单个端口；防火墙要开一整段。
-- **Docker 必须 host 网络**（见快速上手第 1 步）。
+- **端口和防火墙**。Linux 默认使用 51000–51064，设备回传抓拍另用 TCP 51065。按[端口用途](deploy/standalone/PORTS.md)向受信任的设备和客户端放行所需端口，避免把整个端口段开放到公网。
+- **Docker 使用主机网络**。启动前检查宿主机端口是否冲突，使用 `--network host`，无需 `-p` 映射。
 - **首次启动**约 1 分钟建库，之后强制改密 + 引导页录入 SIP 配置；SIP 关键项存在 `gb_sip_config` 表里而非配置文件。
-- **默认 HTTP 明文**，首次访问 `http://<本机IP>:51000`；HTTPS 需登录后手动开启（自签证书随包）。
+- **首次登录**请使用受信任的网络。默认入口为 HTTP，登录后可手动开启 HTTPS。
 - **Windows 包**解压目录不能含中文与空格；Windows 端口段 15500–15564 与 Linux 不同。
 - **多库能力说明**：当前版本暂不自动执行 SQL Server 的在线备份与在线升级；大规模生产环境推荐 MySQL / PostgreSQL，轻量单机交付可直接使用内置 SQLite。
 - **源码运行门槛**：Go 1.25 + Node 18.12 + pnpm 8.7；后端不服务 SPA，开发要同时起 8280 与 5177 两个端口；只想「先跑起来看看」请用绿色包。
@@ -220,7 +222,7 @@ flowchart TB
 
 **信令成功但没有画面。** 按「设备 ↔ 媒体节点」这一段查：SDP 中下发的媒体地址必须是设备能访问到的地址（容器部署走 bridge 时这里会变成容器内网地址）；同时确认 RTP 端口段未被防火墙拦截、ZLM 已收到流并注册成功。平台的探针与 SIP 会话追踪可以直接看到卡在哪一层。
 
-**端口冲突或需要改端口。** 绿色包改 `config/config.env` 里的端口项；容器版用 `install.sh --port-base` 整段平移。不要只改单个端口。
+**端口冲突或需要改端口。** 单镜像首次初始化后，按上面的挂载示例，端口配置位于宿主机 `/opt/uvp/uvp/config/config.env`。停容器后按[端口说明](deploy/standalone/PORTS.md)调整配置，再执行 `docker start uvp-gb28181`。绿色包对应的配置为安装目录下的 `config/config.env`。
 
 **换数据库类型。** 修改 `server/config/config.yml` 的 `gormv2.usedbtype`，并用对应的基线 SQL 建库；三者基线分别位于 `server/resource/database/`。
 
@@ -228,7 +230,7 @@ flowchart TB
 
 ## 版本与发布
 
-- 版本号唯一来源为根目录 `VERSION`，前后端版本需与其一致；当前 **v1.2.9**（以 [`VERSION`](VERSION) 为准）。
+- 源码版本以根目录 [`VERSION`](VERSION) 为准。可拉取的镜像版本见 [Docker Hub 标签列表](https://hub.docker.com/r/uvplatform/uvp-gb28181/tags)。
 - 每个版本的升版说明写在 `docs/releases/v<版本号>.md`，发布脚本会原样写入 Gitee / GitHub Release 与官网升级日志。
 - 升版说明共 25 份，缺 v1.1.1–v1.1.4、v1.1.8–v1.1.11，版本历史有断档，补不上的会注明原因。
 - 发布流程由 `scripts/publish-release.mjs` 与 `scripts/publish-upgrade-release.mjs` 驱动；仓库同时维护 Gitee 与 GitHub 两个远程，发版需两边同步；每次发版打 tag（`vX.Y.Z`）+ 写 CHANGELOG。

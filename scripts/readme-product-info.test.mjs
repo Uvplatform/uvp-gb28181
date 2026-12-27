@@ -15,8 +15,30 @@ test('README 开头明确产品品类、标准版本和技术栈', () => {
 
 test('产品信息提供部署条件与设备互通边界', () => {
   assert.ok(facts, '缺少可独立阅读的产品信息表');
-  for (const text of ['Linux', 'Windows', 'Docker Compose', 'host', '信令', '媒体', '设备', '固件', '版本']) {
+  for (const text of ['Linux', 'Windows', 'Docker 单镜像', 'host', '信令', '媒体', '设备', '固件', '版本']) {
     assert.ok(facts.includes(text), `产品信息缺少 ${text}`);
+  }
+});
+
+test('中英文快速上手与部署指南只提供同一套 Docker 单镜像命令', () => {
+  const files = ['README.md', 'README_en.md', 'deploy/all-in-one/README.md'];
+  let expected;
+  for (const file of files) {
+    const doc = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+    assert.doesNotMatch(doc, /\bcompose\b|四镜像|多镜像|four-image|--port-base|uvp-gb28181-(backend|frontend|redis|zlm)\b/i, file);
+    const shell = doc.replace(/\\\r?\n\s*/g, ' ');
+    const pull = shell.match(/^docker pull (uvplatform\/uvp-gb28181:[\w.-]+)/m);
+    const run = shell.match(/^docker run -d .+$/m)?.[0];
+    assert.ok(pull && run, file + ' 缺少单镜像拉取或启动命令');
+    assert.ok(run.endsWith(' ' + pull[1]), file + ' 拉取和启动的镜像必须相同');
+    for (const flag of ['--name uvp-gb28181', '--network host', '--restart unless-stopped', '--stop-timeout 45', '-v /opt/uvp:/data']) {
+      assert.ok(run.includes(flag), file + ' 缺少 ' + flag);
+    }
+    assert.doesNotMatch(run, /(?:^|\s)(?:-p\b|--publish\b|--privileged\b)|docker\.sock/, file);
+    expected ??= run;
+    assert.equal(run, expected, file + ' 的启动命令与中文版不同');
+    assert.match(doc, /docker inspect .*\{\{\.State\.Health\.Status\}\}.*uvp-gb28181/, file);
+    assert.match(doc, /http:\/\/[^\s/]+:51000/, file);
   }
 });
 

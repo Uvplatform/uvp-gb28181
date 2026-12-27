@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white&style=flat-square" alt="Go 1.25">
   <img src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vuedotjs&logoColor=white&style=flat-square" alt="Vue 3.5">
   <img src="https://img.shields.io/badge/GB%2FT%2028181-2016%20%2F%202022-1F6FEB?style=flat-square" alt="GB/T 28181-2016/2022">
-  <img src="https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white&style=flat-square" alt="Docker Ready">
+  <a href="https://hub.docker.com/r/uvplatform/uvp-gb28181"><img src="https://img.shields.io/badge/Docker-Hub-2496ED?logo=docker&logoColor=white&style=flat-square" alt="Docker Hub"></a>
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@
 
 ---
 
-**UVP-GB28181 is an MIT-licensed GB/T 28181 video access and management platform**: a Go backend handles SIP signaling and business logic, ZLMediaKit handles media, and a Vue 3 console handles operations and playback. It supports GB/T 28181-2016 and -2022, covering device registration, live streaming, recording playback, PTZ control, voice intercom, cascading, and link troubleshooting. Current version **v1.2.9**; the single source of version truth is [`VERSION`](VERSION) at the repo root.
+**UVP-GB28181 is an MIT-licensed GB/T 28181 video access and management platform**: a Go backend handles SIP signaling and business logic, ZLMediaKit handles media, and a Vue 3 console handles operations and playback. It supports GB/T 28181-2016 and -2022, covering device registration, live streaming, recording playback, PTZ control, voice intercom, cascading, and link troubleshooting. See [`VERSION`](VERSION) for the current source version.
 
 ## Live demo
 
@@ -61,34 +61,36 @@ No need to deploy first — try it directly: the demo environment is open and co
 
 ## Quick start (3 steps to first picture)
 
-**Step 1 — Start one container on Linux**
+**Step 1 — Start UVP on Linux with one Docker image**
+
+The [`uvplatform/uvp-gb28181` image on Docker Hub](https://hub.docker.com/r/uvplatform/uvp-gb28181) runs the full platform on Linux AMD64 and ARM64. For a new installation, make sure `/opt/uvp` on the host is empty or does not yet exist.
 
 ```bash
-docker run -d --name uvp-gb28181 --network host --restart unless-stopped \
-  --stop-timeout 45 -v /opt/uvp:/data uvplatform/uvp-gb28181:latest
+docker pull uvplatform/uvp-gb28181:1.2.14 &&
+docker run -d --name uvp-gb28181 \
+  --network host \
+  --restart unless-stopped \
+  --stop-timeout 45 \
+  -v /opt/uvp:/data \
+  uvplatform/uvp-gb28181:1.2.14
 ```
 
-The image supports AMD64 and ARM64. Use a dedicated data directory. Wait for `healthy` before continuing to step 2. See the [single-container guide](deploy/all-in-one/README.md) for storage and upgrades.
+The example pins `1.2.14`. To use the latest release, use `uvplatform/uvp-gb28181:latest` in both commands. UVP stores configuration, keys, the database and recordings under `/opt/uvp/uvp/` by default. Keep `--network host` so devices can send media to the server.
 
-Both Docker and Compose deployments use manual image upgrades. Pull the target version on the host, stop the service, back up the data, and recreate the containers with the original mounts. The web console does not support online upgrades or offline package imports for these deployments.
-
-**Existing four-image Docker Compose deployment**
+The first start initializes the database. Check the health status and recent logs below. Continue to step 2 when the status is `healthy`.
 
 ```bash
-tar -xzf uvp-gb28181-docker-linux-amd64-<version>.tar.gz
-cd uvp-gb28181-docker-linux-amd64-<version>
-sudo ./install.sh                          # offline: docker load local images
-# sudo ./install.sh --online --registry <your registry>/uvp --version <version>
-# sudo ./install.sh --port-base 53000        # shift the whole port range on conflict
+docker inspect --format '{{.State.Health.Status}}' uvp-gb28181
+docker logs --tail 50 uvp-gb28181
 ```
 
-> Containers **must** use `network_mode: host`. On bridge mode the platform writes its container-internal address (172.x) into the SDP, cameras push to an unreachable address, and the symptom is "signaling all green, still no picture".
+**Upgrade Docker installations manually.** Pull the target version on the host, stop the container, back up the data and recreate the container with the original mounts and network settings. The console does not support online upgrades or offline package imports for Docker installations. See the [upgrade and rollback commands](deploy/all-in-one/README.md#升级与回退).
 
 For a **new standalone installation**, extract the full package into an empty directory and run `./uvp-gb28181-ctl.sh start` or `start.cmd` on Windows. The first start initializes the database. **To upgrade an existing installation**, back it up and use Service Upgrade to check online or import a signed `.upgrade.tar`. Installations with `upgrade help` also support manual upgrades. Never extract a full archive over an existing installation. See the [Linux](deploy/standalone/README.md) and [Windows](deploy/standalone-windows/README.md) guides.
 
 **Step 2 — Open the console and finish the first-run guide**
 
-Open `http://<host-IP>:51000`. The initial account is `admin` / `123456`; you are forced to change the password on first login, then the guide page sets the SIP identity (port / server ID / SIP domain / password). Linux ports fall in **51000–51064**, Windows in **15500–15564**; shift the whole range via `config/config.env`.
+Open `http://<server-IP>:51000` using the address of the Linux server running UVP. The Windows standalone package defaults to `http://<server-IP>:15500`. Sign in with `admin` / `123456`, change the password immediately, then set the SIP port, server ID, domain and password in the wizard. Select a server IP that the devices can reach.
 
 **Step 3 — Scan the QR code with the phone simulator and watch the picture**
 
@@ -196,10 +198,10 @@ The platform and simulators share the same GB/T 28181 protocol semantics and can
 
 ## Deployment & limits (stated up front)
 
-- **Wide port range**: Linux defaults to 51000–51064 (65 ports) — shift the whole range, never a single port; open the whole range in the firewall.
-- **Docker must use host networking** (see Quick start, step 1).
+- **Ports and firewall**. Linux uses 51000–51064 by default, plus TCP 51065 for device snapshot uploads. Allow trusted devices and clients to reach only the [ports they need](deploy/standalone/PORTS.md). Keep the full range off the public internet.
+- **Docker uses host networking**. Check for port conflicts on the host and use `--network host` without `-p` mappings.
 - **First start** takes about 1 minute to build the database, then forces a password change and a guide page for SIP config; key SIP items live in the `gb_sip_config` table, not in a config file.
-- **Plain HTTP by default**, first visit `http://<host-IP>:51000`; HTTPS is enabled manually after login (self-signed certificate included).
+- **First login** uses HTTP by default. Use a trusted network and enable HTTPS after signing in.
 - **Windows package**: extraction directory must not contain Chinese characters or spaces; Windows ports are 15500–15564, different from Linux.
 - **Database notes**: automated backup and online upgrade are not yet supported for SQL Server; MySQL / PostgreSQL are recommended for large production deployments, while bundled SQLite works out of the box for lightweight installs.
 - **Source-run bar**: Go 1.25 + Node 18.12 + pnpm 8.7; the backend does not serve the SPA, so development runs ports 8280 and 5177 together; to "just try it", use the green package.
@@ -210,7 +212,7 @@ The platform and simulators share the same GB/T 28181 protocol semantics and can
 
 **Signaling succeeded, no picture.** Check the "device ↔ media node" leg: the media address in the SDP must be reachable from the device (bridge-mode containers put a container-internal address there); confirm the RTP port range is open in the firewall and ZLM has received and registered the stream. The probe and SIP session tracing show exactly which layer stops.
 
-**Port conflict / need to change ports.** Green package: edit the port entries in `config/config.env`; container edition: `install.sh --port-base` shifts the whole range. Don't change a single port.
+**Port conflict or port change.** After the first initialization, the Docker example stores port settings in `/opt/uvp/uvp/config/config.env` on the host. Stop the container, update the settings using the [port guide](deploy/standalone/PORTS.md), then run `docker start uvp-gb28181`. Standalone packages use `config/config.env` under the installation directory.
 
 **Switching database type.** Set `gormv2.usedbtype` in `server/config/config.yml` and build the database from the matching baseline SQL in `server/resource/database/`.
 
@@ -218,7 +220,7 @@ The platform and simulators share the same GB/T 28181 protocol semantics and can
 
 ## Versions & releases
 
-- The single source of version truth is `VERSION` at the repo root; front-end and back-end versions must match it. Current **v1.2.9** (see [`VERSION`](VERSION)).
+- See [`VERSION`](VERSION) for the source version and [Docker Hub tags](https://hub.docker.com/r/uvplatform/uvp-gb28181/tags) for available image versions.
 - Release notes live in `docs/releases/v<version>.md`; the release scripts write them verbatim into Gitee / GitHub Releases and the website upgrade log.
 - 25 release notes exist; v1.1.1–v1.1.4 and v1.1.8–v1.1.11 are missing — the version history has gaps, and unrecoverable gaps are noted as such.
 - Releases are driven by `scripts/publish-release.mjs` and `scripts/publish-upgrade-release.mjs`; the repo keeps Gitee and GitHub in sync, and every release is tagged (`vX.Y.Z`) with a CHANGELOG.
