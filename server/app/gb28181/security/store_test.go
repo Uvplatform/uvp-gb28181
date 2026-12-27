@@ -110,7 +110,7 @@ func TestGormStoreCRUDsAccessRules(t *testing.T) {
 	items, err := store.ListAccessRules(context.Background(), ListBlacklist)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-	require.Equal(t, EnforcementApplication, items[0].EnforcementLayer())
+	require.Equal(t, EnforcementHostFirewall, items[0].EnforcementLayer())
 
 	rule.Status = RuleDisabled
 	require.NoError(t, store.UpdateAccessRule(context.Background(), rule))

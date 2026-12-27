@@ -118,7 +118,7 @@ test('ctl.sh 的 start 分支必须在起后端之前调用它', () => {
   // ⛔ 必须匹配"整行就是这条调用"，不能用 indexOf 裸查子串 ——
   //   注释里提到 start_backend 会把顺序判反（本测试第一次就是这么假红的）。
   const syncIdx = startBlock.search(/^[ \t]*sync_process_authority_dir[ \t]*$/m);
-  const backendIdx = startBlock.search(/^[ \t]*start_backend[ \t]*$/m);
+  const backendIdx = startBlock.search(/^[ \t]*start_backend[ \t]+--standalone[ \t]*$/m);
   assert.ok(syncIdx > 0, 'start 分支没有调用 sync_process_authority_dir');
   assert.ok(backendIdx > syncIdx, '必须排在 start_backend 之前');
 });

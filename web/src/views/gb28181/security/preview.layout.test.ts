@@ -20,7 +20,7 @@ describe("security preview system integration", () => {
     expect(
       hasMarkup(
         source,
-        ":class=\"['snow-page', 'security-preview', { 'security-preview--workspace': ['events', 'bans', 'blacklist', 'allowlist'].includes(activeTab) }]\""
+        ":class=\"['snow-page', 'security-preview', { 'security-preview--workspace': ['events', 'blacklist', 'allowlist'].includes(activeTab) }]\""
       )
     ).toBe(true);
     expect(source).toContain('class="snow-inner uvp-page-shell-flat security-shell"');
@@ -54,7 +54,7 @@ describe("security preview system integration", () => {
     expect(source).not.toContain('class="workspace-heading');
     expect(source).not.toContain('class="rule-heading');
     expect(source).not.toContain('class="workspace-panel uvp-system-panel');
-    expect(source.match(/class="workspace-panel/g)).toHaveLength(4);
+    expect(source.match(/class="workspace-panel/g)).toHaveLength(3);
     expect(source).toMatch(/\.workspace-panel\s*{[^}]*padding:\s*0;/s);
     expect(source).toContain("activeTab === 'policy'");
     // 模板插值里的引号会被 prettier 统一成双引号，所以引号两侧都接受。
@@ -145,17 +145,18 @@ describe("security preview system integration", () => {
     expect(eventsIndex).toBeGreaterThan(policyIndex);
   });
 
-  it("separates automatic firewall bans from manual blacklist rules", () => {
-    expect(hasMarkup(source, '<a-tab-pane key="bans"><template #title><Ban :size="14" />自动封禁</template></a-tab-pane>')).toBe(
-      true
-    );
-    // 自动封禁页只留台账：不放「调整策略」跳转（策略是独立页签，两个入口会打架）。
-    expect(source).not.toContain("调整策略");
-    expect(hasMarkup(source, "v-else-if=\"['events', 'blacklist', 'allowlist'].includes(activeTab)\"")).toBe(true);
+  it("manages both origins in one blacklist with separate actions", () => {
+    expect(source).not.toContain('<a-tab-pane key="bans"');
+    expect(source).toContain('<a-tab-pane key="blacklist"');
+    expect(source).toContain('title="来源"');
+    expect(source).toContain('aria-label="黑名单来源"');
+    expect(source).toContain('title="主机防火墙"');
     expect(source).toContain("进入原因");
-    expect(source).toContain("主机防火墙{{ record.firewallState }}");
-    expect(source).toContain("转为手动黑名单");
-    expect(source).toContain("record.location");
+    expect(source).toContain("record.ban.evidence");
+    expect(source).toContain("record.ban.location");
+    expect(source).toContain("unbanPreview(record.ban)");
+    expect(source).toContain("removeRule(record)");
+    expect(source).toContain('row-key="key"');
   });
 
   it("uses security events for the trend and provides explicit empty states", () => {
@@ -195,29 +196,26 @@ describe("security preview system integration", () => {
     expect(source).not.toContain("白名单不绕过协议校验");
   });
 
-  it("uses the shared search panel for all four security lists", () => {
+  it("uses the shared search panel for events and both access lists", () => {
     expect(source).toContain('<s-layout-search class="security-list-search event-search-panel">');
-    expect(source).toContain('<s-layout-search class="security-list-search ban-search-panel">');
     expect(source).toContain('<s-layout-search class="security-list-search rule-search-panel">');
-    expect(source).toContain('placeholder="来源、触发方法或原因编码"');
     expect(source).toContain('placeholder="匹配内容、备注或范围"');
-    expect(source).toContain(':data="autoBans"');
     expect(source).toContain(':data="currentRules"');
   });
 
   // 2026-11-04 治理：三个台账原来是"边输边筛当前页"，既没有查询按钮，翻页也搜不到人。
   // 现在与图像库/在线用户等列表页统一：条件走服务端，点查询才提交，提交后回第 1 页。
   it("submits list filters through the query button instead of filtering the current page", () => {
-    expect(source.match(/>查询<\/a-button>/g)).toHaveLength(3);
+    expect(source.match(/>查询<\/a-button>/g)).toHaveLength(2);
     expect(source).not.toContain("筛选本页");
     expect(source).not.toContain("filteredEvents");
     expect(source).not.toContain("filteredAutoBans");
     expect(source).not.toContain("filteredCurrentRules");
     expect(source).toContain("eventQuery");
-    expect(source).toContain("banQuery");
-    expect(source).toContain("ruleQuery");
+    expect(source).toContain("blackQuery");
+    expect(source).toContain("allowQuery");
     expect(source).toContain("applyEventQuery");
-    expect(source).toContain("applyBanQuery");
+    expect(source).toContain("showAutomaticBans");
     expect(source).toContain("applyRuleQuery");
   });
 
@@ -235,21 +233,18 @@ describe("security preview system integration", () => {
   it("uses the existing Arco table pagination style for all security lists", () => {
     expect(source).toContain("const tablePageSizeOptions = [10, 20, 50, 100]");
     expect(source).toContain(':pagination="eventPagination"');
-    expect(source).toContain(':pagination="banPagination"');
     expect(source).toContain(':pagination="rulePagination"');
     expect(source).toContain("showTotal: true");
     expect(source).toContain("showJumper: true");
     expect(source).toContain("showPageSize: true");
     expect(source).toContain("pageSizeOptions: tablePageSizeOptions");
     expect(source).toContain('@page-change="handleEventPageChange"');
-    expect(source).toContain('@page-change="handleBanPageChange"');
     expect(source).toContain('@page-change="handleRulePageChange"');
   });
 
   it("keeps list scrolling inside each table workspace", () => {
     expect(source).toContain(":scroll=\"{ x: 1110, y: '100%' }\"");
-    expect(source).toContain(":scroll=\"{ x: 1060, y: '100%' }\"");
-    expect(source).toContain(":scroll=\"{ x: 900, y: '100%' }\"");
+    expect(source).toContain(":scroll=\"{ x: activeTab === 'blacklist' ? 1200 : 900, y: '100%' }\"");
     expect(source).toMatch(/\.security-preview--workspace\s*{[^}]*overflow:\s*hidden;/s);
     expect(source).toMatch(/\.workspace-panel\s*{[^}]*display:\s*flex;[^}]*min-height:\s*0;/s);
     expect(source).toMatch(/\.security-table\s*{[^}]*flex:\s*1;[^}]*min-height:\s*0;/s);
@@ -258,7 +253,6 @@ describe("security preview system integration", () => {
   it("uses the shared data table and pagination treatment", () => {
     expect(source).toContain("const tablePageSizeOptions = [10, 20, 50, 100]");
     expect(source).toContain('class="security-table uvp-data-table"');
-    expect(source).toContain('class="security-table uvp-data-table ban-table"');
     expect(source).toMatch(
       /\.security-preview :deep\(\.uvp-data-table \.arco-table-cell\)\s*{[^}]*font-size:\s*14px;[^}]*line-height:\s*22px;/s
     );
@@ -295,7 +289,10 @@ describe("security preview system integration", () => {
     expect(hasMarkup(source, 'listSecurityAccessRules("blacklist", { page:')).toBe(true);
     expect(hasMarkup(source, 'listSecurityAccessRules("allowlist", { page:')).toBe(true);
     expect(source).toContain("updateSecurityAccessRule(rule.id");
-    expect(source).toContain("expiryToIso(ruleExpiry.value)");
+    expect(source).not.toContain("ruleExpiry");
+    expect(source).not.toContain('label="有效期"');
+    expect(source).toContain("新增规则永久有效");
+    expect(source.match(/async function saveRule\(\) \{[\s\S]*?\n\}/)?.[0]).not.toContain("expiresAt");
     expect(source).toContain("自动封禁有效期");
     expect(source).toContain("automaticBanTTLLabel");
     expect(source).toContain("refreshCountdown.value = 10");

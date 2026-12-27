@@ -73,11 +73,12 @@ const (
 )
 
 var (
-	ErrInvalidAddress      = errors.New("invalid source address")
-	ErrInvalidPolicy       = errors.New("invalid security policy")
-	ErrFirewallUnsupported = errors.New("host firewall unsupported on this platform")
-	ErrFirewallActivation  = errors.New("host firewall activation failed")
-	ErrFirewallCleanup     = errors.New("host firewall cleanup pending")
+	ErrPersistenceUnavailable = errors.New("安全模块处于内存降级状态，无法保存策略，请恢复数据库后重新加载服务")
+	ErrInvalidAddress         = errors.New("invalid source address")
+	ErrInvalidPolicy          = errors.New("invalid security policy")
+	ErrFirewallUnsupported    = errors.New("host firewall unsupported on this platform")
+	ErrFirewallActivation     = errors.New("host firewall activation failed")
+	ErrFirewallCleanup        = errors.New("host firewall cleanup pending")
 )
 
 type TTLStep struct {
@@ -279,6 +280,7 @@ const (
 )
 
 const (
+	AgentStateInactive    = "inactive"
 	AgentStatePending     = "pending"
 	AgentStateApplied     = "applied"
 	AgentStateFailed      = "failed"
@@ -293,9 +295,12 @@ type FirewallAgentCapabilityProvider interface {
 }
 
 type AgentStatus struct {
-	Connected    bool                 `json:"connected"`
-	AppliedRules int                  `json:"appliedRules"`
-	Capability   AgentCapabilityState `json:"capability"`
-	LastError    string               `json:"lastError,omitempty"`
-	CheckedAt    time.Time            `json:"checkedAt"`
+	ProtectedNetworks []string             `json:"protectedNetworks,omitempty"`
+	AddressBits       int                  `json:"addressBits,omitempty"`
+	Deployment        string               `json:"deployment,omitempty"`
+	Connected         bool                 `json:"connected"`
+	AppliedRules      int                  `json:"appliedRules"`
+	Capability        AgentCapabilityState `json:"capability"`
+	LastError         string               `json:"lastError,omitempty"`
+	CheckedAt         time.Time            `json:"checkedAt"`
 }

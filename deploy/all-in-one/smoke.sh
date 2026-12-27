@@ -39,6 +39,8 @@ start
 docker exec -u 10001 "$name" bash -ec '
   test -s data/uvp.db && test -s data/secrets/zlm-ssl.pem
   test ! -e updater/uvp-updater && test ! -e bin/uvp-firewall-agent
+  test -x host-tools/uvp-firewall-agent && test -x host-tools/uvp-firewall.sh
+  tr "\0" "\n" </proc/$(cat run/backend.pid)/environ | grep -qx UVP_GB28181_FIREWALL_SOCKET=/run/uvp-sip-firewall/firewall-agent.sock
   test "$(stat -c %u /proc/$(cat run/backend.pid))" = 10001
   curl -fsS http://127.0.0.1:51000/ | grep -qi "<html"
   curl -fsS http://127.0.0.1:51000/api/config/get | grep -q "code"

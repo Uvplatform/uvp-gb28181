@@ -5,12 +5,14 @@ go 1.25
 replace github.com/emiago/sipgo => ./third_party/sipgo
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/casbin/casbin/v2 v2.120.0
 	github.com/casbin/gorm-adapter/v3 v3.36.0
 	github.com/emiago/sipgo v1.4.0
 	github.com/getlantern/systray v1.2.2
 	github.com/gin-contrib/pprof v1.5.3
 	github.com/gin-gonic/gin v1.11.0
+	github.com/go-ole/go-ole v1.2.6
 	github.com/go-redis/redis/v8 v8.11.5
 	github.com/godoes/gorm-dameng v0.7.2
 	github.com/golang-jwt/jwt/v5 v5.3.0
@@ -31,6 +33,7 @@ require (
 	github.com/swaggo/gin-swagger v1.6.1
 	github.com/swaggo/swag v1.16.6
 	go.uber.org/zap v1.27.1
+	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 	golang.org/x/crypto v0.47.0
 	golang.org/x/image v0.35.0
 	golang.org/x/time v0.14.0
@@ -60,7 +63,6 @@ require (
 	github.com/go-ini/ini v1.67.0 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/go-ole/go-ole v1.2.6 // indirect
 	github.com/go-openapi/jsonpointer v0.22.1 // indirect
 	github.com/go-openapi/jsonreference v0.21.2 // indirect
 	github.com/go-openapi/spec v0.22.0 // indirect

@@ -183,6 +183,7 @@ func (f *fakeRegisterSecurity) Record(event gbsecurity.Event) error {
 	return nil
 }
 
+func (f *fakeRegisterSecurity) RevokeEndpoint(string) {}
 func (f *fakeRegisterSecurity) TrustEndpoint(deviceID, _ string, address string, expires time.Duration) error {
 	f.trustedCalls = append(f.trustedCalls, trustedRegisterCall{deviceID: deviceID, address: address, expires: expires})
 	return nil

@@ -392,6 +392,14 @@ func markOffline(c context.Context, deviceID string, eventType DeviceStatusEvent
 		if deviceQuery.RowsAffected == 0 {
 			return fmt.Errorf("设备 %s 不存在,注销未更新状态", deviceID)
 		}
+		// An explicit unregister ends the registration even if a heartbeat
+		// timeout already marked the device offline. Keep register_time for
+		// historical shared-egress protection.
+		if eventType == DeviceEventUnregisterOffline {
+			if err := tx.Model(&GbDevice{}).Where("id = ?", d.ID).Update("register_expire_at", nil).Error; err != nil {
+				return err
+			}
+		}
 		if d.Status == DeviceStatusOffline {
 			return nil
 		}

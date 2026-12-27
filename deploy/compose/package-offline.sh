@@ -63,6 +63,7 @@ log "组装离线包 $PKG_STEM"
 mkdir -p "$PKG"/{images,tools,config,docker}
 
 cp "$DEPLOY_DIR/install.sh"        "$PKG/install.sh"
+cp "$DEPLOY_DIR/FIREWALL.md" "$PKG/FIREWALL.md"
 cp "$DEPLOY_DIR/compose.yml"       "$PKG/compose.yml"
 cp "$DEPLOY_DIR/.env.example"      "$PKG/.env.example"
 # ⛔⛔ .env.example 的 UVP_VERSION 只是仓库里的占位符，必须改写成**本包真实版本**。
@@ -94,6 +95,8 @@ fi
 [ -x "$REPO_ROOT/server/bin/uvp-updater" ] \
   || fail "缺少升级助手二进制：server/bin/uvp-updater
   先跑：deploy/compose/build-images.sh --version $VERSION --arch $ARCH（它会一并编译 updater）"
+install -m 0755 "$REPO_ROOT/server/bin/uvp-firewall-agent" "$PKG/tools/uvp-firewall-agent"
+install -m 0755 "$DEPLOY_DIR/uvp-firewall.sh" "$PKG/tools/uvp-firewall.sh"
 mkdir -p "$PKG/updater"
 cp "$REPO_ROOT/server/bin/uvp-updater" "$PKG/updater/uvp-updater"
 # 注册脚本：装服务、写 registration、校验 gate 权限，install.sh 启动前调用它。

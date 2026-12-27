@@ -146,6 +146,7 @@ const (
 )
 
 type FirewallBan struct {
+	ApplicationActive    bool        `json:"applicationActive"`
 	Decision             BanDecision `json:"decision"`
 	Status               BanStatus   `json:"status"`
 	RuleID               string      `json:"ruleId"`
@@ -272,6 +273,9 @@ func (s *BanStore) Unban(sourceIP, actor string, now time.Time) (FirewallBan, bo
 	}
 	if item.Status != BanUnbanned {
 		item.Status = BanUnbanned
+		item.AgentState = "removed"
+		item.LastError = ""
+		item.FirewallAppliedAt = time.Time{}
 		item.UnbannedAt = now
 		item.UnbannedBy = actor
 		s.items[sourceIP] = item

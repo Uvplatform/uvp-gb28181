@@ -63,6 +63,7 @@ fi
 
 # shellcheck source=../standalone/uvp-gb28181-ctl.sh
 source ./uvp-gb28181-ctl.sh
+FIREWALL_AGENT_SOCKET=/run/uvp-sip-firewall/firewall-agent.sock
 healthy() {
   [ -f run/ready ] && proc_alive_by_exe "$SERVER_BIN" && proc_alive_by_exe "$REDIS_BIN" &&
     nginx_healthy && zlm_healthy && redis_healthy &&

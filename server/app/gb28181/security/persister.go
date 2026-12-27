@@ -10,16 +10,17 @@ import (
 const securityEventQueueCapacity = 4096
 
 type eventPersister struct {
-	store   Store
-	queue   chan EventAggregate
-	stop    chan struct{}
-	done    chan struct{}
-	once    sync.Once
-	dropped atomic.Int64
+	store     Store
+	committed func([]EventAggregate)
+	queue     chan EventAggregate
+	stop      chan struct{}
+	done      chan struct{}
+	once      sync.Once
+	dropped   atomic.Int64
 }
 
-func newEventPersister(store Store) *eventPersister {
-	p := &eventPersister{store: store, queue: make(chan EventAggregate, securityEventQueueCapacity), stop: make(chan struct{}), done: make(chan struct{})}
+func newEventPersister(store Store, committed func([]EventAggregate)) *eventPersister {
+	p := &eventPersister{store: store, committed: committed, queue: make(chan EventAggregate, securityEventQueueCapacity), stop: make(chan struct{}), done: make(chan struct{})}
 	go p.run()
 	return p
 }
@@ -59,6 +60,7 @@ func (p *eventPersister) run() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if p.store.IncrementEvents(ctx, items) == nil {
+			p.committed(items)
 			clear(pending)
 		}
 	}

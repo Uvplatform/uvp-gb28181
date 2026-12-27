@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uvplatform.com/uvp-gb28181/app/gb28181/dashboard"
 	"uvplatform.com/uvp-gb28181/app/utils/response"
 
 	"github.com/gin-gonic/gin"
@@ -16,13 +18,16 @@ import (
 )
 
 type SecuritySnapshot struct {
-	Mode    gbsecurity.Mode             `json:"mode"`
-	Dropped int64                       `json:"dropped"`
-	Sampled int64                       `json:"sampled"`
-	Events  []gbsecurity.EventAggregate `json:"events"`
-	Bans    []gbsecurity.FirewallBan    `json:"bans"`
-	Agent   gbsecurity.AgentStatus      `json:"agent"`
-	AsOf    time.Time                   `json:"asOf"`
+	Persistent       bool                        `json:"persistent"`
+	AutoBanEnabled   bool                        `json:"autoBanEnabled"`
+	PersistenceError bool                        `json:"persistenceError"`
+	Mode             gbsecurity.Mode             `json:"mode"`
+	Dropped          int64                       `json:"dropped"`
+	Sampled          int64                       `json:"sampled"`
+	Events           []gbsecurity.EventAggregate `json:"events"`
+	Bans             []gbsecurity.FirewallBan    `json:"bans"`
+	Agent            gbsecurity.AgentStatus      `json:"agent"`
+	AsOf             time.Time                   `json:"asOf"`
 }
 
 // SecurityEventView 在聚合数据上补一个服务端判定的风险等级。
@@ -60,11 +65,13 @@ func securityKeywordMatch(keyword string, fields ...string) bool {
 	return false
 }
 
-// banFirewallState 把 agentState 归一成台账上展示的三档，口径与前端一致。
+// banFirewallState 把 agentState 归一成台账上展示的四档，口径与前端一致。
 func banFirewallState(ban gbsecurity.FirewallBan) string {
 	switch ban.AgentState {
 	case "applied":
 		return "applied"
+	case "unsupported", "inactive":
+		return "inactive"
 	case "failed":
 		return "failed"
 	default:
@@ -127,6 +134,7 @@ func policyFromView(view SecurityPolicyView) gbsecurity.SecurityPolicy {
 
 type SecurityProvider interface {
 	Snapshot() SecuritySnapshot
+	Trend(context.Context, time.Duration, time.Duration) (gbsecurity.Trend, error)
 	Events() []gbsecurity.EventAggregate
 	Bans() []gbsecurity.FirewallBan
 	Policy() gbsecurity.SecurityPolicy
@@ -163,6 +171,25 @@ func (c *SecurityController) Events(ctx *gin.Context) {
 		securityUnavailable(ctx)
 		return
 	}
+	// Share the existing protected events route and permission. The trend
+	// query is independent of list filters, pagination and snapshot retention.
+	if period, ok := ctx.GetQuery("trend"); ok {
+		window, err := dashboard.ResolveHistoryWindow(period, time.Now(), time.Local)
+		if err != nil {
+			securityBadQuery(ctx, err.Error())
+			return
+		}
+		queryCtx, cancel := context.WithTimeout(ctx.Request.Context(), 10*time.Second)
+		defer cancel()
+		series, err := c.provider.Trend(queryCtx, window.To.Sub(window.From), window.Bucket)
+		if err != nil {
+			response.SetBusinessResult(ctx, http.StatusServiceUnavailable, false)
+			ctx.JSON(http.StatusServiceUnavailable, gin.H{"code": http.StatusServiceUnavailable, "message": "安全事件历史统计暂时不可用"})
+			return
+		}
+		c.Success(ctx, series)
+		return
+	}
 	severity := gbsecurity.EventSeverity(strings.ToLower(strings.TrimSpace(ctx.Query("severity"))))
 	if !severity.Valid() {
 		securityBadQuery(ctx, "invalid severity")
@@ -197,7 +224,7 @@ func (c *SecurityController) Bans(ctx *gin.Context) {
 		return
 	}
 	firewallState := strings.ToLower(strings.TrimSpace(ctx.Query("firewallState")))
-	if firewallState != "" && firewallState != "applied" && firewallState != "pending" && firewallState != "failed" {
+	if firewallState != "" && firewallState != "applied" && firewallState != "pending" && firewallState != "failed" && firewallState != "inactive" {
 		securityBadQuery(ctx, "invalid firewallState")
 		return
 	}
@@ -269,6 +296,11 @@ func (c *SecurityController) UpdatePolicy(ctx *gin.Context) {
 		return
 	}
 	if err := c.provider.UpdatePolicy(policy, strconv.FormatUint(uint64(c.GetCurrentUserID(ctx)), 10)); err != nil {
+		if errors.Is(err, gbsecurity.ErrPersistenceUnavailable) {
+			response.SetBusinessResult(ctx, http.StatusServiceUnavailable, false)
+			ctx.JSON(http.StatusServiceUnavailable, gin.H{"code": http.StatusServiceUnavailable, "message": err.Error()})
+			return
+		}
 		if errors.Is(err, gbsecurity.ErrFirewallActivation) || errors.Is(err, gbsecurity.ErrFirewallCleanup) {
 			currentPolicy := c.provider.Policy()
 			reason := "主机防火墙代理无法连接，或未能应用 SIP 防火墙规则。"
@@ -276,7 +308,7 @@ func (c *SecurityController) UpdatePolicy(ctx *gin.Context) {
 				reason = "主机防火墙代理未启动或当前系统不支持。"
 			}
 			if errors.Is(err, gbsecurity.ErrFirewallCleanup) {
-				reason += "防火墙规则清理尚未确认，服务会继续重试。"
+				reason += "原防火墙规则尚未确认恢复，服务会继续重试。"
 			}
 			response.SetBusinessResult(ctx, http.StatusConflict, false)
 			ctx.JSON(http.StatusConflict, gin.H{
@@ -314,6 +346,51 @@ func (c *SecurityController) AgentHealth(ctx *gin.Context) {
 	c.Success(ctx, c.provider.AgentStatus())
 }
 
+// Automatic decisions keep their own identity and release endpoint. Never
+// persist them as duplicate manual rules or assign them a synthetic CRUD id.
+type securityRuleView struct {
+	gbsecurity.AccessRule
+	Origin string                  `json:"origin"`
+	Ban    *gbsecurity.FirewallBan `json:"ban,omitempty"`
+}
+
+func securityRuleViews(provider SecurityProvider, listType gbsecurity.AccessListType, origin string) []securityRuleView {
+	items := make([]securityRuleView, 0)
+	if origin != "auto" {
+		for _, r := range provider.AccessRules(listType) {
+			if r.FirewallState == "" {
+				r.FirewallState = gbsecurity.AgentStateInactive
+				if r.EnforcementLayer() == gbsecurity.EnforcementHostFirewall && r.Status == gbsecurity.RuleEnabled {
+					r.FirewallState = gbsecurity.AgentStatePending
+				}
+			}
+			items = append(items, securityRuleView{AccessRule: r, Origin: "manual"})
+		}
+	}
+	if origin == "auto" || origin == "all" {
+		for _, b := range provider.Bans() {
+			if b.Status != gbsecurity.BanActive && b.Status != gbsecurity.BanAgentFailed {
+				continue
+			}
+			d := b.Decision
+			r := gbsecurity.AccessRule{
+				ListType: gbsecurity.ListBlacklist, MatchType: gbsecurity.MatchIP, MatchValue: d.SourceIP,
+				Scope: "all_sip", Status: gbsecurity.RuleEnabled, CreatedAt: d.CreatedAt, UpdatedAt: d.CreatedAt,
+				Note: string(d.Reason), FirewallState: banFirewallState(b),
+			}
+			if b.AgentState == gbsecurity.AgentStateUnsupported {
+				r.FirewallState = b.AgentState
+			}
+			if !d.Permanent {
+				expires := d.ExpiresAt()
+				r.ExpiresAt = &expires
+			}
+			items = append(items, securityRuleView{AccessRule: r, Origin: "auto", Ban: &b})
+		}
+	}
+	return items
+}
+
 func (c *SecurityController) AccessRules(ctx *gin.Context) {
 	if c.provider == nil {
 		securityUnavailable(ctx)
@@ -335,10 +412,35 @@ func (c *SecurityController) AccessRules(ctx *gin.Context) {
 		return
 	}
 	keyword := securityKeyword(ctx)
-	source := c.provider.AccessRules(listType)
-	items := make([]gbsecurity.AccessRule, 0, len(source))
+	exactValue := strings.TrimSpace(ctx.Query("exactValue"))
+	// Older callers expect only editable rules. The unified table opts in.
+	origin := ctx.DefaultQuery("origin", "manual")
+	if origin != "manual" && (listType != gbsecurity.ListBlacklist || (origin != "all" && origin != "auto")) {
+		securityBadQuery(ctx, "invalid origin")
+		return
+	}
+	firewall := ctx.Query("firewallState")
+	switch firewall {
+	case "", "applied", "inactive", "pending", "failed", "partial", "exempt", "unsupported":
+	default:
+		securityBadQuery(ctx, "invalid firewallState")
+		return
+	}
+	source := securityRuleViews(c.provider, listType, origin)
+	items := make([]securityRuleView, 0, len(source))
 	for _, item := range source {
-		if !securityKeywordMatch(keyword, item.MatchValue, item.Note, item.Scope, string(item.MatchType)) {
+		if firewall != "" && item.FirewallState != firewall {
+			continue
+		}
+		if exactValue != "" && item.MatchValue != exactValue {
+			continue
+		}
+		fields := []string{item.MatchValue, item.Note, item.Scope, string(item.MatchType)}
+		if item.Ban != nil {
+			d := item.Ban.Decision
+			fields = append(fields, d.TriggerMethod, d.DeviceID, string(d.PolicyMode))
+		}
+		if !securityKeywordMatch(keyword, fields...) {
 			continue
 		}
 		if matchType != "" && item.MatchType != matchType {
@@ -351,6 +453,9 @@ func (c *SecurityController) AccessRules(ctx *gin.Context) {
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			if items[i].Ban != nil && items[j].Ban != nil {
+				return items[i].Ban.Decision.DecisionID > items[j].Ban.Decision.DecisionID
+			}
 			return items[i].ID > items[j].ID
 		}
 		return items[i].CreatedAt.After(items[j].CreatedAt)
@@ -395,6 +500,9 @@ func (c *SecurityController) CreateAccessRule(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"code": http.StatusBadRequest, "message": err.Error()})
 		return
 	}
+	// New manual rules are permanent. Keep historical expirations intact on PUT.
+	rule.ExpiresAt = nil
+	rule.FirewallState = ""
 	if err := c.provider.CreateAccessRule(&rule, strconv.FormatUint(uint64(c.GetCurrentUserID(ctx)), 10)); err != nil {
 		response.SetBusinessResult(ctx, http.StatusBadRequest, false)
 		ctx.JSON(http.StatusBadRequest, gin.H{"code": http.StatusBadRequest, "message": err.Error()})
@@ -421,6 +529,7 @@ func (c *SecurityController) UpdateAccessRule(ctx *gin.Context) {
 		return
 	}
 	rule.ID = id
+	rule.FirewallState = ""
 	if err := c.provider.UpdateAccessRule(rule, strconv.FormatUint(uint64(c.GetCurrentUserID(ctx)), 10)); err != nil {
 		response.SetBusinessResult(ctx, http.StatusBadRequest, false)
 		ctx.JSON(http.StatusBadRequest, gin.H{"code": http.StatusBadRequest, "message": err.Error()})

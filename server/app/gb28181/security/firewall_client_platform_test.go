@@ -24,8 +24,8 @@ func TestUnsupportedFirewallClientIsStaticAndFailClosed(t *testing.T) {
 func TestFirewallAgentFactoryMatchesGOOS(t *testing.T) {
 	client := NewFirewallAgentClient(filepath.Join(t.TempDir(), "missing.sock"), time.Millisecond)
 	if runtime.GOOS == "windows" {
-		require.IsType(t, &UnsupportedFirewallClient{}, client)
-		require.Equal(t, AgentCapabilityUnsupported, client.(FirewallAgentCapabilityProvider).Capability())
+		require.Implements(t, (*ReconcileCapable)(nil), client)
+		require.Implements(t, (*interface{ SetSIPPort(uint16) })(nil), client)
 		return
 	}
 	require.IsType(t, &UnixFirewallClient{}, client)

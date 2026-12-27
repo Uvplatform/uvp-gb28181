@@ -5,7 +5,21 @@ import type { BaseResult } from "./types";
 export type SecurityMode = "observe" | "protect" | "strict" | "protect_app";
 export type SecurityRiskScope = "source" | "device";
 export type SecurityEventSeverity = "high" | "medium" | "low";
-export type SecurityFirewallState = "applied" | "pending" | "failed";
+export type SecurityFirewallState = "applied" | "pending" | "failed" | "inactive";
+export type SecurityTrendPeriod = "1h" | "24h" | "7d";
+export interface SecurityTrendBucket {
+  bucketAt: string;
+  detected: number;
+  banned: number;
+}
+export interface SecurityTrend {
+  from: string;
+  asOf: string;
+  bucketSeconds: number;
+  persistent: boolean;
+  points: SecurityTrendBucket[];
+}
+
 export interface SecurityEventAggregate {
   bucketAt: string;
   sourceIp: string;
@@ -25,6 +39,7 @@ export interface SecurityEventAggregate {
   lastSeenAt: string;
 }
 export interface FirewallBan {
+  applicationActive?: boolean;
   decision: {
     decisionId: string;
     sourceIp: string;
@@ -66,12 +81,17 @@ export interface SecurityPolicy {
   allowlist: string[];
 }
 export interface AgentStatus {
+  deployment?: "linux" | "windows" | "docker" | "compose";
+  capability?: "unknown" | "supported" | "unsupported";
   connected: boolean;
   appliedRules: number;
   lastError?: string;
   checkedAt?: string;
 }
 export interface SecuritySnapshot {
+  persistent?: boolean;
+  persistenceError?: boolean;
+  autoBanEnabled?: boolean;
   mode: SecurityMode;
   dropped: number;
   sampled: number;
@@ -82,7 +102,11 @@ export interface SecuritySnapshot {
 }
 export type AccessListType = "blacklist" | "allowlist";
 export type AccessMatchType = "ip" | "cidr" | "user_agent";
+export type RuleFirewallState = SecurityFirewallState | "unsupported" | "partial" | "exempt";
 export interface SecurityAccessRule {
+  origin?: "auto" | "manual";
+  firewallState?: RuleFirewallState;
+  ban?: FirewallBan;
   id: number;
   listType: AccessListType;
   matchType: AccessMatchType;
@@ -111,6 +135,9 @@ export interface SecurityBanPageParams extends SecurityPageParams {
   firewallState?: SecurityFirewallState;
 }
 export interface SecurityRulePageParams extends SecurityPageParams {
+  origin?: "all" | "manual" | "auto";
+  firewallState?: RuleFirewallState;
+  exactValue?: string;
   keyword?: string;
   matchType?: AccessMatchType;
   status?: "enabled" | "disabled";
@@ -124,6 +151,13 @@ export interface SecurityPage<T> {
 
 export const getSecuritySnapshot = () =>
   http.request<BaseResult<SecuritySnapshot>>("get", baseUrlApi("gb28181/security/snapshot"));
+export const getSecurityTrend = (period: SecurityTrendPeriod) =>
+  http.request<BaseResult<SecurityTrend>>(
+    "get",
+    baseUrlApi("gb28181/security/events"),
+    { params: { trend: period } },
+    { showErrorMessage: false }
+  );
 export const listSecurityEvents = (params: SecurityEventPageParams = {}) =>
   http.request<BaseResult<SecurityPage<SecurityEventAggregate>>>("get", baseUrlApi("gb28181/security/events"), { params });
 export const listSecurityBans = (params: SecurityBanPageParams = {}) =>

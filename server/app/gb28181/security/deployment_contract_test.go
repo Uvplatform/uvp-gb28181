@@ -105,3 +105,36 @@ func TestStandalonePackageShipsFirewallAgent(t *testing.T) {
 	require.Contains(t, bootstrap, "NewSocketPresenceClient")
 	require.Contains(t, bootstrap, "SetSIPPort")
 }
+
+func TestDockerAndWindowsFirewallDistribution(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../deploy", name))
+		require.NoError(t, err)
+		return string(data)
+	}
+	for _, s := range []string{"compose/build-images.sh", "compose/package-offline.sh", "all-in-one/prepare.py"} {
+		require.Contains(t, read(s), "uvp-firewall-agent")
+	}
+	require.Contains(t, read("compose/package-offline.sh"), "tools/uvp-firewall.sh")
+	compose := read("compose/compose.yml")
+	require.Contains(t, compose, "UVP_FIREWALL_DIR:-./run/firewall-disabled}:/run/uvp-sip-firewall:ro")
+	require.NotContains(t, compose, "NET_ADMIN")
+	require.NotContains(t, compose, "privileged: true")
+	require.Contains(t, compose, "UVP_GB28181_FIREWALL_SOCKET: /run/uvp-sip-firewall/firewall-agent.sock")
+	require.Contains(t, read("all-in-one/entrypoint.sh"), "FIREWALL_AGENT_SOCKET=/run/uvp-sip-firewall/firewall-agent.sock")
+	installer := read("compose/uvp-firewall.sh")
+	require.Contains(t, installer, "RuntimeDirectoryPreserve=yes")
+	require.Contains(t, installer, "nft delete table inet uvp_sip_guard")
+	require.NotContains(t, installer, "flush ruleset")
+	windows := read("standalone-windows/build-standalone.ps1")
+	require.Contains(t, windows, `bin\uvp-firewall-agent.exe`)
+	require.Contains(t, windows, `cmd\uvp-firewall-agent`)
+	require.Contains(t, windows, "install-firewall.ps1")
+	winInstall := read("standalone-windows/install-firewall.ps1")
+	require.Contains(t, winInstall, "--user-sid")
+	require.Contains(t, winInstall, "-DependsOn MpsSvc")
+	require.Contains(t, winInstall, "--cleanup")
+	require.NotContains(t, winInstall, "Set-NetFirewallProfile")
+}

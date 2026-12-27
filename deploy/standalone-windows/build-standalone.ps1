@@ -320,6 +320,7 @@ Ok "仓库结构 / 第三方二进制 / 工具链齐备（vendor: $VendorDir）"
 $ServerExeOut = Join-Path $ServerDir 'bin\uvp-server.exe'
 $SetupExeOut  = Join-Path $ServerDir 'bin\uvp-setup.exe'
 # 升级助手：与 Linux 版同一个 main，Windows 侧另外补了平台实现（AF_UNIX + 就地替换适配器）。
+$FirewallExeOut = Join-Path $ServerDir 'bin\uvp-firewall-agent.exe'
 $UpdaterExeOut = Join-Path $ServerDir 'bin\uvp-updater.exe'
 $TrayExeOut    = Join-Path $ServerDir 'bin\uvp-tray.exe'
 $DistIndex    = Join-Path $WebDir 'dist\index.html'
@@ -337,6 +338,7 @@ if ($SkipBuild) {
             -Arguments @('build', '-ldflags', "-s -w $BackendBuildFlag", '-o', $ServerExeOut, '.')
         Invoke-Native -FilePath $goExe -What '辅助工具编译（uvp-setup）' `
             -Arguments @('build', '-ldflags', '-s -w', '-o', $SetupExeOut, '.\cmd\uvp-setup')
+        Invoke-Native -FilePath $goExe -What '防火墙服务编译' -Arguments @('build', '-ldflags', '-s -w', '-o', $FirewallExeOut, '.\cmd\uvp-firewall-agent')
         Invoke-Native -FilePath $goExe -What '升级助手编译（uvp-updater）' `
             -Arguments @('build', '-ldflags', '-s -w', '-o', $UpdaterExeOut, '.\cmd\uvp-updater')
         # 托盘启动器：必须用 -H=windowsgui 只留 GUI 子系统，否则双击会闪一个控制台黑窗。
@@ -502,6 +504,7 @@ $goRoots  = @($ServerDir)
 $webRoots = @(Join-Path $WebDir 'src')
 Assert-Fresh -Artifact $ServerExeOut -Label '后端二进制'      -SourceRoots $goRoots
 Assert-Fresh -Artifact $SetupExeOut  -Label 'uvp-setup 二进制' -SourceRoots $goRoots
+Assert-Fresh -Artifact $FirewallExeOut -Label 'uvp-firewall-agent 二进制' -SourceRoots $goRoots
 Assert-Fresh -Artifact $TrayExeOut   -Label 'uvp-tray 二进制'  -SourceRoots $goRoots
 # ⚠️ uvp-updater.exe 不在这里比（-SkipBuild 时连 Go 工具链都可能没有）：
 #    它由升级通道单独签名发布，包内只做存在性校验（见下方「升级助手」段）。
@@ -529,6 +532,7 @@ if (-not $backendBuildInfo.Contains($BackendBuildFlag + '"')) {
     Fail "后端二进制缺少构建标识 $BuildID，请重新编译"
 }
 Copy-Item -LiteralPath $ServerExeOut -Destination (Join-Path $Pkg 'bin\uvp-server.exe') -Force
+Copy-Item -LiteralPath $FirewallExeOut -Destination (Join-Path $Pkg 'bin\uvp-firewall-agent.exe') -Force
 Copy-Item -LiteralPath $SetupExeOut  -Destination (Join-Path $Pkg 'bin\uvp-setup.exe')  -Force
 Det 'bin\uvp-server.exe · bin\uvp-setup.exe'
 
@@ -863,7 +867,7 @@ Write-Utf8NoBom -Path (Join-Path $Pkg 'config\config.env') -Text $envBody
 Ok 'config.env 已写入（16 个端口 + SIP 报文诊断密钥 + OpenAPI 主密钥）'
 
 # ---- 顶层脚本与说明 ----
-foreach ($f in @('uvp-gb28181-ctl.ps1', 'uvp-gb28181-ctl.cmd', 'start.cmd', 'stop.cmd', 'status.cmd', 'reset-password.cmd')) {
+foreach ($f in @('install-firewall.ps1', 'uvp-gb28181-ctl.ps1', 'uvp-gb28181-ctl.cmd', 'start.cmd', 'stop.cmd', 'status.cmd', 'reset-password.cmd')) {
     $src = Join-Path $WinDir $f
     if (-not (Test-Path -LiteralPath $src)) { Fail "缺少 $f（deploy\standalone-windows\ 下应有）" }
     Copy-Item -LiteralPath $src -Destination (Join-Path $Pkg $f) -Force

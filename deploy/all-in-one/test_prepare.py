@@ -28,9 +28,9 @@ class ContextTests(unittest.TestCase):
         for path in ("resource/cert/uvp.key", "vendor/zlm/default.pem", "vendor/zlm/www/rtp/a.ts",
                      "vendor/zlm/www/chat/record.mp4", "resource/public/uploads/user.jpg",
                      "resource/public/gb-channel-snapshot/a.png", "resource/public/.env",
-                     "data/uvp.db", "updater/uvp-updater", "bin/uvp-firewall-agent"):
+                     "data/uvp.db", "updater/uvp-updater"):
             self.files[path] = "fixture"
-        for path in ("bin/uvp-server", "bin/uvp-setup", "vendor/nginx/sbin/nginx",
+        for path in ("bin/uvp-server", "bin/uvp-setup", "bin/uvp-firewall-agent", "vendor/nginx/sbin/nginx",
                      "vendor/redis/redis-server", "vendor/redis/redis-cli",
                      "vendor/zlm/MediaServer", "vendor/zlm/bin/ffmpeg"):
             self.files[path] = "\x7fELF\x02\x01" + "\0" * 12 + ">\0"
@@ -48,6 +48,9 @@ class ContextTests(unittest.TestCase):
     def test_only_templates_and_public_seed_survive(self):
         self.assertEqual(self.build(), "test")
         app = self.root / "amd64"
+        self.assertFalse((app / "bin/uvp-firewall-agent").exists())
+        self.assertTrue((app / "host-tools/uvp-firewall-agent").exists())
+        self.assertTrue((app / "host-tools/uvp-firewall.sh").exists())
         for path in self.files:
             target = app / path
             if target.is_file():

@@ -338,3 +338,20 @@ icacls "本包路径\data\process-authority" /inheritance:r ^
        /grant:r "%USERDOMAIN%\%USERNAME%:(OI)(CI)F" ^
        /grant:r "SYSTEM:(OI)(CI)F" /grant:r "Administrators:(OI)(CI)F" /T
 ```
+
+## 可选的 Windows Defender 防火墙联动
+
+「仅应用层保护」不需要额外安装。要在 Windows 网络入口拦截已确认的来源，请在绿色包根目录用管理员 PowerShell 执行以下命令。
+
+```powershell
+.\install-firewall.ps1
+Get-Service UVPSIPFirewall
+```
+
+默认授权首次安装时的用户。如果后端由另一个账号启动，请用 `.\install-firewall.ps1 -BackendAccount '计算机名\用户名'` 指定该账号。服务程序安装在 Program Files 的受保护目录，通过仅限本机的命名管道接受请求。一台主机只供一个 UVP 实例使用。安装后无需以管理员身份运行平台。
+
+服务不会改变 Windows 的防火墙总开关和配置文件。确认当前活动网络已启用防火墙、允许本地规则，随后在「国标接入安全」核对代理状态并保存「保护」或「严格」。代理只管理 `UVP GB28181 SIP Guard` 组的 TCP 和 UDP 入站规则，限定平台当前 SIP 端口及封禁来源，默认豁免本机及私网来源。没有待封禁来源时不会创建空地址规则。
+
+在「国标接入安全 → 黑名单」按来源查看自动封禁和手动添加的规则。保护和严格模式下，启用的 IP 与 CIDR 规则会同步到主机的 SIP 端口，User-Agent 只在应用层拦截。白名单优先，部分重叠的网段只封禁其余地址。同一地址有多个来源时，解除一条后其他规则继续生效。升级时请同步更新后端和主机代理，并在黑名单中核对防火墙状态。
+
+更换绿色包后，在新包中再次运行安装脚本更新服务。卸载前先切换至「仅应用层保护」，然后执行 `.\install-firewall.ps1 -Uninstall`。历史限时名单保留到期时间，新建黑白名单一直有效，直到停用或删除。

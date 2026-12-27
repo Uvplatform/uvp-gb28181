@@ -12,6 +12,7 @@ import (
 
 type UnixFirewallClient struct {
 	socketPath string
+	dial       func(context.Context) (net.Conn, error)
 	timeout    time.Duration
 	// sipPort 随每次请求下发，代理据此把 nft 规则里的 dport 对齐到平台**当前**
 	// 生效的 SIP 端口。
@@ -61,8 +62,23 @@ func (c *UnixFirewallClient) Status() AgentStatus {
 }
 
 func (c *UnixFirewallClient) Reconcile(decisions []BanDecision) error {
-	_, err := c.call(unixFirewallRequest{Action: "reconcile", Decisions: decisions})
-	return err
+	response, err := c.call(unixFirewallRequest{Action: "reconcile", Decisions: decisions})
+	if err != nil {
+		return err
+	}
+	// The host has its own protected networks and may omit a requested IP.
+	// Never mark that source as applied solely because RPC delivery succeeded.
+	expected := make(map[string]struct{}, len(decisions))
+	now := time.Now()
+	for _, d := range decisions {
+		if d.ActiveAt(now) {
+			expected[d.SourceIP] = struct{}{}
+		}
+	}
+	if len(expected) > 0 && (!response.Status.Connected || response.Status.AppliedRules < len(expected)) {
+		return errors.New("主机未确认全部封禁来源，请核对代理状态与主机白名单")
+	}
+	return nil
 }
 
 type unixFirewallRequest struct {
@@ -88,8 +104,13 @@ func (c *UnixFirewallClient) call(req unixFirewallRequest) (unixFirewallResponse
 	req.SIPPort = c.sipPort
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "unix", c.socketPath)
+	var conn net.Conn
+	var err error
+	if c.dial != nil {
+		conn, err = c.dial(ctx)
+	} else {
+		conn, err = (&net.Dialer{}).DialContext(ctx, "unix", c.socketPath)
+	}
 	if err != nil {
 		return response, err
 	}

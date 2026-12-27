@@ -29,17 +29,18 @@ const (
 )
 
 type AccessRule struct {
-	ID         uint64           `json:"id"`
-	ListType   AccessListType   `json:"listType"`
-	MatchType  AccessMatchType  `json:"matchType"`
-	MatchValue string           `json:"matchValue"`
-	Scope      string           `json:"scope"`
-	Status     AccessRuleStatus `json:"status"`
-	ExpiresAt  *time.Time       `json:"expiresAt,omitempty"`
-	Note       string           `json:"note"`
-	CreatedBy  string           `json:"createdBy"`
-	CreatedAt  time.Time        `json:"createdAt"`
-	UpdatedAt  time.Time        `json:"updatedAt"`
+	FirewallState string           `json:"firewallState,omitempty"`
+	ID            uint64           `json:"id"`
+	ListType      AccessListType   `json:"listType"`
+	MatchType     AccessMatchType  `json:"matchType"`
+	MatchValue    string           `json:"matchValue"`
+	Scope         string           `json:"scope"`
+	Status        AccessRuleStatus `json:"status"`
+	ExpiresAt     *time.Time       `json:"expiresAt,omitempty"`
+	Note          string           `json:"note"`
+	CreatedBy     string           `json:"createdBy"`
+	CreatedAt     time.Time        `json:"createdAt"`
+	UpdatedAt     time.Time        `json:"updatedAt"`
 }
 
 func (r AccessRule) Validate() error {
@@ -60,6 +61,9 @@ func (r AccessRule) Validate() error {
 			return ErrInvalidAddress
 		}
 	case MatchUserAgent:
+		if r.ListType == ListAllowlist && r.Status != RuleDisabled {
+			return errors.New("白名单仅支持 IP 和 CIDR")
+		}
 		if len(value) > 255 || strings.ContainsAny(value, "\r\n") {
 			return errors.New("invalid user agent rule")
 		}
@@ -95,6 +99,9 @@ func (r AccessRule) Matches(sourceIP, userAgent string, now time.Time) bool {
 }
 
 func (r AccessRule) EnforcementLayer() EnforcementLayer {
+	if r.ListType == ListBlacklist && (r.MatchType == MatchIP || r.MatchType == MatchCIDR) {
+		return EnforcementHostFirewall
+	}
 	return EnforcementApplication
 }
 

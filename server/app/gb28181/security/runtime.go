@@ -3,7 +3,8 @@ package security
 import (
 	"context"
 	"errors"
-	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,13 +12,16 @@ import (
 )
 
 type RuntimeSnapshot struct {
-	Mode    Mode
-	Dropped int64
-	Sampled int64
-	Events  []EventAggregate
-	Bans    []FirewallBan
-	Agent   AgentStatus
-	AsOf    time.Time
+	Persistent       bool
+	AutoBanEnabled   bool
+	PersistenceError bool
+	Mode             Mode
+	Dropped          int64
+	Sampled          int64
+	Events           []EventAggregate
+	Bans             []FirewallBan
+	Agent            AgentStatus
+	AsOf             time.Time
 }
 
 const startupBanStatePersistenceError = "startup ban state persistence unavailable"
@@ -31,6 +35,7 @@ type Runtime struct {
 	admit          *Admission
 	scorer         *Scorer
 	events         *AggregateStore
+	trend          trendHistory
 	bans           *BanStore
 	agent          FirewallAgentClient
 	store          Store
@@ -40,6 +45,10 @@ type Runtime struct {
 	subsMu         sync.Mutex
 	subs           map[chan RuntimeSnapshot]struct{}
 	enforcementMu  sync.Mutex
+	matcher        *AccessRuleMatcher
+	pending        map[string]FirewallBan
+	persistFailed  atomic.Bool
+	rulesStale     atomic.Bool
 	agentHealth    AgentStatus
 	startupError   string
 	lastPublished  time.Time
@@ -163,7 +172,7 @@ func NewPersistentRuntime(ctx context.Context, store Store, clock Clock, agent F
 			if changed {
 				// Admission must remain effective even when a legacy row cannot
 				// be rewritten during startup. Keep the warning visible through
-				// AgentStatus; the next startup retries the write.
+				// AgentStatus; maintenance retries the write.
 				if saveErr := store.SaveBan(ctx, normalized); saveErr != nil {
 					startupError = true
 				}
@@ -182,7 +191,7 @@ func NewPersistentRuntime(ctx context.Context, store Store, clock Clock, agent F
 		r.mu.Unlock()
 	}
 	r.stop, r.done = make(chan struct{}), make(chan struct{})
-	r.persist = newEventPersister(store)
+	r.persist = newEventPersister(store, r.trend.committed)
 	r.admit.banHits = make(map[banHitKey]banHit)
 	go r.runAgentMaintenance()
 	return r, nil
@@ -281,6 +290,9 @@ func (r *Runtime) recordEvent(event Event) bool {
 
 func (r *Runtime) recordAggregate(item EventAggregate) {
 	r.events.add(item)
+	if r.store == nil {
+		r.trend.record(item)
+	}
 	if r.persist != nil && !r.persist.enqueue(item) {
 		r.persistDropped.Add(item.Count)
 	}
@@ -291,14 +303,18 @@ func (r *Runtime) recordAggregate(item EventAggregate) {
 func (r *Runtime) applyBan(decision BanDecision) error {
 	item, _ := r.bans.Get(decision.SourceIP, r.clock.Now())
 	if r.store != nil {
-		if err := r.store.SaveBan(context.Background(), item); err != nil {
+		if err := r.persistBan(item); err != nil {
 			r.bans.MarkAgentFailed(decision.SourceIP, "persist ban: "+err.Error())
+			item, _ = r.bans.Get(decision.SourceIP, r.clock.Now())
+			r.queueBan(item)
 			return err
 		}
 	}
 	var err error
 	if r.Policy().Mode == ModeApplication {
-		err = ErrFirewallUnsupported
+		r.bans.markInactive(decision.SourceIP)
+	} else if _, ok := r.agent.(ReconcileCapable); ok && r.hasManualTarget(decision.SourceIP) {
+		return r.reconcileLocked()
 	} else if r.agent != nil {
 		err = r.agent.Ban(decision)
 	} else {
@@ -309,12 +325,12 @@ func (r *Runtime) applyBan(decision BanDecision) error {
 		err = nil
 	} else if err != nil {
 		r.bans.MarkAgentFailed(decision.SourceIP, err.Error())
-	} else {
+	} else if r.Policy().Mode != ModeApplication {
 		r.bans.MarkApplied(decision.SourceIP, r.clock.Now())
 	}
 	item, _ = r.bans.Get(decision.SourceIP, r.clock.Now())
 	if r.store != nil {
-		if saveErr := r.store.SaveBan(context.Background(), item); saveErr != nil {
+		if saveErr := r.persistBan(item); saveErr != nil {
 			r.bans.MarkAgentFailed(decision.SourceIP, "persist ban: "+saveErr.Error())
 			err = errors.Join(err, saveErr)
 		}
@@ -324,18 +340,36 @@ func (r *Runtime) applyBan(decision BanDecision) error {
 
 func (r *Runtime) Snapshot() RuntimeSnapshot {
 	r.mu.RLock()
-	policy, clock := r.policy, r.clock
+	policy, clock, startupFailed := r.policy, r.clock, r.startupError != ""
 	r.mu.RUnlock()
 	persistDropped := r.persistDropped.Load()
 	if r.persist != nil {
 		persistDropped += r.persist.dropped.Load()
 	}
-	return RuntimeSnapshot{Mode: policy.Mode, Dropped: r.admit.Dropped() + r.events.Dropped() + persistDropped, Sampled: r.admit.Sampled(), Events: r.events.Snapshot(), Bans: r.bans.List(clock.Now()), Agent: r.AgentStatus(), AsOf: clock.Now()}
+	return RuntimeSnapshot{
+		Persistent: r.store != nil, AutoBanEnabled: r.autoBanEnabled() && policy.Mode != ModeObserve,
+		PersistenceError: r.persistFailed.Load() || r.rulesStale.Load() || startupFailed,
+		Mode:             policy.Mode, Dropped: r.admit.Dropped() + r.events.Dropped() + persistDropped,
+		Sampled: r.admit.Sampled(), Events: r.events.Snapshot(), Bans: r.Bans(), Agent: r.AgentStatus(), AsOf: clock.Now(),
+	}
 }
 
 func (r *Runtime) Events() []EventAggregate { return r.events.Snapshot() }
-func (r *Runtime) Bans() []FirewallBan      { return r.bans.List(r.clock.Now()) }
-func (r *Runtime) Policy() Policy           { r.mu.RLock(); defer r.mu.RUnlock(); return r.policy }
+func (r *Runtime) Bans() []FirewallBan {
+	now := r.clock.Now()
+	items := r.bans.List(now)
+	r.mu.RLock()
+	policy, matcher := r.policy, r.matcher
+	r.mu.RUnlock()
+	for i := range items {
+		item := &items[i]
+		ip := item.Decision.SourceIP
+		item.ApplicationActive = (item.Status == BanActive || item.Status == BanAgentFailed) && policy.Mode != ModeObserve &&
+			!policy.IsAllowlisted(ip) && !matcher.IsTrustedSource(ip, "", now)
+	}
+	return items
+}
+func (r *Runtime) Policy() Policy { r.mu.RLock(); defer r.mu.RUnlock(); return r.policy }
 func (r *Runtime) AccessRules(listType AccessListType) []AccessRule {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -349,8 +383,13 @@ func (r *Runtime) AccessRules(listType AccessListType) []AccessRule {
 }
 
 func (r *Runtime) CreateAccessRule(rule *AccessRule, actor string) error {
+	r.enforcementMu.Lock()
+	defer r.enforcementMu.Unlock()
 	if r.store == nil {
 		return errors.New("security store unavailable")
+	}
+	if rule == nil {
+		return errors.New("access rule is required")
 	}
 	rule.CreatedBy = actorOrSystem(actor)
 	if err := r.store.CreateAccessRule(context.Background(), rule); err != nil {
@@ -360,6 +399,8 @@ func (r *Runtime) CreateAccessRule(rule *AccessRule, actor string) error {
 }
 
 func (r *Runtime) UpdateAccessRule(rule AccessRule, actor string) error {
+	r.enforcementMu.Lock()
+	defer r.enforcementMu.Unlock()
 	if r.store == nil {
 		return errors.New("security store unavailable")
 	}
@@ -371,6 +412,8 @@ func (r *Runtime) UpdateAccessRule(rule AccessRule, actor string) error {
 }
 
 func (r *Runtime) DeleteAccessRule(id uint64, actor string) error {
+	r.enforcementMu.Lock()
+	defer r.enforcementMu.Unlock()
 	if r.store == nil {
 		return errors.New("security store unavailable")
 	}
@@ -382,17 +425,26 @@ func (r *Runtime) DeleteAccessRule(id uint64, actor string) error {
 
 func (r *Runtime) reloadAccessRules() error {
 	rules, err := r.store.ListAccessRules(context.Background(), "")
+	r.rulesStale.Store(err != nil)
 	if err != nil {
 		return err
 	}
 	r.setAccessRules(rules)
+	// The database commit succeeded. Publish agent failures through the ledger
+	// and health endpoint; retry automatically without duplicating the edit.
+	_ = r.reconcileLocked()
 	return nil
 }
 
 func (r *Runtime) setAccessRules(rules []AccessRule) {
+	matcher := NewAccessRuleMatcher(rules)
 	r.mu.Lock()
-	r.accessRules = append([]AccessRule(nil), rules...)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	r.accessRules = append([]AccessRule(nil), matcher.rules...)
+	r.matcher = matcher
+	r.scorer.mu.Lock()
+	r.scorer.rules = matcher
+	r.scorer.mu.Unlock()
 	r.admit.SetAccessRules(rules)
 }
 
@@ -402,27 +454,65 @@ func (r *Runtime) UpdatePolicy(policy Policy, actors ...string) error {
 	if err := policy.Validate(); err != nil {
 		return err
 	}
+	if r.store == nil && !r.autoBanEnabled() {
+		return ErrPersistenceUnavailable
+	}
+	if err := r.flushPending(context.Background()); err != nil {
+		return err
+	}
 	policy = policy.WithPermanentAutoBan()
 	previous := r.Policy()
-	active := r.bans.List(r.clock.Now())
-	decisions := enforcementDecisions(policy, active, r.clock.Now())
+	now := r.clock.Now()
+	active := r.bans.List(now)
+	nextPlan := r.hostPlan(policy, active, now)
+	desired := nextPlan.targets
+	priorPlan := r.hostPlan(previous, active, now)
+	prior := priorPlan.targets
 	reconciler, canReconcile := r.agent.(ReconcileCapable)
-	// The native Windows client has no host-firewall integration. A Linux
-	// socket client can be temporarily unavailable and must still pass activation.
-	_, platformUnsupported := r.agent.(*UnsupportedFirewallClient)
-	activating := !platformUnsupported && (previous.Mode == ModeObserve || previous.Mode == ModeApplication) &&
-		(policy.Mode == ModeProtect || policy.Mode == ModeStrict)
-	var verifiedStatus AgentStatus
-	if activating {
-		if !canReconcile || isFirewallUnsupported(r.agent) {
-			return fmt.Errorf("%w: %w", ErrFirewallActivation, ErrFirewallUnsupported)
+	_, nativeUnsupported := r.agent.(*UnsupportedFirewallClient)
+	unsupported := isFirewallUnsupported(r.agent)
+	activating := !nativeUnsupported && (previous.Mode == ModeObserve || previous.Mode == ModeApplication) && (policy.Mode == ModeProtect || policy.Mode == ModeStrict)
+	if activating && (!canReconcile || unsupported) {
+		return errors.Join(ErrFirewallActivation, ErrFirewallUnsupported)
+	}
+	if unsupported && !nativeUnsupported && len(prior) > 0 && len(desired) < len(prior) {
+		if len(priorPlan.manual) > 0 {
+			return errors.Join(ErrFirewallActivation, ErrFirewallUnsupported)
 		}
-		if err := reconciler.Reconcile(decisions); err != nil {
-			return errors.Join(ErrFirewallActivation, err, clearFailedActivation(reconciler))
+		// A deployment that has never had an agent can still select application-only protection.
+		for _, item := range active {
+			if (item.Status == BanActive || item.Status == BanAgentFailed) && (item.AgentState == AgentStateApplied || item.AgentState == AgentStateFailed) {
+				return errors.Join(ErrFirewallActivation, ErrFirewallUnsupported)
+			}
 		}
-		verifiedStatus = agentStatus(r.agent)
-		if !verifiedStatus.Connected {
-			return errors.Join(ErrFirewallActivation, errors.New(verifiedStatus.LastError), clearFailedActivation(reconciler))
+	}
+	// Reconcile both directions before committing. On a partial agent failure or
+	// a failed database commit restore the previous set, including prior bans.
+	staged := canReconcile && !unsupported
+	rollback := func(cause error) error {
+		if staged {
+			if err := reconciler.Reconcile(prior); err != nil {
+				r.updateFirewallLedger(active, priorPlan, false, err)
+				r.mu.Lock()
+				r.agentHealth.LastError = ErrFirewallCleanup.Error()
+				r.mu.Unlock()
+				return errors.Join(cause, ErrFirewallCleanup, err)
+			}
+		}
+		return cause
+	}
+	var status AgentStatus
+	if staged {
+		if err := reconciler.Reconcile(desired); err != nil {
+			if !activating && errors.Is(err, ErrFirewallUnsupported) && len(prior) == 0 {
+				unsupported, staged = true, false
+			} else {
+				return rollback(errors.Join(ErrFirewallActivation, err))
+			}
+		}
+		status = agentStatus(r.agent)
+		if activating && !status.Connected {
+			return rollback(errors.Join(ErrFirewallActivation, errors.New(status.LastError)))
 		}
 	}
 	actor := "system"
@@ -431,50 +521,25 @@ func (r *Runtime) UpdatePolicy(policy Policy, actors ...string) error {
 	}
 	if r.store != nil {
 		if err := r.store.SavePolicy(context.Background(), policy, actor); err != nil {
-			if activating {
-				return errors.Join(err, clearFailedActivation(reconciler))
-			}
-			return err
+			return rollback(err)
 		}
+	}
+	if unsupported {
+		status = agentStatus(r.agent)
 	}
 	r.mu.Lock()
 	r.policy = policy
-	if activating {
-		r.agentHealth = verifiedStatus
+	if staged || unsupported {
+		r.agentHealth = status
 	}
 	r.mu.Unlock()
-	r.admit.SetPolicy(policy)
 	r.scorer.SetPolicy(policy)
-	for _, item := range active {
-		if item.Status == BanActive || item.Status == BanAgentFailed {
-			r.admit.Unban(item.Decision.SourceIP)
-		}
-	}
-	for _, item := range decisions {
-		_ = r.admit.Ban(item.SourceIP, item.ExpiresAt())
-	}
-	if canReconcile && !activating && !isFirewallUnsupported(r.agent) {
-		if err := reconciler.Reconcile(firewallDecisions(policy, decisions)); err != nil {
-			if !errors.Is(err, ErrFirewallUnsupported) {
-				return err
-			}
-		}
+	r.admit.replacePolicyBans(policy, enforcementDecisions(policy, active, r.clock.Now()))
+	if staged || unsupported {
+		r.updateFirewallLedger(active, nextPlan, unsupported, nil)
+		_ = r.flushPending(context.Background())
 	}
 	return nil
-}
-
-func clearFailedActivation(agent ReconcileCapable) error {
-	if err := agent.Reconcile(nil); err != nil {
-		return fmt.Errorf("%w: %w", ErrFirewallCleanup, err)
-	}
-	return nil
-}
-
-func firewallDecisions(policy Policy, decisions []BanDecision) []BanDecision {
-	if policy.Mode == ModeApplication {
-		return nil
-	}
-	return decisions
 }
 
 func enforcementDecisions(policy Policy, bans []FirewallBan, now time.Time) []BanDecision {
@@ -492,6 +557,7 @@ func enforcementDecisions(policy Policy, bans []FirewallBan, now time.Time) []Ba
 	}
 	return decisions
 }
+
 func (r *Runtime) Unban(identifier, actor string) error {
 	r.enforcementMu.Lock()
 	defer r.enforcementMu.Unlock()
@@ -499,20 +565,45 @@ func (r *Runtime) Unban(identifier, actor string) error {
 	if !ok {
 		return errors.New("ban not found")
 	}
-	if r.Policy().Mode != ModeApplication && r.agent != nil {
+	r.flushBanHits()
+	if err := r.flushPending(context.Background()); err != nil {
+		return err
+	}
+	var restore func() error
+	if agent, ok := r.agent.(ReconcileCapable); ok && r.hasManualTarget(item.Decision.SourceIP) && !isFirewallUnsupported(r.agent) {
+		now := r.clock.Now()
+		active := r.bans.List(now)
+		remaining := make([]FirewallBan, 0, len(active))
+		for _, ban := range active {
+			if ban.Decision.DecisionID != item.Decision.DecisionID {
+				remaining = append(remaining, ban)
+			}
+		}
+		restore = func() error { return agent.Reconcile(r.hostPlan(r.Policy(), active, now).targets) }
+		if err := agent.Reconcile(r.hostPlan(r.Policy(), remaining, now).targets); err != nil {
+			return errors.Join(err, restore())
+		}
+	} else if r.Policy().Mode != ModeApplication && r.agent != nil {
 		if err := r.agent.Unban(item.Decision.SourceIP); err != nil && !errors.Is(err, ErrFirewallUnsupported) {
 			return err
 		}
 	}
 	if r.store != nil {
 		if err := r.store.Unban(context.Background(), item.Decision.SourceIP, actor, r.clock.Now()); err != nil {
+			if restore != nil {
+				return errors.Join(err, restore())
+			}
 			return err
 		}
 	}
 	r.scorer.Unban(item.Decision.SourceIP)
 	r.admit.Unban(item.Decision.SourceIP)
 	r.flushBanHits()
-	r.bans.Unban(item.Decision.SourceIP, actor, r.clock.Now())
+	released, _ := r.bans.Unban(item.Decision.SourceIP, actor, r.clock.Now())
+	if _, dirty := r.pending[released.Decision.DecisionID]; dirty {
+		r.queueBan(released)
+		_ = r.flushPending(context.Background())
+	}
 	return nil
 }
 
@@ -526,7 +617,10 @@ func (r *Runtime) Close(ctx context.Context) error {
 		}
 	}
 	if r.persist != nil {
-		return r.persist.Close(ctx)
+		r.enforcementMu.Lock()
+		err := r.flushPending(ctx)
+		r.enforcementMu.Unlock()
+		return errors.Join(err, r.persist.Close(ctx))
 	}
 	return nil
 }
@@ -534,6 +628,12 @@ func (r *Runtime) AgentStatus() AgentStatus {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	status := r.agentHealth
+	status.Deployment = runtime.GOOS
+	if runtime.GOOS == "linux" {
+		if kind := os.Getenv("UVP_UPGRADE_DEPLOYMENT"); kind == "compose" || kind == "docker" {
+			status.Deployment = kind
+		}
+	}
 	if r.startupError != "" {
 		status.LastError = r.startupError
 	}
@@ -556,6 +656,9 @@ func (r *Runtime) runAgentMaintenance() {
 		case <-hitTicker.C:
 			r.enforcementMu.Lock()
 			flushed := r.flushBanHits()
+			if flushed {
+				_ = r.flushPending(context.Background())
+			}
 			r.enforcementMu.Unlock()
 			if flushed {
 				r.publishCurrent()
@@ -575,6 +678,9 @@ func (r *Runtime) flushBanHits() bool {
 func (r *Runtime) recordBanHits(hits map[banHitKey]banHit) bool {
 	for key, hit := range hits {
 		r.bans.recordBlocked(key.source, hit.last, hit.count)
+		if item, ok := r.bans.Get(key.source, r.clock.Now()); ok {
+			r.queueBan(item)
+		}
 		r.recordAggregate(EventAggregate{
 			BucketAt: hit.first.Truncate(time.Minute), SourceIP: key.source, Transport: key.transport,
 			Method: "UNKNOWN", RiskScope: ScopeSource, Reason: ReasonActiveBan,
@@ -588,64 +694,31 @@ func (r *Runtime) recordBanHits(hits map[banHitKey]banHit) bool {
 func (r *Runtime) reconcileAgent() error {
 	r.enforcementMu.Lock()
 	defer r.enforcementMu.Unlock()
-	if isFirewallUnsupported(r.agent) {
-		status := agentStatus(r.agent)
-		r.mu.Lock()
-		r.agentHealth = status
-		r.mu.Unlock()
-		return nil
-	}
-	policy := r.Policy()
-	decisions := firewallDecisions(policy, enforcementDecisions(policy, r.bans.List(r.clock.Now()), r.clock.Now()))
-	var err error
-	for _, d := range decisions {
-		item, _ := r.bans.Get(d.SourceIP, r.clock.Now())
-		if r.store != nil && item.AgentState != "applied" {
-			if saveErr := r.store.SaveBan(context.Background(), item); saveErr != nil {
-				err = saveErr
-				break
-			}
-		}
-	}
-	if err == nil {
-		if reconciler, ok := r.agent.(interface{ Reconcile([]BanDecision) error }); ok {
-			err = reconciler.Reconcile(decisions)
-		} else if r.agent != nil {
-			for _, d := range decisions {
-				if err = r.agent.Ban(d); err != nil {
+	if r.startupError != "" && r.store != nil {
+		// Only legacy rows that were normalized at startup need rewriting.
+		var failed bool
+		for _, item := range r.bans.List(r.clock.Now()) {
+			if item.AgentState == AgentStateUnsupported && item.Status == BanActive {
+				if err := r.store.SaveBan(context.Background(), item); err != nil {
+					failed = true
 					break
 				}
 			}
-		} else {
-			err = errors.New("agent unavailable")
+		}
+		if !failed {
+			r.mu.Lock()
+			r.startupError = ""
+			r.mu.Unlock()
 		}
 	}
-	for _, d := range decisions {
-		before, _ := r.bans.Get(d.SourceIP, r.clock.Now())
-		if err == nil && before.AgentState == "applied" {
-			continue
-		}
-		if err != nil {
-			r.bans.MarkAgentFailed(d.SourceIP, err.Error())
-		} else {
-			r.bans.MarkApplied(d.SourceIP, r.clock.Now())
-		}
-		if r.store != nil {
-			item, _ := r.bans.Get(d.SourceIP, r.clock.Now())
-			if saveErr := r.store.SaveBan(context.Background(), item); saveErr != nil {
-				r.bans.MarkAgentFailed(d.SourceIP, "persist ban: "+saveErr.Error())
-				err = errors.Join(err, saveErr)
-			}
+	if r.rulesStale.Load() && r.store != nil {
+		rules, err := r.store.ListAccessRules(context.Background(), "")
+		if err == nil {
+			r.setAccessRules(rules)
+			r.rulesStale.Store(false)
 		}
 	}
-	status := agentStatus(r.agent)
-	if err != nil {
-		status.LastError = err.Error()
-	}
-	r.mu.Lock()
-	r.agentHealth = status
-	r.mu.Unlock()
-	return err
+	return r.reconcileLocked()
 }
 
 func (r *Runtime) publishCurrent() {

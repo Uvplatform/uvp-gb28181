@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -24,7 +25,10 @@ type securityControllerProvider struct {
 	actor         string
 }
 
-func (p *securityControllerProvider) Snapshot() SecuritySnapshot          { return SecuritySnapshot{} }
+func (p *securityControllerProvider) Snapshot() SecuritySnapshot { return SecuritySnapshot{} }
+func (p *securityControllerProvider) Trend(_ context.Context, duration, step time.Duration) (gbsecurity.Trend, error) {
+	return gbsecurity.Trend{From: time.Unix(0, 0), AsOf: time.Unix(0, 0).Add(duration), BucketSeconds: int64(step / time.Second)}, p.updateError
+}
 func (p *securityControllerProvider) Events() []gbsecurity.EventAggregate { return p.events }
 func (p *securityControllerProvider) Bans() []gbsecurity.FirewallBan      { return p.bans }
 func (p *securityControllerProvider) Policy() gbsecurity.SecurityPolicy {
@@ -230,6 +234,9 @@ func TestSecurityControllerRejectsUnknownListFilters(t *testing.T) {
 		{"/bans?firewallState=syncing", NewSecurityController(provider).Bans},
 		{"/access-rules?matchType=domain", NewSecurityController(provider).AccessRules},
 		{"/access-rules?status=archived", NewSecurityController(provider).AccessRules},
+		{"/access-rules?listType=allowlist&origin=auto", NewSecurityController(provider).AccessRules},
+		{"/access-rules?listType=blacklist&origin=random", NewSecurityController(provider).AccessRules},
+		{"/access-rules?listType=blacklist&firewallState=random", NewSecurityController(provider).AccessRules},
 	}
 	for _, tc := range cases {
 		t.Run(tc.target, func(t *testing.T) {
@@ -363,4 +370,92 @@ func TestSecurityControllerMutationsUseAuthenticatedActor(t *testing.T) {
 			require.Equal(t, "42", provider.actor)
 		})
 	}
+}
+
+func TestSecurityControllerMatchesSpecificBlacklistBeforePaging(t *testing.T) {
+	provider := &securityControllerProvider{rules: []gbsecurity.AccessRule{
+		{ID: 1, ListType: gbsecurity.ListBlacklist, MatchType: gbsecurity.MatchIP, MatchValue: "192.0.2.1", Status: gbsecurity.RuleDisabled},
+		{ID: 2, ListType: gbsecurity.ListBlacklist, MatchType: gbsecurity.MatchIP, MatchValue: "192.0.2.10"},
+	}}
+	recorder := serveSecurityList(t, "/access-rules?listType=blacklist&matchType=ip&exactValue=192.0.2.1&pageSize=1", NewSecurityController(provider).AccessRules)
+	result := decodeSecurityPage[gbsecurity.AccessRule](t, recorder)
+	require.Equal(t, 1, result.Data.Total)
+	require.Equal(t, uint64(1), result.Data.Items[0].ID)
+}
+func TestSecurityControllerFilterInactiveFirewall(t *testing.T) {
+	provider := &securityControllerProvider{bans: []gbsecurity.FirewallBan{
+		{AgentState: gbsecurity.AgentStateInactive}, {AgentState: gbsecurity.AgentStateUnsupported}, {AgentState: gbsecurity.AgentStateApplied},
+	}}
+	recorder := serveSecurityList(t, "/bans?firewallState=inactive", NewSecurityController(provider).Bans)
+	result := decodeSecurityPage[gbsecurity.FirewallBan](t, recorder)
+	require.Equal(t, 2, result.Data.Total)
+}
+
+func TestSecurityControllerTrendWindowsAndErrors(t *testing.T) {
+	provider := &securityControllerProvider{}
+	controller := NewSecurityController(provider)
+	for _, tc := range []struct {
+		period   string
+		duration time.Duration
+		seconds  int64
+	}{
+		{"1h", time.Hour, 60}, {"24h", 24 * time.Hour, 300}, {"7d", 7 * 24 * time.Hour, 3600},
+	} {
+		recorder := serveSecurityList(t, "/events?trend="+tc.period+"&page=2&pageSize=1", controller.Events)
+		var result struct {
+			Data gbsecurity.Trend `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+		require.Equal(t, tc.seconds, result.Data.BucketSeconds)
+		require.Equal(t, tc.duration, result.Data.AsOf.Sub(result.Data.From))
+	}
+	router := gin.New()
+	router.GET("/events", controller.Events)
+	provider.updateError = context.DeadlineExceeded
+	for period, code := range map[string]int{"30d": 400, "1h": 503} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest("GET", "/events?trend="+period, nil))
+		require.Equal(t, code, recorder.Code)
+		require.NotContains(t, recorder.Body.String(), "points")
+	}
+}
+
+func TestNewSecurityAccessRulesArePermanent(t *testing.T) {
+	router := gin.New()
+	router.Use(func(ctx *gin.Context) {
+		ctx.Set(consts.BindContextKeyName, &app.Claims{ClaimsUser: app.ClaimsUser{UserID: 42}})
+		ctx.Next()
+	})
+	router.POST("/access-rules", NewSecurityController(&securityControllerProvider{}).CreateAccessRule)
+	for _, kind := range []string{"allowlist", "blacklist"} {
+		body := []byte(`{"listType":"` + kind + `","matchType":"ip","matchValue":"192.0.2.8","status":"enabled","expiresAt":"2027-01-02T00:00:00Z"}`)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest("POST", "/access-rules", bytes.NewReader(body)))
+		require.Equal(t, 200, response.Code)
+		require.Contains(t, response.Body.String(), kind)
+		require.NotContains(t, response.Body.String(), "expiresAt")
+	}
+}
+
+func TestUnifiedBlacklistFiltersBeforePagingAndPreservesSeparateOrigins(t *testing.T) {
+	now := time.Now()
+	manual := gbsecurity.AccessRule{ID: 17, ListType: gbsecurity.ListBlacklist, MatchType: gbsecurity.MatchIP, MatchValue: "192.0.2.17", Status: gbsecurity.RuleEnabled, CreatedAt: now, FirewallState: "applied"}
+	auto := gbsecurity.FirewallBan{Status: gbsecurity.BanActive, AgentState: "applied", Decision: gbsecurity.BanDecision{DecisionID: "d17", SourceIP: manual.MatchValue, Permanent: true, CreatedAt: now.Add(time.Minute), TriggerMethod: "REGISTER"}}
+	released := auto
+	released.Status = gbsecurity.BanUnbanned
+	provider := &securityControllerProvider{rules: []gbsecurity.AccessRule{manual}, bans: []gbsecurity.FirewallBan{auto, released}}
+	get := func(q string) securityPageResponse[securityRuleView] {
+		return decodeSecurityPage[securityRuleView](t, serveSecurityList(t, "/access-rules?listType=blacklist&"+q, NewSecurityController(provider).AccessRules))
+	}
+	page := get("origin=all&firewallState=applied&pageSize=1")
+	require.Equal(t, 2, page.Data.Total)
+	require.Equal(t, "auto", page.Data.Items[0].Origin)
+	require.Equal(t, "d17", page.Data.Items[0].Ban.Decision.DecisionID)
+	require.Nil(t, page.Data.Items[0].ExpiresAt)
+	require.Equal(t, "manual", get("origin=all&pageSize=1&page=2").Data.Items[0].Origin)
+	require.Equal(t, 1, get("origin=auto&keyword=register").Data.Total)
+	require.Zero(t, get("origin=manual&keyword=register").Data.Total)
+	require.Zero(t, get("origin=all&firewallState=failed").Data.Total)
+	require.Equal(t, 1, get("exactValue=192.0.2.17").Data.Total)
+
 }

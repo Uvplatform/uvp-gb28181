@@ -226,7 +226,13 @@ type securityRuntimeProvider struct{ runtime *gbsecurity.Runtime }
 
 func (p securityRuntimeProvider) Snapshot() gbcontrollers.SecuritySnapshot {
 	s := p.runtime.Snapshot()
-	return gbcontrollers.SecuritySnapshot{Mode: s.Mode, Dropped: s.Dropped, Sampled: s.Sampled, Events: s.Events, Bans: s.Bans, Agent: s.Agent, AsOf: s.AsOf}
+	return gbcontrollers.SecuritySnapshot{
+		Persistent: s.Persistent, AutoBanEnabled: s.AutoBanEnabled, PersistenceError: s.PersistenceError,
+		Mode: s.Mode, Dropped: s.Dropped, Sampled: s.Sampled, Events: s.Events, Bans: s.Bans, Agent: s.Agent, AsOf: s.AsOf,
+	}
+}
+func (p securityRuntimeProvider) Trend(ctx context.Context, duration, step time.Duration) (gbsecurity.Trend, error) {
+	return p.runtime.Trend(ctx, duration, step)
 }
 func (p securityRuntimeProvider) Events() []gbsecurity.EventAggregate { return p.runtime.Events() }
 func (p securityRuntimeProvider) Bans() []gbsecurity.FirewallBan      { return p.runtime.Bans() }

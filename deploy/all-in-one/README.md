@@ -31,7 +31,7 @@ docker logs --tail 50 uvp-gb28181
 - 后端、Nginx、Redis 和 ZLM 以 UID/GID 10001 运行。启动入口只会为新卷创建 `/data/uvp` 子目录并切换身份。如果该目录已存在，请确保 UID 10001 有读写权限，且能穿过挂载点。禁止两个实例共用一个数据目录。
 - 配置在 `/opt/uvp/uvp/config`，数据库、Redis、录像和抓拍数据在 `/opt/uvp/uvp/data`，证书在 `/opt/uvp/uvp/nginx`，上传文件、通道快照和日志分别在同级的 `uploads`、`gb-channel-snapshot`、`logs`。自定义录像路径需额外挂载。备份时应保留整个挂载目录及其权限，切勿删除或单独重建密钥。
 - 监控循环连续三次探测失败时会停止其余服务并退出，由 Docker 的重启策略恢复。可用 `docker inspect --format '{{.State.Health.Status}}' uvp-gb28181` 查看健康状态。
-- 单容器版不启动宿主机防火墙代理和在线升级助手，无需特权模式或 Docker 套接字。请通过宿主机管理防火墙，通过替换镜像升级。请勿将绿色包的安装目录直接挂载到 `/data`。
+- 单容器版默认提供应用层防护。宿主机防火墙联动可单独安装，无需特权容器或 Docker 套接字。升级时替换镜像。请勿将绿色包的安装目录直接挂载到 `/data`。
 
 ## 升级与回退
 
@@ -105,3 +105,29 @@ regctl image copy "$repo:$version" "$repo:latest"
 regctl manifest get "$repo:$version"
 regctl manifest digest "$repo:latest"
 ```
+
+## 可选的 Linux 宿主机防火墙联动
+
+使用带有 `/opt/uvp/host-tools` 的新版镜像。旧镜像没有该目录。宿主机需要 systemd、iproute2 和 nftables，一台主机只运行一个 UVP SIP 防火墙代理。已有绿色包或其他项目占用 `inet uvp_sip_guard` 时，请勿共用。
+
+从已验证的发行镜像中取出安装工具。以下命令在宿主机的空目录执行，镜像版本应与运行中的 UVP 一致。
+
+```bash
+image=uvplatform/uvp-gb28181:1.3.0  # 替换为实际使用的新版镜像
+id=$(docker create "$image")
+docker cp "$id:/opt/uvp/host-tools" ./host-tools
+docker rm -v "$id"
+sudo ./host-tools/uvp-firewall.sh install 51064 10001
+```
+
+按实际 SIP 端口调整 51064。容器后端使用 GID 10001。重建业务容器时保留数据目录与原启动参数，并在镜像名称前增加以下挂载。不要把整个宿主机 /run 或 Docker 套接字挂入容器。
+
+```bash
+-v /run/uvp-sip-firewall:/run/uvp-sip-firewall:ro
+```
+
+在「国标接入安全」确认代理在线，选择「保护」或「严格」并保存。检查 `sudo nft list table inet uvp_sip_guard`，核对入口网卡、目标 IP 与 SIP 端口。多网卡环境特别注意当前实现按默认路由选取入口地址。当前代理默认豁免本机和私网来源。仅应用层保护无需安装代理。
+
+在「国标接入安全 → 黑名单」按来源查看自动封禁和手动添加的规则。保护和严格模式下，启用的 IP 与 CIDR 规则会同步到主机的 SIP 端口，User-Agent 只在应用层拦截。白名单优先，部分重叠的网段只封禁其余地址。同一地址有多个来源时，解除一条后其他规则继续生效。升级时请同步更新后端和主机代理，并在黑名单中核对防火墙状态。
+
+更新宿主机代理时用新发行镜像重新提取工具并执行 install。移除前先切换至「仅应用层保护」，再执行 `sudo ./host-tools/uvp-firewall.sh uninstall` 并在下次重建时移除挂载。卸载只清理 UVP 专用规则表。

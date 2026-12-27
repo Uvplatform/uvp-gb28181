@@ -21,7 +21,8 @@ const severityOptions: Record<string, SecurityEventSeverity> = {
 const firewallStateOptions: Record<string, SecurityFirewallState> = {
   已生效: "applied",
   待同步: "pending",
-  同步失败: "failed"
+  同步失败: "failed",
+  未启用: "inactive"
 };
 
 const matchTypeOptions: Record<string, AccessMatchType> = {

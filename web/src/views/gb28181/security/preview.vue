@@ -32,8 +32,8 @@ import {
   getSecurityAgentHealth,
   getSecurityPolicy,
   getSecuritySnapshot,
+  getSecurityTrend,
   listSecurityAccessRules,
-  listSecurityBans,
   listSecurityEvents,
   unbanSecurity,
   updateSecurityAccessRule,
@@ -43,14 +43,17 @@ import {
   type SecurityAccessRule,
   type SecurityEventAggregate,
   type SecurityEventSeverity,
-  type SecurityFirewallState,
+  type RuleFirewallState,
+  type SecurityRulePageParams,
   type SecurityMode,
   type SecurityPolicy,
-  type SecuritySnapshot
+  type SecuritySnapshot,
+  type SecurityTrend,
+  type SecurityTrendPeriod
 } from "@/api/gb28181-security";
 import SNumberField from "@/components/s-number-field/index.vue";
 import { writeTextToClipboard } from "@/utils/app";
-import { buildSecurityTrend, type SecurityTrendPeriod } from "./securityTrend";
+import { buildSecurityTrend } from "./securityTrend";
 import {
   formatAutomaticBanTTL,
   formatRemaining,
@@ -60,9 +63,8 @@ import {
   formatShortWindowInviteRule,
   isHighRiskSecurityReason
 } from "./securityFormatting";
-import { buildAccessRuleTogglePayload } from "./securityRules";
+import { buildAccessRuleTogglePayload, ensurePermanentBlacklist } from "./securityRules";
 import {
-  firewallStateParam,
   isEmptyQuery,
   matchTypeParam,
   normalizeKeyword,
@@ -73,7 +75,7 @@ import {
   RISK_ANY
 } from "./securityQuery";
 
-type TabKey = "overview" | "events" | "bans" | "blacklist" | "allowlist" | "policy";
+type TabKey = "overview" | "events" | "blacklist" | "allowlist" | "policy";
 type RuleKind = "blacklist" | "allowlist";
 type ProtectionMode = SecurityMode;
 
@@ -92,6 +94,11 @@ interface SecurityEvent {
 }
 
 interface AccessRule {
+  key: string;
+  origin: "manual" | "auto";
+  ban?: AutoBanRecord;
+  firewallState: RuleFirewallState;
+  created: string;
   id: number;
   listType: RuleKind;
   matchType: SecurityAccessRule["matchType"];
@@ -112,8 +119,9 @@ interface AutoBanRecord {
   method: string;
   reason: string;
   evidence: string;
-  mode: "保护" | "严格";
-  firewallState: "已生效" | "待同步" | "同步失败";
+  mode: "保护" | "严格" | "仅应用层";
+  applicationActive: boolean;
+  firewallState: "已生效" | "待同步" | "同步失败" | "未启用";
   createdAt: string;
   expires: string;
   blocked: number;
@@ -135,7 +143,6 @@ interface ProtectionModeOption {
 const events = ref<SecurityEvent[]>([]);
 const securityEvents = ref<SecurityEventAggregate[]>([]);
 const blackRules = ref<AccessRule[]>([]);
-const autoBans = ref<AutoBanRecord[]>([]);
 const allowRules = ref<AccessRule[]>([]);
 const securitySnapshot = ref<SecuritySnapshot | null>(null);
 const securityPolicy = ref<SecurityPolicy | null>(null);
@@ -147,26 +154,31 @@ const period = ref<SecurityTrendPeriod>("24h");
 const trendPeriods: SecurityTrendPeriod[] = ["1h", "24h", "7d"];
 const eventSeverity = ref<string>(RISK_ANY);
 const eventSearch = ref("");
-const banSearch = ref("");
-const banFirewallState = ref<string>(STATE_ANY);
+const originFilter = ref<"auto" | "manual" | "all">("all");
+const firewallFilter = ref<RuleFirewallState | "all">("all");
+const hostLabels: Record<RuleFirewallState, string> = {
+  applied: "已生效",
+  failed: "同步失败",
+  pending: "待同步",
+  inactive: "未启用",
+  unsupported: "代理不可用",
+  exempt: "白名单豁免",
+  partial: "已生效（部分豁免）"
+};
 const ruleSearch = ref("");
 const ruleTypeFilter = ref<string>(TYPE_ANY);
 const ruleStatusFilter = ref<string>(STATE_ANY);
 // ⛔ 台账筛选一律是"草稿 + 提交"两段式：输入框只改草稿，点「查询」才落到 xxxQuery 并重查。
 //    原来是输入即筛（computed 过滤本页），跨页找不到人；现在与全站列表页一致走后端条件。
 const eventQuery = ref<{ keyword: string; severity?: SecurityEventSeverity }>({ keyword: "" });
-const banQuery = ref<{ keyword: string; firewallState?: SecurityFirewallState }>({ keyword: "" });
-const ruleQuery = ref<{ keyword: string; matchType?: SecurityAccessRule["matchType"]; status?: "enabled" | "disabled" }>({
-  keyword: ""
-});
-const querying = ref<"" | "events" | "bans" | "rules">("");
+type RuleSearch = SecurityRulePageParams & { keyword: string };
+const blackQuery = ref<RuleSearch>({ keyword: "", origin: "all" });
+const allowQuery = ref<RuleSearch>({ keyword: "" });
+const querying = ref<"" | "events" | "rules">("");
 const tablePageSizeOptions = [10, 20, 50, 100];
 const eventPage = ref(1);
 const eventPageSize = ref(10);
 const eventTotal = ref(0);
-const banPage = ref(1);
-const banPageSize = ref(10);
-const banTotal = ref(0);
 const blackRulePage = ref(1);
 const blackRulePageSize = ref(10);
 const blackRuleTotal = ref(0);
@@ -207,7 +219,7 @@ const protectionModes: ProtectionModeOption[] = [
     badge: "免提权",
     desc: "在 SIP 入口拦截已封 IP",
     headline: "在 UVP 的 SIP 入口拦截异常访问",
-    summary: "适合以普通用户启动的绿色包。",
+    summary: "无需安装主机防火墙代理，直接在 SIP 入口拦截。",
     entryResult: "拒绝已封 IP 与明确的入口风险",
     protocolResult: registerValidationNote,
     banResult: "达到阈值并通过来源验证后，在应用层封禁 IP",
@@ -217,31 +229,62 @@ const protectionModes: ProtectionModeOption[] = [
     key: "strict",
     title: "严格",
     badge: "高安全",
-    desc: "仅允许可信端点",
-    headline: "仅允许认证注册和可信 SIP 端点",
-    summary: "适合设备与上级平台来源固定的封闭部署，启用前需要补齐信任关系。",
-    entryResult: "对陌生 INVITE、超大包和连接异常更早拒绝，可信来源需提前加入名单",
+    desc: "限制单一来源的并发连接",
+    headline: "在保护模式基础上限制单一来源的 TCP 和 TLS 连接数",
+    summary: "多台设备共用出口时，请先核对并发连接上限。",
+    entryResult: "与保护模式使用相同的入口规则，另限制每个来源的并发流连接",
     protocolResult: `${registerValidationNote}；其他方法仍走协议处理`,
-    banResult: "组合风险更快先拒绝；自动永久 IP 封禁仍需来源验证并排除成功认证共享出口",
+    banResult: "使用与保护模式相同的评分阈值，封禁前验证来源并排除成功认证共享出口",
     icon: LockKeyhole
   }
 ];
 
 const selectedMode = ref<ProtectionMode>("protect");
 const firewallActivationError = ref("");
-const firewallStartCommand = "sudo ./uvp-gb28181-service-install.sh --firewall-only";
+const agentPlatform = computed(() => securityAgent.value.deployment ?? "linux");
+const agentPlatformLabel = computed(
+  () => ({ windows: "Windows", linux: "Linux", docker: "Docker", compose: "Docker Compose" })[agentPlatform.value]
+);
+const agentHealthLabel = computed(() => {
+  const agent = securityAgent.value;
+  if (agent.connected) return agent.lastError ? "同步异常" : "在线";
+  return agent.capability === "unsupported" ? "代理未运行" : "降级";
+});
+const firewallEngine = computed(() => (agentPlatform.value === "windows" ? "Windows Defender 防火墙" : "nftables"));
+const firewallSetup = computed(() => {
+  switch (agentPlatform.value) {
+    case "windows":
+      return {
+        help: "在绿色包目录用管理员 PowerShell 安装服务，确认当前网络的 Windows 防火墙已启用。",
+        command: ".\\install-firewall.ps1"
+      };
+    case "compose":
+      return {
+        help: "在 Linux 宿主机安装包目录执行，会重建后端容器。自定义安装目录请追加 --root 路径。",
+        command: "sudo ./install.sh --firewall-only"
+      };
+    case "docker":
+      return {
+        help: "从单镜像中复制 host-tools 到宿主机，安装代理并将 /run/uvp-sip-firewall 只读挂载到容器同一路径。",
+        command: "sudo ./host-tools/uvp-firewall.sh install"
+      };
+    default:
+      return {
+        help: "请在 Linux 服务器的绿色包目录启动代理后再重试。",
+        command: "sudo ./uvp-gb28181-service-install.sh --firewall-only"
+      };
+  }
+});
 const firewallGuideUrl = "https://uvplatform.com/blog/tutorials/linux-green-package-sip-firewall";
 const ruleDrawerVisible = ref(false);
 const editingRuleKind = ref<RuleKind>("blacklist");
 const ruleType = ref<AccessRule["type"]>("IP");
 const ruleValue = ref("");
 const ruleNote = ref("");
-const ruleExpiry = ref("1 天");
 const ruleFormModel = computed(() => ({
   type: ruleType.value,
   value: ruleValue.value,
-  note: ruleNote.value,
-  expiry: ruleExpiry.value
+  note: ruleNote.value
 }));
 const maxUdpThreshold = ref(120);
 const banThreshold = ref(100);
@@ -256,6 +299,7 @@ let resizeObserver: ResizeObserver | null = null;
 let themeObserver: MutationObserver | null = null;
 let refreshTimer: number | null = null;
 let refreshInFlight = false;
+let refreshRequested = false;
 
 // 台账数据本身由后端按已提交条件分页返回，这里不再做本页过滤 ——
 // 保留"本页过滤"会让分页 total 与可见行数对不上，也搜不到其它页的记录。
@@ -272,15 +316,6 @@ const eventPagination = computed(() => ({
   showPageSize: true,
   pageSizeOptions: tablePageSizeOptions
 }));
-const banPagination = computed(() => ({
-  total: banTotal.value,
-  current: banPage.value,
-  pageSize: banPageSize.value,
-  showTotal: true,
-  showJumper: true,
-  showPageSize: true,
-  pageSizeOptions: tablePageSizeOptions
-}));
 const rulePagination = computed(() => ({
   total: currentRuleTotal.value,
   current: currentRulePage.value,
@@ -291,7 +326,16 @@ const rulePagination = computed(() => ({
   pageSizeOptions: tablePageSizeOptions
 }));
 const selectedModeConfig = computed(() => protectionModes.find(item => item.key === selectedMode.value) ?? protectionModes[1]);
-const trendData = computed(() => buildSecurityTrend(securityEvents.value, period.value));
+const trendHistory = ref<Partial<Record<SecurityTrendPeriod, SecurityTrend>>>({});
+const trendErrors = ref<Partial<Record<SecurityTrendPeriod, boolean>>>({});
+const pendingTrends = new Set<SecurityTrendPeriod>();
+const currentTrend = computed(() => trendHistory.value[period.value]);
+const trendData = computed(() => buildSecurityTrend(currentTrend.value?.points ?? [], period.value));
+const trendInterval = computed(() => {
+  const seconds = currentTrend.value?.bucketSeconds;
+  if (!seconds) return "";
+  return seconds === 3600 ? "每小时" : seconds === 60 ? "每分钟" : `每 ${seconds / 60} 分钟`;
+});
 const recognizedCount = computed(() =>
   securityEvents.value.reduce((total, item) => total + Math.max(0, Number(item.count) || 0), 0)
 );
@@ -314,7 +358,29 @@ const overviewBans = computed(() =>
 );
 // 总览计数取快照（全量、不受台账筛选和分页影响），不要用列表接口的 total。
 const attentionCount = computed(() => overviewBans.value.length + (allowOverviewTotal.value > 0 ? 1 : 0));
-const enabledDefenseLayers = computed(() => 1 + (securityAgent.value.connected ? 1 : 0));
+const currentMode = computed(() => securityPolicy.value?.mode ?? securitySnapshot.value?.mode);
+const currentModeConfig = computed(() => protectionModes.find(item => item.key === currentMode.value));
+const degraded = computed(() => securitySnapshot.value?.persistent === false);
+const hostEnabled = computed(
+  () => ["protect", "strict"].includes(currentMode.value ?? "") && securityAgent.value.connected && !securityAgent.value.lastError
+);
+const enabledDefenseLayers = computed(() => 1 + (hostEnabled.value ? 1 : 0));
+const activeBans = computed(() => overviewBans.value.filter(item => item.applicationActive));
+const savingPolicy = ref(false);
+const draftChanged = computed(
+  () =>
+    !!securityPolicy.value &&
+    (selectedMode.value !== securityPolicy.value.mode ||
+      maxUdpThreshold.value !== securityPolicy.value.maxUdpPerWindow ||
+      banThreshold.value !== securityPolicy.value.banScore)
+);
+let savedRevision = 0;
+function acceptPolicy(policy: SecurityPolicy) {
+  securityPolicy.value = policy;
+  selectedMode.value = policy.mode;
+  maxUdpThreshold.value = policy.maxUdpPerWindow;
+  banThreshold.value = policy.banScore;
+}
 const policyWindowLabel = computed(() => (securityPolicy.value ? `${securityPolicy.value.window} 秒窗口` : "策略窗口读取中"));
 const shortWindowInviteRuleLabel = computed(() =>
   formatShortWindowInviteRule(securityPolicy.value?.window, securityPolicy.value?.banScore)
@@ -331,13 +397,32 @@ const automaticBanTTLLabel = computed(() =>
 );
 const liveStatus = computed(() => {
   if (dataUnavailable.value) return { label: "数据不可用", color: "red" as const };
-  if (selectedMode.value === "observe") return { label: "观察（不自动封 IP）", color: "orange" as const };
+  if (degraded.value) return { label: "内存降级", color: "red" as const };
+  if (securitySnapshot.value?.persistenceError) return { label: "数据同步异常", color: "red" as const };
+  if (!currentMode.value) return { label: "读取状态中", color: "orange" as const };
+  if (currentMode.value === "observe") return { label: "观察（不自动封 IP）", color: "orange" as const };
+  if (securitySnapshot.value?.autoBanEnabled === false) return { label: "自动封禁已关闭", color: "orange" as const };
   return {
-    label: securityAgent.value.connected ? "防护运行中" : "应用层防护运行中",
-    color: securityAgent.value.connected ? ("green" as const) : ("orange" as const)
+    label: hostEnabled.value ? "防护运行中" : "应用层防护运行中",
+    color: hostEnabled.value ? ("green" as const) : ("orange" as const)
   };
 });
 const agentStatus = computed(() => {
+  if (securityAgent.value.connected && securityAgent.value.lastError) {
+    return { title: "主机防火墙同步异常", detail: securityAgent.value.lastError, label: "待重试", color: "red" };
+  }
+  if (currentMode.value === "observe" || currentMode.value === "protect_app") {
+    return {
+      title: "当前策略未启用主机封禁",
+      detail: securityAgent.value.connected
+        ? "代理在线"
+        : securityAgent.value.capability === "unsupported"
+          ? "代理未安装或未运行"
+          : securityAgent.value.lastError || "代理未连接",
+      label: "未启用",
+      color: "gray"
+    };
+  }
   if (securityAgent.value.connected) {
     return {
       title: "主机防火墙联动正常",
@@ -348,9 +433,12 @@ const agentStatus = computed(() => {
   }
   return {
     title: "主机防火墙未连接",
-    detail: securityAgent.value.lastError
-      ? `${securityAgent.value.lastError} · 应用层拦截仍生效`
-      : "尚未收到 Agent 心跳 · 应用层拦截仍生效",
+    detail:
+      securityAgent.value.capability === "unsupported"
+        ? "代理未安装或未运行，当前仅在应用层拦截"
+        : securityAgent.value.lastError
+          ? `${securityAgent.value.lastError} · 应用层拦截仍生效`
+          : "尚未收到 Agent 心跳 · 应用层拦截仍生效",
     label: "降级",
     color: "orange"
   };
@@ -398,9 +486,9 @@ function buildTrendChartSpec() {
       },
       {
         orient: "bottom",
-        label: { style: { fill: tertiary, fontSize: 11 } },
+        label: { autoHide: true, autoRotate: false, style: { fill: tertiary, fontSize: 11 } },
         domainLine: { style: { stroke: border } },
-        tick: { visible: false }
+        tick: { visible: false, tickStep: { "1h": 10, "24h": 48, "7d": 24 }[period.value] }
       }
     ],
     legends: { visible: false },
@@ -436,7 +524,6 @@ function openRuleDrawer(kind: RuleKind) {
   ruleType.value = kind === "blacklist" ? "IP" : "CIDR";
   ruleValue.value = "";
   ruleNote.value = "";
-  ruleExpiry.value = kind === "blacklist" ? "1 天" : "永久";
   ruleDrawerVisible.value = true;
 }
 
@@ -445,29 +532,24 @@ function uiRuleType(type: SecurityAccessRule["matchType"]): AccessRule["type"] {
 }
 
 function mapRule(rule: SecurityAccessRule): AccessRule {
+  const ban = rule.origin === "auto" && rule.ban ? mapBan(rule.ban, 0) : undefined;
   return {
+    key: ban ? "auto:" + ban.decisionId : "manual:" + rule.id,
+    origin: rule.origin || "manual",
+    ban,
+    firewallState: rule.firewallState || "inactive",
+    created: new Date(rule.createdAt).toLocaleString(),
     id: rule.id,
     listType: rule.listType,
     matchType: rule.matchType,
     type: uiRuleType(rule.matchType),
     value: rule.matchValue,
-    note: rule.note,
+    note: ban?.reason || rule.note,
     scope: rule.scope,
     expires: rule.expiresAt ? new Date(rule.expiresAt).toLocaleString() : "永久",
     expiresAt: rule.expiresAt,
     enabled: rule.status === "enabled"
   };
-}
-
-function expiryToIso(expiry: string) {
-  const durations: Record<string, number> = {
-    "10 分钟": 10 * 60_000,
-    "1 小时": 60 * 60_000,
-    "1 天": 24 * 60 * 60_000,
-    "7 天": 7 * 24 * 60 * 60_000
-  };
-  const duration = durations[expiry];
-  return duration ? new Date(Date.now() + duration).toISOString() : undefined;
 }
 
 // 等级优先取服务端下发的 severity（筛选就按它算），快照接口不带时才本地兜底。
@@ -508,60 +590,83 @@ function mapBan(ban: FirewallBan, index: number, offset = 0): AutoBanRecord {
     method: decision.triggerMethod || "未知",
     reason: formatSecurityReason(decision.reason),
     evidence: `${decision.windowSeconds || 0} 秒内 ${decision.triggerCount || 0} 次，阈值 ${decision.triggerThreshold || decision.score}，累计评分 ${decision.score}`,
-    mode: decision.policyMode === "strict" ? "严格" : "保护",
-    firewallState: applied ? "已生效" : ban.agentState === "failed" ? "同步失败" : "待同步",
+    mode: decision.policyMode === "strict" ? "严格" : decision.policyMode === "protect_app" ? "仅应用层" : "保护",
+    applicationActive: ban.applicationActive ?? currentMode.value !== "observe",
+    firewallState: applied
+      ? "已生效"
+      : ban.agentState === "failed"
+        ? "同步失败"
+        : ["inactive", "unsupported"].includes(ban.agentState)
+          ? "未启用"
+          : "待同步",
     createdAt: new Date(decision.createdAt).toLocaleTimeString(),
     expires: formatRemaining(decision.createdAt, decision.ttl, Date.now(), decision.permanent === true),
     blocked: ban.blockedCountAfterBan || 0
   };
 }
 
+// Keep each period independent so a slow response cannot replace a newer selection.
+async function refreshTrend() {
+  const selected = period.value;
+  if (activeTab.value !== "overview" || pendingTrends.has(selected)) return;
+  pendingTrends.add(selected);
+  try {
+    const result = await getSecurityTrend(selected);
+    if (result.code !== 0 || !Array.isArray(result.data?.points)) {
+      trendErrors.value[selected] = true;
+      return;
+    }
+    trendHistory.value[selected] = result.data;
+    trendErrors.value[selected] = false;
+  } catch {
+    trendErrors.value[selected] = true;
+  } finally {
+    pendingTrends.delete(selected);
+  }
+}
+
 async function refreshPreview(showMessage = false, forceLists = false) {
   if (showMessage) refreshCountdown.value = 10;
-  if (refreshInFlight) return;
+  if (refreshInFlight) {
+    if (forceLists || showMessage) refreshRequested = true;
+    return;
+  }
   refreshInFlight = true;
+  void refreshTrend();
+  const revision = savedRevision;
   try {
     const shouldRefreshEvents = forceLists || showMessage || eventPage.value === 1;
-    const shouldRefreshBans = forceLists || showMessage || banPage.value === 1;
     const shouldRefreshBlackRules = forceLists || showMessage || blackRulePage.value === 1;
     const shouldRefreshAllowRules = forceLists || showMessage || allowRulePage.value === 1;
-    const [snapshot, eventResult, banResult, policy, black, allow, agentHealth] = await Promise.all([
+    const [snapshot, eventResult, policy, black, allow, agentHealth] = await Promise.all([
       getSecuritySnapshot(),
       shouldRefreshEvents
         ? listSecurityEvents({ page: eventPage.value, pageSize: eventPageSize.value, ...eventQuery.value })
-        : Promise.resolve(null),
-      shouldRefreshBans
-        ? listSecurityBans({
-            page: banPage.value,
-            pageSize: banPageSize.value,
-            activeOnly: true,
-            ...(banQuery.value.keyword ? { keyword: banQuery.value.keyword } : {}),
-            ...(banQuery.value.firewallState ? { firewallState: banQuery.value.firewallState } : {})
-          })
         : Promise.resolve(null),
       getSecurityPolicy(),
       shouldRefreshBlackRules
         ? listSecurityAccessRules("blacklist", {
             page: blackRulePage.value,
             pageSize: blackRulePageSize.value,
-            ...ruleQuery.value
+            ...blackQuery.value
           })
         : Promise.resolve(null),
       shouldRefreshAllowRules
         ? listSecurityAccessRules("allowlist", {
             page: allowRulePage.value,
             pageSize: allowRulePageSize.value,
-            ...ruleQuery.value
+            ...allowQuery.value
           })
         : Promise.resolve(null),
       getSecurityAgentHealth()
     ]);
-    const successful = [snapshot, eventResult, banResult, policy, black, allow].filter(result => result?.code === 0).length;
-    dataUnavailable.value = successful === 0;
+    if (revision !== savedRevision) return;
+    dataUnavailable.value = snapshot.code !== 0 || !snapshot.data || policy.code !== 0 || !policy.data;
     if (snapshot.code === 0 && snapshot.data) {
       securitySnapshot.value = snapshot.data;
       securityEvents.value = snapshot.data.events || [];
       securityAgent.value = {
+        ...snapshot.data.agent,
         connected: !!snapshot.data.agent?.connected,
         appliedRules: snapshot.data.agent?.appliedRules ?? 0,
         lastError: snapshot.data.agent?.lastError || "",
@@ -578,33 +683,40 @@ async function refreshPreview(showMessage = false, forceLists = false) {
       eventTotal.value = eventResult.data?.total || 0;
       events.value = items.map((item, index) => mapEvent(item, index, (eventPage.value - 1) * eventPageSize.value));
     }
-    if (banResult?.code === 0) {
-      banTotal.value = banResult.data?.total || 0;
-      autoBans.value = (banResult.data?.items || []).map((item, index) =>
-        mapBan(item, index, (banPage.value - 1) * banPageSize.value)
-      );
-    }
-    if (policy.code === 0 && policy.data) {
-      securityPolicy.value = policy.data;
-      selectedMode.value = policy.data.mode;
-      maxUdpThreshold.value = policy.data.maxUdpPerWindow;
-      banThreshold.value = policy.data.banScore;
+    if (policy.code === 0 && policy.data && !savingPolicy.value) {
+      if (draftChanged.value) securityPolicy.value = policy.data;
+      else acceptPolicy(policy.data);
     }
     if (black?.code === 0) {
       blackRuleTotal.value = black.data?.total || 0;
+      const lastPage = Math.max(1, Math.ceil(blackRuleTotal.value / blackRulePageSize.value));
+      if (blackRulePage.value > lastPage) {
+        blackRulePage.value = lastPage;
+        refreshRequested = true;
+      }
       blackRules.value = (black.data?.items || []).map(mapRule);
     }
     if (allow?.code === 0) {
       allowRuleTotal.value = allow.data?.total || 0;
+      const lastPage = Math.max(1, Math.ceil(allowRuleTotal.value / allowRulePageSize.value));
+      if (allowRulePage.value > lastPage) {
+        allowRulePage.value = lastPage;
+        refreshRequested = true;
+      }
       // 总览的"待处理"计数只认同口径（无筛选）的总数，否则查一次白名单就把建议数算小。
-      if (isEmptyQuery(ruleQuery.value)) allowOverviewTotal.value = allowRuleTotal.value;
+      if (isEmptyQuery(allowQuery.value)) allowOverviewTotal.value = allowRuleTotal.value;
       allowRules.value = (allow.data?.items || []).map(mapRule);
     }
     if (showMessage) Message.success("安全数据已刷新");
   } catch (error: any) {
+    dataUnavailable.value = true;
     Message.warning(error?.message || "安全数据暂时不可用");
   } finally {
     refreshInFlight = false;
+    if (refreshRequested) {
+      refreshRequested = false;
+      await refreshPreview(false, true);
+    }
   }
 }
 
@@ -617,18 +729,7 @@ function handleEventPageSizeChange(pageSize: number) {
   eventPage.value = 1;
   void refreshPreview(false, true);
 }
-function handleBanPageChange(page: number) {
-  banPage.value = page;
-  void refreshPreview(false, true);
-}
-function handleBanPageSizeChange(pageSize: number) {
-  banPageSize.value = pageSize;
-  banPage.value = 1;
-  void refreshPreview(false, true);
-}
-// ⛔ 三个台账统一「查询 → 提交条件 → 回第 1 页」，与图像库/在线用户等列表页一致。
-//    不要把条件改回 watch 自动提交：翻页和每 10 秒自动刷新都会连带重算。
-async function runQuery(tab: "events" | "bans" | "rules") {
+async function runQuery(tab: "events" | "rules") {
   querying.value = tab;
   try {
     await refreshPreview(false, true);
@@ -642,22 +743,25 @@ function applyEventQuery() {
   eventPage.value = 1;
   return runQuery("events");
 }
-function applyBanQuery() {
-  const firewallState = firewallStateParam(banFirewallState.value);
-  banQuery.value = { keyword: normalizeKeyword(banSearch.value), ...(firewallState ? { firewallState } : {}) };
-  banPage.value = 1;
-  return runQuery("bans");
-}
 function applyRuleQuery() {
   const matchType = matchTypeParam(ruleTypeFilter.value);
   const status = statusParam(ruleStatusFilter.value);
-  ruleQuery.value = {
+  const query = {
     keyword: normalizeKeyword(ruleSearch.value),
     ...(matchType ? { matchType } : {}),
     ...(status ? { status } : {})
   };
-  if (activeTab.value === "allowlist") allowRulePage.value = 1;
-  else blackRulePage.value = 1;
+  if (activeTab.value === "allowlist") {
+    allowQuery.value = query;
+    allowRulePage.value = 1;
+  } else {
+    blackQuery.value = {
+      ...query,
+      origin: originFilter.value,
+      ...(firewallFilter.value !== "all" ? { firewallState: firewallFilter.value } : {})
+    };
+    blackRulePage.value = 1;
+  }
   return runQuery("rules");
 }
 function resetEventSearch() {
@@ -665,12 +769,18 @@ function resetEventSearch() {
   eventSearch.value = "";
   return applyEventQuery();
 }
-function resetBanSearch() {
-  banSearch.value = "";
-  banFirewallState.value = STATE_ANY;
-  return applyBanQuery();
+function showAutomaticBans() {
+  activeTab.value = "blacklist";
+  originFilter.value = "auto";
+  firewallFilter.value = "all";
+  ruleSearch.value = "";
+  ruleStatusFilter.value = STATE_ANY;
+  ruleTypeFilter.value = TYPE_ANY;
+  return applyRuleQuery();
 }
 function resetRuleSearch() {
+  originFilter.value = "all";
+  firewallFilter.value = "all";
   ruleSearch.value = "";
   ruleTypeFilter.value = TYPE_ANY;
   ruleStatusFilter.value = STATE_ANY;
@@ -724,7 +834,6 @@ async function saveRule() {
     matchValue: ruleValue.value.trim(),
     scope: ruleType.value === "User-Agent" ? "public" : "all_sip",
     status: "enabled",
-    expiresAt: expiryToIso(ruleExpiry.value),
     note: ruleNote.value.trim() || "手动添加"
   });
   if (result.code !== 0) {
@@ -732,34 +841,51 @@ async function saveRule() {
     return;
   }
   ruleDrawerVisible.value = false;
-  await refreshPreview(false, true);
-  Message.success("规则已保存");
+  if (activeTab.value === editingRuleKind.value) await resetRuleSearch();
+  else await refreshPreview(false, true);
+  reportRuleChange("规则已保存", type);
+}
+
+function reportRuleChange(message: string, type: SecurityAccessRule["matchType"]) {
+  if (
+    type !== "user_agent" &&
+    ["protect", "strict"].includes(currentMode.value || "") &&
+    (!hostEnabled.value || dataUnavailable.value)
+  ) {
+    Message.warning(message + "，主机防火墙同步尚未确认，请检查代理状态");
+    return;
+  }
+  Message.success(message);
 }
 
 async function toggleRule(rule: AccessRule, enabled: boolean) {
-  const previous = rule.enabled;
-  rule.enabled = enabled;
-  const result = await updateSecurityAccessRule(rule.id, buildAccessRuleTogglePayload(rule, enabled));
-  if (result.code !== 0) {
-    rule.enabled = previous;
-    Message.error(result.message || "规则状态更新失败");
-    return;
+  try {
+    const result = await updateSecurityAccessRule(rule.id, buildAccessRuleTogglePayload(rule, enabled));
+    if (result.code !== 0) {
+      Message.error(result.message || "规则状态更新失败");
+      return;
+    }
+    rule.enabled = enabled;
+    await refreshPreview(false, true);
+    reportRuleChange(enabled ? "规则已启用" : "规则已停用", rule.matchType);
+  } catch {
+    await refreshPreview(false, true);
   }
-  await refreshPreview(false, true);
 }
 
 function toggleRuleFromEvent(rule: AccessRule, value: unknown) {
   return toggleRule(rule, value === true);
 }
 
-async function removeRule(_kind: RuleKind, id: number) {
+async function removeRule(rule: AccessRule) {
+  const id = rule.id;
   const result = await deleteSecurityAccessRule(id);
   if (result.code !== 0) {
     Message.error(result.message || "规则删除失败");
     return;
   }
   await refreshPreview(false, true);
-  Message.success("规则已移除");
+  reportRuleChange("规则已移除", rule.matchType);
 }
 
 function showBanEvents(item: AutoBanRecord) {
@@ -780,29 +906,36 @@ async function unbanPreview(item: AutoBanRecord) {
   Message.success(`${item.source} 已解除自动封禁`);
 }
 
+const promoting = ref(false);
 async function promoteToBlacklist(item: AutoBanRecord) {
-  if (!blackRules.value.some(rule => rule.type === "IP" && rule.value === item.source))
-    await createSecurityAccessRule({
-      listType: "blacklist",
-      matchType: "ip",
-      matchValue: item.source,
-      scope: "all_sip",
-      status: "enabled",
-      note: item.reason
-    });
-  await refreshPreview(false, true);
-  activeTab.value = "blacklist";
-  Message.success(`${item.source} 已转为手动黑名单`);
+  if (promoting.value) return;
+  promoting.value = true;
+  try {
+    await ensurePermanentBlacklist(item);
+    activeTab.value = "blacklist";
+    originFilter.value = "all";
+    firewallFilter.value = "all";
+    ruleSearch.value = item.source;
+    ruleStatusFilter.value = STATE_ANY;
+    ruleTypeFilter.value = "IP";
+    await applyRuleQuery();
+    Message.success(`${item.source} 已加入永久黑名单，原自动封禁保留`);
+  } catch (error) {
+    Message.error(error instanceof Error ? error.message : "黑名单保存失败");
+  } finally {
+    promoting.value = false;
+  }
 }
 
 async function savePolicyPreview() {
-  if (!securityPolicy.value) return;
+  if (!securityPolicy.value || savingPolicy.value || degraded.value || dataUnavailable.value) return;
   const numberFieldError = maxUdpThresholdField.value?.error || banThresholdField.value?.error;
   if (numberFieldError) {
     Message.warning(numberFieldError);
     return;
   }
   firewallActivationError.value = "";
+  savingPolicy.value = true;
   try {
     const result = await updateSecurityPolicy({
       ...securityPolicy.value,
@@ -814,6 +947,8 @@ async function savePolicyPreview() {
       Message.error(result.message || "防护策略保存失败");
       return;
     }
+    savedRevision++;
+    acceptPolicy(result.data);
     await refreshPreview(false, true);
     Message.success("防护策略已保存");
   } catch (error) {
@@ -821,6 +956,7 @@ async function savePolicyPreview() {
       ? error.response?.data
       : undefined;
     if (failure?.errorCode === "firewall_activation_failed" && failure.data) {
+      savedRevision++;
       securityPolicy.value = failure.data;
       selectedMode.value = failure.data.mode;
       maxUdpThreshold.value = failure.data.maxUdpPerWindow;
@@ -830,14 +966,31 @@ async function savePolicyPreview() {
       return;
     }
     Message.error(failure?.message || "防护策略保存失败");
+  } finally {
+    savingPolicy.value = false;
   }
 }
 
 async function copyFirewallStartCommand() {
-  const copied = await writeTextToClipboard(firewallStartCommand);
+  const copied = await writeTextToClipboard(firewallSetup.value.command);
   if (copied) Message.success("命令已复制");
   else Message.warning("复制失败，请选中命令手动复制");
 }
+
+watch(activeTab, tab => {
+  if (tab !== "blacklist" && tab !== "allowlist") return;
+  const q = tab === "blacklist" ? blackQuery.value : allowQuery.value;
+  ruleSearch.value = q.keyword;
+  ruleTypeFilter.value = q.matchType ? uiRuleType(q.matchType) : TYPE_ANY;
+  ruleStatusFilter.value = q.status === "enabled" ? "已启用" : q.status === "disabled" ? "已停用" : STATE_ANY;
+  originFilter.value = q.origin || "all";
+  firewallFilter.value = q.firewallState || "all";
+});
+watch([activeTab, period], () => void refreshTrend());
+watch(chartElement, (element, previous) => {
+  if (previous) resizeObserver?.unobserve(previous);
+  if (element) resizeObserver?.observe(element);
+});
 
 watch([activeTab, period, trendData], async () => {
   await nextTick();
@@ -872,7 +1025,7 @@ onBeforeUnmount(() => {
     :class="[
       'snow-page',
       'security-preview',
-      { 'security-preview--workspace': ['events', 'bans', 'blacklist', 'allowlist'].includes(activeTab) }
+      { 'security-preview--workspace': ['events', 'blacklist', 'allowlist'].includes(activeTab) }
     ]"
   >
     <div class="snow-inner uvp-page-shell-flat security-shell">
@@ -886,9 +1039,6 @@ onBeforeUnmount(() => {
           >
           <a-tab-pane key="events"
             ><template #title><TriangleAlert :size="14" />风险事件</template></a-tab-pane
-          >
-          <a-tab-pane key="bans"
-            ><template #title><Ban :size="14" />自动封禁</template></a-tab-pane
           >
           <a-tab-pane key="blacklist"
             ><template #title><ShieldOff :size="14" />黑名单</template></a-tab-pane
@@ -906,14 +1056,18 @@ onBeforeUnmount(() => {
               ><template #icon><RefreshCw :size="16" /></template>{{ live ? `刷新 ${refreshCountdown}s` : "刷新" }}</a-button
             >
           </a-tooltip>
-          <a-button v-if="activeTab === 'policy'" type="primary" @click="savePolicyPreview"
+          <a-button
+            v-if="activeTab === 'policy'"
+            type="primary"
+            :disabled="degraded || dataUnavailable || !securityPolicy"
+            :loading="savingPolicy"
+            @click="savePolicyPreview"
             ><template #icon><Check :size="16" /></template>保存策略</a-button
           >
-          <!-- ⛔ 自动封禁页不再放策略跳转按钮（老板 2026-11-04）：策略是独立页签，
-               从台账里再塞一个跳转按钮只会让两个入口打架。 -->
           <a-button
             v-else-if="['events', 'blacklist', 'allowlist'].includes(activeTab)"
             class="uvp-page-action-btn uvp-create-btn"
+            :disabled="degraded"
             type="primary"
             @click="openRuleDrawer(activeTab === 'allowlist' ? 'allowlist' : 'blacklist')"
             ><template #icon><Plus :size="16" /></template>{{ activeTab === "allowlist" ? "添加白名单" : "添加黑名单" }}</a-button
@@ -921,14 +1075,27 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <a-alert v-if="degraded" type="error"
+        >安全模块使用临时内存配置，未恢复持久化名单，新增自动封禁已关闭。请修复数据库后重新加载服务。</a-alert
+      >
+      <a-alert v-else-if="securitySnapshot?.persistenceError" type="error"
+        >安全数据写入或名单加载失败，系统正在重试。请检查数据库连接。</a-alert
+      >
+      <a-alert v-else-if="dataUnavailable" type="warning">安全数据读取失败，当前显示的状态可能已过期。</a-alert>
+      <a-alert v-else-if="securityAgent.connected && securityAgent.lastError" type="warning"
+        >主机防火墙同步异常，系统正在重试。请核对主机规则。</a-alert
+      >
       <template v-if="activeTab === 'overview'">
         <section class="posture-panel uvp-system-panel" aria-label="当前防护状态">
           <div class="posture-main">
             <span class="shield-orbit" aria-hidden="true"><ShieldCheck :size="30" /></span>
             <div>
               <span class="section-label">当前安全态势</span>
-              <h2>{{ selectedModeConfig.title }}模式已启用</h2>
-              <p>{{ selectedModeConfig.summary }}主机防火墙状态以 Agent 实际回报为准，云厂商边界防护尚未接入。</p>
+              <h2>
+                {{ degraded ? "安全模块已降级" : currentModeConfig ? currentModeConfig.title + "模式已启用" : "等待策略数据" }}
+              </h2>
+              <p v-if="degraded">仅临时应用层规则生效，自动封禁已关闭。</p>
+              <p v-else>{{ currentModeConfig?.summary }}主机防火墙状态以 Agent 实际回报为准，云厂商边界防护尚未接入。</p>
             </div>
           </div>
           <button class="advice-block" type="button" @click="activeTab = 'policy'">
@@ -953,13 +1120,13 @@ onBeforeUnmount(() => {
             ><small class="success"><ShieldCheck :size="13" />拒绝与封禁动作累计</small>
           </article>
           <article>
-            <span>生效中自动封禁</span><strong>{{ banTotal }}</strong
+            <span>生效中自动封禁</span><strong>{{ activeBans.length }}</strong
             ><small
               ><Ban :size="13" />主机防火墙已生效 {{ overviewBans.filter(item => item.firewallState === "已生效").length }}</small
             >
           </article>
           <article>
-            <span>主机防火墙</span><strong class="status-value">{{ securityAgent.connected ? "在线" : "降级" }}</strong
+            <span>主机防火墙</span><strong class="status-value">{{ agentHealthLabel }}</strong
             ><small :class="securityAgent.connected ? 'success' : 'warning'"
               ><BrickWall :size="13" />{{ securityAgent.appliedRules }} 条动态规则</small
             >
@@ -986,9 +1153,15 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="chart-legend">
-              <span><i class="detected" />识别</span><span><i class="blocked" />封禁</span><b>安全事件接口</b>
+              <span><i class="detected" />识别</span><span><i class="blocked" />封禁</span
+              ><b v-if="trendErrors[period] && currentTrend" class="warning" role="status">更新失败，显示上次数据</b>
+              <b v-else-if="currentTrend">{{ currentTrend.persistent ? "" : "仅本次运行 · " }}{{ trendInterval }}统计</b>
             </div>
             <div v-if="trendData.hasData" ref="chartElement" class="trend-chart" aria-label="攻击识别与封禁趋势图" />
+            <div v-else-if="!currentTrend" class="empty-state chart-empty" role="status">
+              <strong>{{ trendErrors[period] ? "趋势数据加载失败" : "正在加载趋势数据…" }}</strong>
+              <small v-if="trendErrors[period]">请稍后刷新重试。</small>
+            </div>
             <div v-else class="empty-state chart-empty" role="status">
               <span class="empty-state-icon"><Activity :size="22" /></span><strong>暂无趋势数据</strong
               ><small>当前时间范围内还没有安全事件，接口收到数据后会自动更新。</small>
@@ -1010,11 +1183,13 @@ onBeforeUnmount(() => {
                 <a-tag color="orange">规划中</a-tag>
               </div>
               <i class="chain-line" />
-              <div class="defense-item" :class="{ active: securityAgent.connected }">
+              <div class="defense-item" :class="{ active: hostEnabled }">
                 <span><BrickWall :size="19" /></span>
-                <div><strong>主机防火墙</strong><small>uvp-firewall-agent · nftables</small></div>
-                <a-tag :color="securityAgent.connected ? 'green' : 'orange'"
-                  ><Check :size="12" />{{ securityAgent.connected ? "在线" : "降级" }}</a-tag
+                <div>
+                  <strong>主机防火墙</strong><small>{{ agentPlatformLabel }} · {{ firewallEngine }}</small>
+                </div>
+                <a-tag :color="hostEnabled ? 'green' : 'orange'"
+                  ><Check v-if="hostEnabled" :size="12" />{{ agentHealthLabel }}</a-tag
                 >
               </div>
               <i class="chain-line active" />
@@ -1067,7 +1242,7 @@ onBeforeUnmount(() => {
               </div>
               <span class="attention-count">{{ attentionCount }}</span>
             </div>
-            <button v-if="overviewBans.length" class="attention-row" type="button" @click="activeTab = 'bans'">
+            <button v-if="overviewBans.length" class="attention-row" type="button" @click="showAutomaticBans">
               <span class="attention-icon danger"><Ban :size="18" /></span
               ><span
                 ><strong>{{ overviewBans.length }} 条自动封禁待复核</strong
@@ -1151,98 +1326,6 @@ onBeforeUnmount(() => {
         </a-table>
       </section>
 
-      <section v-else-if="activeTab === 'bans'" class="workspace-panel">
-        <s-layout-search class="security-list-search ban-search-panel">
-          <template #fields>
-            <div class="security-list-filter security-list-filter--keyword">
-              <a-input
-                v-model="banSearch"
-                allow-clear
-                placeholder="来源、触发方法或原因编码"
-                aria-label="筛选自动封禁"
-                @press-enter="applyBanQuery"
-                ><template #prefix><Search :size="15" /></template
-              ></a-input>
-            </div>
-            <div class="security-list-filter security-list-filter--status">
-              <a-select v-model="banFirewallState" aria-label="主机防火墙状态"
-                ><a-option>全部状态</a-option><a-option>已生效</a-option><a-option>待同步</a-option
-                ><a-option>同步失败</a-option></a-select
-              >
-            </div>
-          </template>
-          <template #actions>
-            <a-button type="primary" :loading="querying === 'bans'" @click="applyBanQuery">查询</a-button>
-            <a-button class="uvp-btn-neutral" :disabled="querying === 'bans'" @click="resetBanSearch">重置</a-button>
-          </template>
-        </s-layout-search>
-        <a-table
-          class="security-table uvp-data-table ban-table"
-          :data="autoBans"
-          row-key="id"
-          :pagination="banPagination"
-          :scroll="{ x: 1060, y: '100%' }"
-          @page-change="handleBanPageChange"
-          @page-size-change="handleBanPageSizeChange"
-        >
-          <template #columns>
-            <a-table-column title="来源" :width="160"
-              ><template #cell="{ record }"
-                ><strong class="mono">{{ record.source }}</strong
-                ><small class="cell-subline">{{ record.location }}</small></template
-              ></a-table-column
-            >
-            <a-table-column title="进入原因" :width="280"
-              ><template #cell="{ record }"
-                ><strong class="ban-reason">{{ record.reason }}</strong
-                ><small class="cell-subline">{{ record.evidence }}</small></template
-              ></a-table-column
-            >
-            <a-table-column title="触发策略" :width="110"
-              ><template #cell="{ record }"
-                ><a-tag :color="record.mode === '严格' ? 'red' : 'blue'">{{ record.mode }}模式</a-tag
-                ><small class="cell-subline">{{ record.method }}</small></template
-              ></a-table-column
-            >
-            <a-table-column title="防护位置" :width="170"
-              ><template #cell="{ record }"
-                ><span class="enforcement-tags"
-                  ><a-tag color="green">应用层已拦截</a-tag
-                  ><a-tag
-                    :color="record.firewallState === '已生效' ? 'green' : record.firewallState === '待同步' ? 'orange' : 'red'"
-                    >主机防火墙{{ record.firewallState }}</a-tag
-                  ></span
-                ></template
-              ></a-table-column
-            >
-            <a-table-column title="封禁时间" :width="110"
-              ><template #cell="{ record }"
-                ><span>{{ record.createdAt }}</span
-                ><small class="cell-subline">{{ record.expires }}</small></template
-              ></a-table-column
-            >
-            <a-table-column title="封禁后拦截" :width="100"
-              ><template #cell="{ record }"
-                ><strong>{{ record.blocked }} 次</strong></template
-              ></a-table-column
-            >
-            <a-table-column title="操作" :width="130"
-              ><template #cell="{ record }"
-                ><span class="ban-actions"
-                  ><a-tooltip content="查看关联风险事件"
-                    ><a-button size="small" aria-label="查看关联风险事件" @click="showBanEvents(record)"
-                      ><template #icon><Search :size="14" /></template></a-button></a-tooltip
-                  ><a-tooltip content="转为手动黑名单"
-                    ><a-button size="small" aria-label="转为手动黑名单" @click="promoteToBlacklist(record)"
-                      ><template #icon><Ban :size="14" /></template></a-button></a-tooltip
-                  ><a-tooltip content="解除自动封禁"
-                    ><a-button size="small" status="danger" aria-label="解除自动封禁" @click="unbanPreview(record)"
-                      ><template #icon><ShieldOff :size="14" /></template></a-button></a-tooltip></span></template
-            ></a-table-column>
-          </template>
-        </a-table>
-      </section>
-
       <section v-else-if="activeTab === 'blacklist' || activeTab === 'allowlist'" class="workspace-panel">
         <s-layout-search class="security-list-search rule-search-panel">
           <template #fields>
@@ -1256,10 +1339,23 @@ onBeforeUnmount(() => {
                 ><template #prefix><Search :size="15" /></template
               ></a-input>
             </div>
-            <div class="security-list-filter">
+            <div v-if="activeTab === 'blacklist'" class="security-list-filter security-list-filter--status">
+              <a-select v-model="originFilter" aria-label="黑名单来源">
+                <a-option value="all">全部来源</a-option>
+                <a-option value="auto">自动封禁</a-option>
+                <a-option value="manual">手动添加</a-option>
+              </a-select>
+            </div>
+            <div v-if="activeTab === 'blacklist'" class="security-list-filter">
+              <a-select v-model="firewallFilter" aria-label="主机防火墙状态">
+                <a-option value="all">全部防火墙状态</a-option>
+                <a-option v-for="(label, state) in hostLabels" :key="state" :value="state">{{ label }}</a-option>
+              </a-select>
+            </div>
+            <div class="security-list-filter security-list-filter--status">
               <a-select v-model="ruleTypeFilter" aria-label="规则类型"
                 ><a-option>全部类型</a-option><a-option>IP</a-option><a-option>CIDR</a-option
-                ><a-option>User-Agent</a-option></a-select
+                ><a-option v-if="activeTab === 'blacklist'">User-Agent</a-option></a-select
               >
             </div>
             <div class="security-list-filter security-list-filter--status">
@@ -1276,30 +1372,96 @@ onBeforeUnmount(() => {
         <a-table
           class="security-table uvp-data-table"
           :data="currentRules"
-          row-key="id"
+          row-key="key"
           :pagination="rulePagination"
-          :scroll="{ x: 900, y: '100%' }"
+          :scroll="{ x: activeTab === 'blacklist' ? 1200 : 900, y: '100%' }"
           @page-change="handleRulePageChange"
           @page-size-change="handleRulePageSizeChange"
         >
           <template #columns>
-            <a-table-column title="类型" data-index="type" :width="120" />
-            <a-table-column title="匹配内容" :width="210"
-              ><template #cell="{ record }"
-                ><span class="mono">{{ record.value }}</span></template
-              ></a-table-column
-            >
-            <a-table-column title="备注" data-index="note" :width="210" />
-            <a-table-column title="范围" data-index="scope" :width="160" />
-            <a-table-column title="有效期" data-index="expires" :width="140" />
+            <a-table-column title="匹配内容" :width="200">
+              <template #cell="{ record }">
+                <strong class="mono">{{ record.value }}</strong>
+                <small class="cell-subline">{{ record.type }}{{ record.ban ? " · " + record.ban.location : "" }}</small>
+              </template>
+            </a-table-column>
+            <a-table-column v-if="activeTab === 'blacklist'" title="来源" :width="112">
+              <template #cell="{ record }">
+                <a-tag :color="record.origin === 'auto' ? 'orange' : 'blue'">{{
+                  record.origin === "auto" ? "自动封禁" : "手动添加"
+                }}</a-tag>
+              </template>
+            </a-table-column>
+            <a-table-column :title="activeTab === 'blacklist' ? '进入原因 / 备注' : '备注'" :width="254">
+              <template #cell="{ record }">
+                <span class="ban-reason">{{ record.note || "—" }}</span>
+                <small v-if="record.ban" class="cell-subline"
+                  >{{ record.ban.method }} · {{ record.ban.mode }}模式 · 封禁后拦截 {{ record.ban.blocked }} 次</small
+                >
+                <small v-if="record.ban" class="cell-subline">{{ record.ban.evidence }}</small>
+              </template>
+            </a-table-column>
+            <a-table-column v-if="activeTab === 'blacklist'" title="主机防火墙" :width="174">
+              <template #cell="{ record }">
+                <span v-if="record.type === 'User-Agent'">仅应用层</span>
+                <a-tag
+                  v-else
+                  :color="
+                    record.firewallState === 'applied'
+                      ? 'green'
+                      : record.firewallState === 'failed'
+                        ? 'red'
+                        : ['partial', 'pending', 'unsupported'].includes(record.firewallState)
+                          ? 'orange'
+                          : 'gray'
+                  "
+                  >{{ hostLabels[record.firewallState as RuleFirewallState] }}</a-tag
+                >
+              </template>
+            </a-table-column>
+            <a-table-column v-else title="范围" data-index="scope" :width="160" />
+            <a-table-column title="添加时间 / 有效期" :width="184">
+              <template #cell="{ record }"
+                >{{ record.created }}<small class="cell-subline">{{ record.ban?.expires || record.expires }}</small></template
+              >
+            </a-table-column>
             <a-table-column title="状态" :width="100"
               ><template #cell="{ record }"
-                ><a-switch :model-value="record.enabled" size="small" @change="toggleRuleFromEvent(record, $event)" /></template
+                ><a-tag v-if="record.ban" :color="record.ban.applicationActive ? 'green' : 'gray'">{{
+                  record.ban.applicationActive ? "拦截中" : "已暂停"
+                }}</a-tag>
+                <a-tag v-else-if="record.listType === 'allowlist' && record.matchType === 'user_agent'" color="orange"
+                  >不支持</a-tag
+                >
+                <a-tag v-else-if="record.expiresAt && Date.parse(record.expiresAt) <= Date.now()" color="gray">已过期</a-tag>
+                <a-switch
+                  v-else
+                  :model-value="record.enabled"
+                  size="small"
+                  @change="toggleRuleFromEvent(record, $event)" /></template
             ></a-table-column>
-            <a-table-column title="操作" :width="80" fixed="right"
-              ><template #cell="{ record }"
-                ><a-tooltip content="删除规则"
-                  ><a-button type="text" status="danger" aria-label="删除规则" @click="removeRule(activeTab, record.id)"
+            <a-table-column title="操作" :width="activeTab === 'blacklist' ? 145 : 80" fixed="right"
+              ><template #cell="{ record }">
+                <span v-if="record.ban" class="ban-actions">
+                  <a-tooltip content="查看关联风险事件"
+                    ><a-button size="small" aria-label="查看关联风险事件" @click="showBanEvents(record.ban)"
+                      ><template #icon><Search :size="14" /></template></a-button
+                  ></a-tooltip>
+                  <a-tooltip content="追加永久手动黑名单，保留自动封禁"
+                    ><a-button
+                      size="small"
+                      aria-label="追加永久手动黑名单"
+                      :disabled="promoting"
+                      @click="promoteToBlacklist(record.ban)"
+                      ><template #icon><Ban :size="14" /></template></a-button
+                  ></a-tooltip>
+                  <a-tooltip content="解除自动封禁，保留手动规则"
+                    ><a-button size="small" status="danger" aria-label="解除自动封禁" @click="unbanPreview(record.ban)"
+                      ><template #icon><ShieldCheck :size="14" /></template></a-button
+                  ></a-tooltip>
+                </span>
+                <a-tooltip v-else content="删除规则"
+                  ><a-button type="text" status="danger" aria-label="删除规则" @click="removeRule(record)"
                     ><template #icon><Trash2 :size="16" /></template></a-button></a-tooltip></template
             ></a-table-column>
           </template>
@@ -1307,12 +1469,20 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else class="workspace-panel policy-workspace">
+        <a-alert v-if="draftChanged" type="info"
+          >当前有未保存的修改，正在执行{{ currentModeConfig?.title }}模式。<a-button
+            type="text"
+            size="small"
+            @click="securityPolicy && acceptPolicy(securityPolicy)"
+            >撤销修改</a-button
+          ></a-alert
+        >
         <a-alert v-if="firewallActivationError" type="warning" show-icon>
           <template #title>{{ firewallActivationError }}</template>
-          <div>请在 Linux 服务器的绿色包目录运行下方命令，启动代理后再重试。</div>
-          <code>{{ firewallStartCommand }}</code>
+          <div>{{ firewallSetup.help }}</div>
+          <code>{{ firewallSetup.command }}</code>
           <a-button type="text" size="small" @click="copyFirewallStartCommand">复制命令</a-button>
-          <a :href="firewallGuideUrl" target="_blank" rel="noopener noreferrer">查看官网教程</a>
+          <a v-if="agentPlatform === 'linux'" :href="firewallGuideUrl" target="_blank" rel="noopener noreferrer">查看官网教程</a>
         </a-alert>
         <div class="mode-selector" role="radiogroup" aria-label="防护模式">
           <button
@@ -1345,7 +1515,13 @@ onBeforeUnmount(() => {
           </div>
           <div class="mode-result-grid">
             <article>
-              <span>入口与速率</span><strong>{{ selectedModeConfig.entryResult }}</strong>
+              <span>入口与速率</span
+              ><strong
+                >{{ selectedModeConfig.entryResult
+                }}<template v-if="selectedMode === 'strict' && securityPolicy"
+                  >，每个来源最多 {{ securityPolicy.maxTcpConnections }} 条</template
+                ></strong
+              >
             </article>
             <article>
               <span>协议鉴权</span><strong>{{ selectedModeConfig.protocolResult }}</strong>
@@ -1368,9 +1544,8 @@ onBeforeUnmount(() => {
               <span
                 ><strong>重复攻击自动封禁</strong
                 ><small
-                  >{{
-                    selectedMode === "observe" ? "观察模式仅记录" : "保护/严格模式先拒绝；自动永久 IP 封禁仍需来源验证门禁"
-                  }}；短期 {{ shortWindowInviteRuleLabel }}；固定低频 {{ lowFrequencyInviteRuleLabel }}。</small
+                  >{{ selectedMode === "observe" ? "观察模式仅记录" : "保护模式先拒绝，自动永久封禁仍需验证来源" }}；短期
+                  {{ shortWindowInviteRuleLabel }}；固定低频 {{ lowFrequencyInviteRuleLabel }}。</small
                 ></span
               ><a-tag :color="selectedMode === 'observe' ? 'orange' : 'green'">{{
                 selectedMode === "observe" ? "观察模式不执行" : automaticBanTTLLabel
@@ -1393,18 +1568,19 @@ onBeforeUnmount(() => {
             </div>
             <div class="setting-row">
               <span
-                ><strong>入口速率阈值</strong><small>当前策略窗口内允许的 UDP 包数量 · {{ policyWindowLabel }}</small></span
+                ><strong>入口速率阈值</strong
+                ><small>按来源 IP 和传输协议统计未知 SIP 方法请求 · {{ policyWindowLabel }}</small></span
               >
               <div class="threshold-control">
                 <s-number-field ref="maxUdpThresholdField" v-model="maxUdpThreshold" :min="1" :max="100000" required /><span
-                  >包/窗口</span
+                  >次/窗口</span
                 >
               </div>
             </div>
             <div class="setting-row">
               <span
                 ><strong>风险累计封禁阈值</strong
-                ><small>INVITE、REGISTER、MESSAGE 等风险按评分累计；达到阈值后仍需通过来源验证门禁，才加入主机防火墙</small></span
+                ><small>INVITE、REGISTER、MESSAGE 等风险按评分累计；达到阈值后仍需验证来源，执行位置取决于当前模式</small></span
               >
               <div class="threshold-control">
                 <s-number-field ref="banThresholdField" v-model="banThreshold" :min="1" :max="10000" required /><span
@@ -1423,7 +1599,7 @@ onBeforeUnmount(() => {
               <span><BrickWall :size="18" /></span>
               <div>
                 <h3>主机防火墙</h3>
-                <p>阻止已确认的攻击流量继续进入服务进程。</p>
+                <p>{{ agentPlatformLabel }} · {{ firewallEngine }} · 仅拦截 SIP 端口的入站流量</p>
               </div>
             </div>
             <div class="setting-row">
@@ -1444,6 +1620,12 @@ onBeforeUnmount(() => {
                 ><small>{{ agentStatus.detail }}</small></span
               ><a-tag :color="agentStatus.color">{{ agentStatus.label }}</a-tag>
             </div>
+            <details v-if="!securityAgent.connected && !firewallActivationError" class="firewall-install">
+              <summary>如何启用主机防火墙联动</summary>
+              <p>{{ firewallSetup.help }}</p>
+              <code>{{ firewallSetup.command }}</code>
+              <a-button type="text" size="small" @click="copyFirewallStartCommand">复制命令</a-button>
+            </details>
             <div class="ttl-row">
               <span
                 ><strong>自动封禁有效期</strong><small>新自动封禁永久生效，需人工解封；历史限时记录保留原到期时间。</small></span
@@ -1473,14 +1655,21 @@ onBeforeUnmount(() => {
         /></span>
         <div>
           <strong>{{ editingRuleKind === "blacklist" ? "拒绝风险来源" : "放行可信来源" }}</strong>
-          <p>规则会写入安全策略并在应用层即时生效；User-Agent 规则不会写入主机防火墙。</p>
+          <p>
+            {{
+              editingRuleKind === "blacklist"
+                ? "保护模式下，IP 和 CIDR 同步到主机防火墙，仅拦截 SIP 端口。User-Agent 仅在应用层生效。"
+                : "白名单优先于手动黑名单和自动封禁，注册仍需鉴权。"
+            }}
+          </p>
         </div>
       </div>
+      <p class="rule-duration-hint">新增规则永久有效，可随时停用或删除。</p>
       <a-form :model="ruleFormModel" layout="vertical" class="rule-form">
         <a-form-item label="规则类型"
           ><a-radio-group v-model="ruleType" type="button"
             ><a-radio value="IP">IP</a-radio><a-radio value="CIDR">CIDR</a-radio
-            ><a-radio value="User-Agent">User-Agent</a-radio></a-radio-group
+            ><a-radio v-if="editingRuleKind === 'blacklist'" value="User-Agent">User-Agent</a-radio></a-radio-group
           ></a-form-item
         >
         <a-form-item label="匹配内容" required
@@ -1494,15 +1683,9 @@ onBeforeUnmount(() => {
         <a-form-item label="备注"
           ><a-textarea v-model="ruleNote" allow-clear placeholder="说明规则用途，方便后续复核" :max-length="80" show-word-limit
         /></a-form-item>
-        <a-form-item label="有效期"
-          ><a-select v-model="ruleExpiry"
-            ><a-option>10 分钟</a-option><a-option>1 小时</a-option><a-option>1 天</a-option><a-option>7 天</a-option
-            ><a-option>永久</a-option></a-select
-          ></a-form-item
-        >
       </a-form>
       <a-alert v-if="editingRuleKind === 'allowlist'" type="warning"
-        >白名单只降低来源风险分，不会绕过 SIP 格式、鉴权和设备身份校验。</a-alert
+        >IP 和 CIDR 白名单优先于黑名单，暂停对应来源的自动封禁。移除或停用白名单后恢复尚未到期的封禁，注册仍需鉴权。</a-alert
       >
       <div class="drawer-actions">
         <a-button @click="ruleDrawerVisible = false" class="uvp-btn-neutral">取消</a-button
@@ -1513,6 +1696,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.firewall-install {
+  margin: 12px 0;
+  line-height: 1.8;
+  color: var(--uvp-text-secondary);
+  overflow-wrap: anywhere;
+}
+.firewall-install summary {
+  color: var(--uvp-brand);
+  cursor: pointer;
+}
+.rule-duration-hint {
+  margin-bottom: 12px;
+  color: var(--uvp-text-secondary);
+}
 .security-preview {
   box-sizing: border-box;
   padding: var(--uvp-main-padding);
@@ -2225,7 +2422,6 @@ onBeforeUnmount(() => {
   line-height: 1.45;
 }
 
-.enforcement-tags,
 .ban-actions {
   display: flex;
   flex-wrap: wrap;

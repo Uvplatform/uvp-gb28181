@@ -4,6 +4,7 @@ package security_test
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,9 @@ func TestUnixFirewallClientBanStatusUnbanAndReconcile(t *testing.T) {
 	_ = os.Remove(socket)
 	defer func() { _ = os.Remove(socket) }()
 	stop := make(chan struct{})
-	agent := firewall.New(firewall.NewMemoryBackend(), security.RealClock(), nil)
+	_, network, err := net.ParseCIDR("192.0.2.0/24")
+	require.NoError(t, err)
+	agent := firewall.New(firewall.NewMemoryBackend(), security.RealClock(), []net.IPNet{*network})
 	errCh := make(chan error, 1)
 	go func() { errCh <- agent.ServeUnix(socket, stop) }()
 	deadline := time.Now().Add(time.Second)
@@ -46,6 +49,8 @@ func TestUnixFirewallClientBanStatusUnbanAndReconcile(t *testing.T) {
 	require.NoError(t, client.Unban("203.0.113.21"))
 	require.Zero(t, client.Status().AppliedRules)
 
+	require.ErrorContains(t, client.Reconcile([]security.BanDecision{{DecisionID: "excluded", SourceIP: "192.0.2.10", Permanent: true}}), "主机未确认")
+	require.Zero(t, client.Status().AppliedRules)
 	close(stop)
 	require.NoError(t, <-errCh)
 }

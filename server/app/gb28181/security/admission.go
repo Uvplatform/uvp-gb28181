@@ -128,8 +128,23 @@ func (a *Admission) SetAccessRules(rules []AccessRule) {
 	a.mu.Unlock()
 }
 func (a *Admission) SetPolicy(policy Policy) {
+	a.setPolicy(policy, nil)
+}
+
+func (a *Admission) replacePolicyBans(policy Policy, decisions []BanDecision) {
+	bans := make(map[string]time.Time, len(decisions))
+	for _, d := range decisions {
+		bans[d.SourceIP] = d.ExpiresAt()
+	}
+	a.setPolicy(policy, bans)
+}
+
+func (a *Admission) setPolicy(policy Policy, bans map[string]time.Time) {
 	if policy.Validate() == nil {
 		a.mu.Lock()
+		if bans != nil {
+			a.banned = bans
+		}
 		previousMaxPacketBytes := a.policy.MaxPacketBytes
 		a.policy = policy
 		a.mu.Unlock()

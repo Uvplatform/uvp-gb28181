@@ -1061,15 +1061,12 @@ func setupSecurityRuntime() *gbsecurity.Runtime {
 		socketPath = "/run/uvp/firewall-agent.sock"
 	}
 	agent := gbsecurity.NewFirewallAgentClient(socketPath, 2*time.Second)
-	// ⛔⛔ 两层包装都必须有：
-	//   ① SetSIPPort —— 绿色包的 SIP 端口是引导页写进 gb_sip_config 的（晚于启动），
-	//      代理必须按平台当前端口重建 nft 规则，否则 dport 匹配不到真实报文，
-	//      界面显示"内核封禁已生效"而内核一条没拦。
-	//   ② SocketPresenceClient —— 没有代理的部署（绿色包非 root 启动、代理崩溃）
-	//      不能把"切保护模式"变成 400 英文 dial 错误：按 unsupported 降级，
-	//      应用层准入继续丢弃报文，前端显示"主机防火墙 降级"。
+	// 两种代理均以平台当前的 SIP 端口为准。Linux 探测挂载的 socket，
+	// Windows 通过服务控制管理器和本机管道核验代理。
+	if configurable, ok := agent.(interface{ SetSIPPort(uint16) }); ok {
+		configurable.SetSIPPort(currentSIPPort())
+	}
 	if unixAgent, ok := agent.(*gbsecurity.UnixFirewallClient); ok {
-		unixAgent.SetSIPPort(currentSIPPort())
 		agent = gbsecurity.NewSocketPresenceClient(unixAgent, socketPath)
 	}
 	secret := []byte(os.Getenv("UVP_GB28181_NONCE_SECRET"))

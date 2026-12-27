@@ -44,6 +44,7 @@ type Scorer struct {
 	invites         map[string][]inviteObservation
 	registrations   map[string][]registerObservation
 	autoBanDisabled bool
+	rules           *AccessRuleMatcher
 }
 
 func NewScorer(policy Policy, clock Clock, agent FirewallAgentClient, nonceSecret []byte) *Scorer {
@@ -92,7 +93,7 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 	// Authentication rejection is an observed fact even in observe mode or
 	// for allowlisted sources; neither setting bypasses REGISTER Digest.
 	alreadyRejected := event.Action == ActionDrop
-	if policy.IsAllowlisted(event.SourceIP) {
+	if policy.IsAllowlisted(event.SourceIP) || s.rules.IsTrustedSource(event.SourceIP, "", s.clock.Now()) {
 		event.Disposition = DispositionAllowlisted
 		if !alreadyRejected {
 			event.Action = ActionAllow
@@ -268,7 +269,15 @@ func (s *Scorer) Unban(source string) {
 func (s *Scorer) HasDecision(decision BanDecision) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.autoBanDisabled && !s.protectedSource(decision.SourceIP) && s.decisions[decision.SourceIP].DecisionID == decision.DecisionID
+	if s.decisions[decision.SourceIP].DecisionID != decision.DecisionID {
+		return false
+	}
+	if s.autoBanDisabled || s.policy.Mode == ModeObserve || s.policy.IsAllowlisted(decision.SourceIP) ||
+		s.rules.IsTrustedSource(decision.SourceIP, "", s.clock.Now()) || s.protectedSource(decision.SourceIP) {
+		delete(s.decisions, decision.SourceIP)
+		return false
+	}
+	return true
 }
 
 func triggerThreshold(policy Policy, reason Reason) int {

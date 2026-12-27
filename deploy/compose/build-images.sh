@@ -122,6 +122,8 @@ else
     #   缺了它，「服务升级」页只会显示"升级助手未运行"，任何升级都点不动。
     CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOFLAGS=-mod=mod \
       "$GO_BIN" build -ldflags="-s -w" -o bin/uvp-updater ./cmd/uvp-updater
+    CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOFLAGS=-mod=mod \
+      "$GO_BIN" build -ldflags="-s -w" -o bin/uvp-firewall-agent ./cmd/uvp-firewall-agent
   ) || fail "后端构建失败"
 
   log "构建前端产物"

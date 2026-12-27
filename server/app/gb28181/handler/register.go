@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emiago/sipgo/sip"
@@ -28,7 +29,9 @@ var registerDateLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
 
 // RegisterHandler 处理 REGISTER:401 挑战 → digest 校验(统一密码)→ 自动建档/注销
 type RegisterHandler struct {
-	streams           catalogStreams
+	streams catalogStreams
+	// Keep the database and endpoint cache in the same order for each device.
+	registrationLocks [256]sync.Mutex
 	cfg               gbconfig.Config
 	keepaliveInterval int
 	platformVersion   string            // X-GB-Ver returned by the platform
@@ -56,6 +59,7 @@ type RegisterSecurity interface {
 	ValidateNonce(nonce, nonceCount string) error
 	Record(gbsecurity.Event) error
 	TrustEndpoint(deviceID, transport, address string, expires time.Duration) error
+	RevokeEndpoint(deviceID string)
 }
 
 type standaloneRegisterSecurity struct{ nonce *gbsecurity.NonceManager }
@@ -75,6 +79,7 @@ func (s *standaloneRegisterSecurity) ValidateNonceForTransaction(nonce, nonceCou
 	return s.nonce.ValidateForTransaction(nonce, nonceCount, transactionFingerprint)
 }
 func (s *standaloneRegisterSecurity) Record(gbsecurity.Event) error { return nil }
+func (s *standaloneRegisterSecurity) RevokeEndpoint(string)         {}
 func (s *standaloneRegisterSecurity) TrustEndpoint(string, string, string, time.Duration) error {
 	return nil
 }
@@ -385,6 +390,14 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 
 	// 鉴权通过:判断注册 or 注销
 	expires := parseExpires(req)
+	var slot uint8
+	for i := 0; i < len(deviceID); i++ {
+		slot = slot*31 + deviceID[i]
+	}
+	lock := &h.registrationLocks[slot]
+	lock.Lock()
+	release := sync.OnceFunc(lock.Unlock)
+	defer release()
 	if expires == 0 {
 		// 注销
 		if err := h.handleUnregister(ctx, deviceID); err != nil {
@@ -397,7 +410,9 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 			h.failAndEmitRegister(req, deviceID, cred.Nonce, diagnosis.CodeInternalError, 500)
 			return
 		}
+		h.security.RevokeEndpoint(deviceID)
 		h.streams.bind(deviceID, nil, h.now(), 0)
+		release()
 		logger.Info("GB28181 设备注销",
 			zap.String("event", "gb28181.register.unregistered"),
 			zap.String("device_id", deviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
@@ -441,6 +456,7 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 			zap.String("device_id", deviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
 			logging.Error(err))
 	}
+	release()
 	// 本次注册到底有没有**发起**通道同步 —— 必须在这条日志之前算好。
 	//
 	// 读者看到"设备注册成功"之后立刻会问的就是"那为什么通道没出来"，而这个布尔值

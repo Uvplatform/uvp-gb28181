@@ -55,7 +55,7 @@ def prepare(release, out, version, arch):
             prefix, _, name = member.name.partition("/")
             if prefix != APP or ".." in name.split("/") or name.startswith("/"):
                 raise ValueError(f"invalid archive path: {member.name}")
-            if not (name in ("bin/uvp-server", "bin/uvp-setup", "version.json",
+            if not (name in ("bin/uvp-server", "bin/uvp-setup", "bin/uvp-firewall-agent", "version.json",
                              "config/config.yml", "config/config.env",
                              "vendor/zlm/MediaServer", "vendor/zlm/config.ini", "vendor/zlm/bin/ffmpeg",
                              "vendor/zlm/www/logo.ico", "vendor/zlm/www/logo.png",
@@ -81,13 +81,18 @@ def prepare(release, out, version, arch):
     info = json.loads((app / "version.json").read_text())
     if info["version"] != version or info["name"] != APP:
         raise ValueError(f"release metadata mismatch: {archive}")
-    for name in ("bin/uvp-server", "bin/uvp-setup", "vendor/nginx/sbin/nginx",
+    for name in ("bin/uvp-server", "bin/uvp-setup", "bin/uvp-firewall-agent", "vendor/nginx/sbin/nginx",
                  "vendor/redis/redis-server", "vendor/redis/redis-cli",
                  "vendor/zlm/MediaServer", "vendor/zlm/bin/ffmpeg"):
         with (app / name).open("rb") as stream:
             header = stream.read(20)
         if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != {"amd64": b">\0", "arm64": b"\xb7\0"}[arch]:
             raise ValueError(f"wrong ELF architecture: {arch}/{name}")
+    # Export-only tools. The in-container supervisor never launches the host agent.
+    tools = app / "host-tools"
+    tools.mkdir()
+    (app / "bin/uvp-firewall-agent").rename(tools / "uvp-firewall-agent")
+    shutil.copy2(HERE.parent / "compose/uvp-firewall.sh", tools)
     sanitize(app)
     shutil.copyfile(HERE.parent / "standalone/uvp-gb28181-ctl.sh", app / f"{APP}-ctl.sh")
     print(f"{arch}: {info['build_id']}")

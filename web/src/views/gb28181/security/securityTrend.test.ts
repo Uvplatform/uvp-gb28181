@@ -1,62 +1,33 @@
 import { describe, expect, it } from "vitest";
-import type { SecurityEventAggregate } from "@/api/gb28181-security";
 import { buildSecurityTrend } from "./securityTrend";
-
-const event = (lastSeenAt: string, action: string, count: number): SecurityEventAggregate => ({
-  bucketAt: lastSeenAt,
-  sourceIp: "203.0.113.10",
-  transport: "UDP",
-  method: "INVITE",
-  reason: "unknown_invite_rate",
-  action,
-  count,
-  scoreDelta: 20,
-  firstSeenAt: lastSeenAt,
-  lastSeenAt
-});
 
 describe("buildSecurityTrend", () => {
   it.each([
-    ["1h", 60 * 60 * 1000],
-    ["24h", 24 * 60 * 60 * 1000],
-    ["7d", 7 * 24 * 60 * 60 * 1000]
-  ] as const)("includes current events and excludes events outside %s", (period, windowMs) => {
-    const now = Date.parse("2026-09-05T12:44:00Z");
-    const result = buildSecurityTrend(
-      [
-        event(new Date(now - 1000).toISOString(), "ban", 2),
-        event(new Date(now - windowMs + 1000).toISOString(), "drop", 3),
-        event(new Date(now - windowMs - 1000).toISOString(), "drop", 100),
-        event(new Date(now + 1000).toISOString(), "ban", 100)
-      ],
-      period,
-      now
-    );
-    expect(result.hasData).toBe(true);
-    expect(result.points.filter(point => point.series === "识别").reduce((sum, point) => sum + point.value, 0)).toBe(5);
-    expect(result.points.filter(point => point.series === "封禁").reduce((sum, point) => sum + point.value, 0)).toBe(2);
-  });
-
-  it("aggregates real security events into detected and banned series", () => {
-    const now = Date.parse("2026-08-09T12:00:00Z");
-    const result = buildSecurityTrend(
-      [event("2026-08-09T11:50:00Z", "drop", 4), event("2026-08-09T11:50:00Z", "ban", 1)],
-      "1h",
-      now
-    );
-
-    expect(result.hasData).toBe(true);
-    expect(result.points.filter(point => point.series === "识别").reduce((sum, point) => sum + point.value, 0)).toBe(5);
-    expect(result.points.filter(point => point.series === "封禁").reduce((sum, point) => sum + point.value, 0)).toBe(1);
-  });
-
-  it("returns a zero-filled timeline and marks empty periods", () => {
-    const result = buildSecurityTrend([], "24h", Date.parse("2026-08-09T12:00:00Z"));
-
-    expect(result.hasData).toBe(false);
-    expect(result.points).toHaveLength(26);
-    expect(result.points.every(point => point.value === 0)).toBe(true);
-    const labels = result.points.filter(point => point.series === "识别").map(point => point.time);
-    expect(new Set(labels).size).toBe(labels.length);
+    ["1h", 60, 1],
+    ["24h", 289, 5],
+    ["7d", 169, 60]
+  ] as const)(
+    "preserves the complete %s timeline across midnight, independent of the browser clock",
+    (period, length, minutes) => {
+      const buckets = Array.from({ length }, (_, i) => ({
+        bucketAt: new Date(2026, 11, 26, 23, 45 + i * minutes).toISOString(),
+        detected: i === 0 ? 37 : i === length - 1 ? 21 : 0,
+        banned: i === 0 ? 1 : 0
+      }));
+      const result = buildSecurityTrend(buckets, period);
+      expect(result.hasData).toBe(true);
+      const detected = result.points.filter(point => point.series === "识别");
+      const banned = result.points.filter(point => point.series === "封禁");
+      expect(detected.map(point => point.value)).toEqual(buckets.map(bucket => bucket.detected));
+      expect(banned.map(point => point.value)).toEqual(buckets.map(bucket => bucket.banned));
+      expect(new Set(detected.map(point => point.time)).size).toBe(length);
+      expect(detected[0].time).toBe(period === "1h" ? "23:45" : "12/26 23:45");
+    }
+  );
+  it("distinguishes empty periods without fabricating counts", () => {
+    expect(buildSecurityTrend([], "24h").hasData).toBe(false);
+    const zero = buildSecurityTrend([{ bucketAt: "2026-12-27T08:00:00Z", detected: 0, banned: 0 }], "24h");
+    expect(zero.hasData).toBe(false);
+    expect(zero.points.map(point => point.value)).toEqual([0, 0]);
   });
 });

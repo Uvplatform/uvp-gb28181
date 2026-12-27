@@ -22,6 +22,7 @@ type Store interface {
 	SavePolicy(context.Context, Policy, string) error
 	IncrementEvents(context.Context, []EventAggregate) error
 	RecentEvents(context.Context, int) ([]EventAggregate, error)
+	TrendMinutes(context.Context, time.Time, time.Time) ([]TrendPoint, error)
 	SaveBan(context.Context, FirewallBan) error
 	ActiveBans(context.Context, time.Time) ([]FirewallBan, error)
 	RecentBans(context.Context, int, time.Time) ([]FirewallBan, error)

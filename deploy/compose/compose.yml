@@ -150,6 +150,7 @@ services:
       #   「文件被换过」而拒绝启动（phase=process_authority reason=state_unavailable）。
       #   挂在宿主机上，inode 才是稳定的。
       UVP_PROCESS_AUTHORITY_DIR: /var/lib/uvp/process-authority
+      UVP_GB28181_FIREWALL_SOCKET: /run/uvp-sip-firewall/firewall-agent.sock
       UVP_UPDATER_SOCKET: /run/uvp-updater/updater.sock
       # ⛔⛔ 这里**刻意不再设 UVP_UPDATER_STATE**：
       #   升级任务、回滚数据、已验证物料都归宿主机的助手私有（$ROOT/updater-state，
@@ -232,6 +233,8 @@ services:
         target: /var/lib/uvp/process-authority
         bind:
           create_host_path: false
+      # Opt-in only. Bind the dedicated directory so agent restarts can replace the socket.
+      - ${UVP_FIREWALL_DIR:-./run/firewall-disabled}:/run/uvp-sip-firewall:ro
       - ${UVP_UPDATER_SOCKET_DIR:-/run/uvp-updater}:/run/uvp-updater
       # 升级包上传收件箱：业务账号（容器内）往里写，助手（宿主 root）从同名目录读。
       # ⛔ create_host_path: false —— 目录不在就直接报错，而不是被 docker 建成

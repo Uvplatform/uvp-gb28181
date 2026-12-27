@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -65,6 +67,7 @@ type Agent struct {
 	lastError string
 	// sipMu/sipPort 保护「当前生效的 SIP 端口」。端口由平台随请求下发，
 	// 变化时重建规则表（重建会清空内核集合 ⇒ 之后必须把已跟踪规则补回去）。
+	rpcMu   sync.Mutex
 	sipMu   sync.Mutex
 	sipPort uint16
 }
@@ -83,20 +86,27 @@ func (*Agent) Capability() security.AgentCapabilityState {
 	return security.AgentCapabilitySupported
 }
 
+func overlapsProtected(prefix netip.Prefix, networks []net.IPNet) bool {
+	for _, network := range networks {
+		if other, err := netip.ParsePrefix(network.String()); err == nil && prefix.Overlaps(other) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Agent) Ban(decision security.BanDecision) error {
-	ip, err := security.ValidateSource(decision.SourceIP)
+	ip, err := security.FirewallPrefix(decision.SourceIP)
 	if err != nil {
 		return err
 	}
-	for _, network := range a.allowlist {
-		if network.Contains(ip) {
-			return ErrAllowlisted
-		}
+	if overlapsProtected(ip, a.allowlist) {
+		return ErrAllowlisted
 	}
 	if !decision.Permanent && decision.TTL <= 0 {
 		return errors.New("ttl must be positive")
 	}
-	decision.SourceIP = ip.String()
+	decision.SourceIP = security.FirewallTarget(ip)
 	if decision.CreatedAt.IsZero() {
 		decision.CreatedAt = a.clock.Now()
 	}
@@ -113,16 +123,16 @@ func (a *Agent) Ban(decision security.BanDecision) error {
 }
 
 func (a *Agent) Unban(sourceIP string) error {
-	ip, err := security.ValidateSource(sourceIP)
+	ip, err := security.FirewallPrefix(sourceIP)
 	if err != nil {
 		return err
 	}
-	if err := a.backend.Remove(ip.String()); err != nil {
+	if err := a.backend.Remove(security.FirewallTarget(ip)); err != nil {
 		a.setError(err)
 		return err
 	}
 	a.mu.Lock()
-	delete(a.rules, ip.String())
+	delete(a.rules, security.FirewallTarget(ip))
 	a.lastError = ""
 	a.mu.Unlock()
 	return nil
@@ -139,28 +149,46 @@ func (a *Agent) Status() security.AgentStatus {
 	if a.lastError != "" {
 		a.lastError = ""
 	}
-	return security.AgentStatus{Connected: true, AppliedRules: len(rules), Capability: security.AgentCapabilitySupported, LastError: "", CheckedAt: a.clock.Now()}
+	status := security.AgentStatus{Connected: true, AppliedRules: len(rules), Capability: security.AgentCapabilitySupported, CheckedAt: a.clock.Now()}
+	for _, network := range a.allowlist {
+		status.ProtectedNetworks = append(status.ProtectedNetworks, network.String())
+	}
+	if b, ok := a.backend.(interface{ AddressBits() int }); ok {
+		status.AddressBits = b.AddressBits()
+	}
+	return status
 }
 
 func (a *Agent) Reconcile(decisions []security.BanDecision) error {
 	now := a.clock.Now()
 	desired := make(map[string]security.BanDecision, len(decisions))
 	for _, decision := range decisions {
-		ip, err := security.ValidateSource(decision.SourceIP)
+		ip, err := security.FirewallPrefix(decision.SourceIP)
 		if err != nil {
 			return err
 		}
-		allowlisted := false
-		for _, network := range a.allowlist {
-			if network.Contains(ip) {
-				allowlisted = true
-				break
-			}
-		}
+		allowlisted := overlapsProtected(ip, a.allowlist)
 		if !allowlisted && decision.ActiveAt(now) {
-			decision.SourceIP = ip.String()
+			decision.SourceIP = security.FirewallTarget(ip)
 			desired[decision.SourceIP] = decision
 		}
+	}
+	// Atomically replace nft intervals or update both Defender rules
+	// with the entire effective set, including all whitelist exceptions.
+	if bulk, ok := a.backend.(interface {
+		Replace(map[string]time.Time) error
+	}); ok {
+		expirations := make(map[string]time.Time, len(desired))
+		for ip, d := range desired {
+			expirations[ip] = d.ExpiresAt()
+		}
+		if err := bulk.Replace(expirations); err != nil {
+			return err
+		}
+		a.mu.Lock()
+		a.rules = desired
+		a.mu.Unlock()
+		return nil
 	}
 	existing, err := a.backend.List()
 	if err != nil {
@@ -295,13 +323,16 @@ func (a *Agent) ServeUnix(socketPath string, stop <-chan struct{}) error {
 
 func (a *Agent) handleConn(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	decoder := json.NewDecoder(conn)
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	decoder := json.NewDecoder(io.LimitReader(conn, 16<<20))
 	encoder := json.NewEncoder(conn)
 	var req request
 	if err := decoder.Decode(&req); err != nil {
 		_ = encoder.Encode(response{Error: err.Error()})
 		return
 	}
+	a.rpcMu.Lock()
+	defer a.rpcMu.Unlock()
 	var err error
 	// 端口对齐必须在动作**之前**：ban/unban 落到表里的前提是表按正确端口建的。
 	if req.SIPPort != 0 {

@@ -20,6 +20,7 @@
 #    之后的目录结构、配置生成、启动流程完全共用一套代码 ——
 #    刻意不写两个脚本，否则两边行为迟早分叉（这正是绿色包曾经踩过的坑型）。
 #
+# 可选：首次安装追加 --with-firewall。已有部署使用 --firewall-only [--root 安装目录]。
 # 前置：Docker 20.10+ / Compose v2、python3（生成配置用）、openssl（生成证书用）。
 set -Eeuo pipefail
 umask 027
@@ -48,6 +49,7 @@ SIP_PORT="${UVP_SIP_PORT:-}"
 BUSINESS_UID="${UVP_BUSINESS_UID:-10001}"
 BUSINESS_GID="${UVP_BUSINESS_GID:-10001}"
 NO_START=0
+FIREWALL=off
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -65,6 +67,8 @@ while [ $# -gt 0 ]; do
     --redis-port) REDIS_PORT="$2"; shift 2 ;;
     --zlm-http-port) ZLM_HTTP_PORT="$2"; shift 2 ;;
     --sip-port) SIP_PORT="$2"; shift 2 ;;
+    --with-firewall) FIREWALL=install; shift ;;
+    --firewall-only) FIREWALL=existing; shift ;;
     --no-start) NO_START=1; shift ;;
     -h|--help) sed -n '2,/^# 前置/p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) printf '未知参数: %s\n' "$1" >&2; exit 2 ;;
@@ -105,6 +109,18 @@ SNAPSHOT_UPLOAD_PORT="${UVP_SNAPSHOT_UPLOAD_PUBLIC_HTTP_PORT:-$((HTTPS_PORT + 65
 
 log()  { printf '[uvp-install] %s\n' "$*"; }
 fail() { printf '[uvp-install][ERROR] %s\n' "$*" >&2; exit 1; }
+if [[ "$FIREWALL" == existing ]]; then
+  [[ -f "$ROOT/.env" && -f "$ROOT/compose.yml" ]] || fail "未找到已安装的 Compose 目录 $ROOT"
+  grep -q 'UVP_FIREWALL_DIR' "$ROOT/compose.yml" || fail '请先升级至支持主机防火墙的 Compose 模板和后端'
+  gid=$(sed -n 's/^UVP_BUSINESS_GID=//p' "$ROOT/.env")
+  sip=$(sed -n 's/^UVP_SIP_PORT=//p' "$ROOT/.env")
+  "$PKG_DIR/tools/uvp-firewall.sh" install "${sip:-$SIP_PORT}" "${gid:-$BUSINESS_GID}"
+  sed -i '/^UVP_FIREWALL_DIR=/d' "$ROOT/.env"
+  printf '\nUVP_FIREWALL_DIR=/run/uvp-sip-firewall\n' >> "$ROOT/.env"
+  docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yml" -p uvp-gb28181 up -d --no-deps backend
+  exit
+fi
+
 
 # ⛔⛔ 找命令**不能只靠 command -v**：
 #   通过 ssh 的非登录 shell、cron、以及某些加固过的系统里 PATH 可能不含 /usr/bin，
@@ -736,6 +752,13 @@ log "  密钥已生成（OpenAPI 43 字符 / SIP trace ${#SIP_TRACE_KEY} 字符�
 
 # =========================================================== 编排文件 ====
 log "写入 compose.yml 与 .env"
+FIREWALL_DIR=./run/firewall-disabled
+if [[ "$FIREWALL" == install ]]; then
+  "$PKG_DIR/tools/uvp-firewall.sh" install "$SIP_PORT" "$BUSINESS_GID"
+  FIREWALL_DIR=/run/uvp-sip-firewall
+elif [[ -f "$ROOT/.env" ]] && grep -qx 'UVP_FIREWALL_DIR=/run/uvp-sip-firewall' "$ROOT/.env"; then
+  FIREWALL_DIR=/run/uvp-sip-firewall
+fi
 cp "$PKG_DIR/compose.yml" "$ROOT/compose.yml"
 
 # WebRTC 对外地址（rtc.externIP）：浏览器拿到的候选地址就是它。
@@ -780,6 +803,7 @@ UVP_ZLM_SECRET=${ZLM_SECRET}
 # 换机器/换公网 IP 后重新装一次或改这里即可；页面里改这个值会被下次启动覆盖。
 UVP_ZLM_EXTERN_IP=${EXTERN_IP}
 UVP_UPDATER_SOCKET_DIR=/run/uvp-updater
+UVP_FIREWALL_DIR=${FIREWALL_DIR:-./run/firewall-disabled}
 UVP_REDIS_MAXMEMORY=512mb
 # ⛔ 密钥写进 .env：升级时不要覆盖这个文件里的这两行，换了就等于把所有
 #    已签发的 OpenAPI 客户端凭据作废。备份数据目录时它随 $ROOT 一起走。

@@ -1,12 +1,16 @@
 package firewall
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os/exec"
+	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -126,11 +130,11 @@ func (b *NftBackend) SetSIPPort(ctx context.Context, port uint16) error {
 }
 
 func (b *NftBackend) Add(sourceIP string, expiresAt time.Time) error {
-	ip, err := security.ValidateSource(sourceIP)
+	ip, err := security.FirewallPrefix(sourceIP)
 	if err != nil {
 		return err
 	}
-	if b.isAllowlisted(ip) {
+	if overlapsProtected(ip, b.cfg.Allowlist) {
 		return ErrAllowlisted
 	}
 	if expiresAt.IsZero() {
@@ -143,7 +147,7 @@ func (b *NftBackend) Add(sourceIP string, expiresAt time.Time) error {
 	return b.addElement(ip, fmt.Sprintf(" timeout %ds", max(1, int(remaining/time.Second))))
 }
 
-func (b *NftBackend) addElement(ip net.IP, timeout string) error {
+func (b *NftBackend) addElement(ip netip.Prefix, timeout string) error {
 	set, err := b.sourceSet(ip)
 	if err != nil {
 		return err
@@ -152,10 +156,10 @@ func (b *NftBackend) addElement(ip net.IP, timeout string) error {
 	if err != nil {
 		return err
 	}
-	input := fmt.Sprintf("add element inet uvp_sip_guard %s { %s%s }\n", set, ip.String(), timeout)
+	input := fmt.Sprintf("add element inet uvp_sip_guard %s { %s%s }\n", set, security.FirewallTarget(ip), timeout)
 	for _, current := range existing {
-		if current == ip.String() {
-			input = fmt.Sprintf("delete element inet uvp_sip_guard %s { %s }\nadd element inet uvp_sip_guard %s { %s%s }\n", set, ip.String(), set, ip.String(), timeout)
+		if current == security.FirewallTarget(ip) {
+			input = fmt.Sprintf("delete element inet uvp_sip_guard %s { %s }\nadd element inet uvp_sip_guard %s { %s%s }\n", set, security.FirewallTarget(ip), set, security.FirewallTarget(ip), timeout)
 			break
 		}
 	}
@@ -166,7 +170,7 @@ func (b *NftBackend) addElement(ip net.IP, timeout string) error {
 }
 
 func (b *NftBackend) Remove(sourceIP string) error {
-	ip, err := security.ValidateSource(sourceIP)
+	ip, err := security.FirewallPrefix(sourceIP)
 	if err != nil {
 		return err
 	}
@@ -174,7 +178,7 @@ func (b *NftBackend) Remove(sourceIP string) error {
 	if err != nil {
 		return err
 	}
-	input := fmt.Sprintf("delete element inet uvp_sip_guard %s { %s }\n", set, ip.String())
+	input := fmt.Sprintf("delete element inet uvp_sip_guard %s { %s }\n", set, security.FirewallTarget(ip))
 	if _, err := b.runner.Run(context.Background(), "nft", []string{"-f", "-"}, []byte(input)); err != nil {
 		// nft reports a missing element as an error; removal is intentionally idempotent.
 		if strings.Contains(strings.ToLower(err.Error()), "no such file") || strings.Contains(strings.ToLower(err.Error()), "not found") {
@@ -186,21 +190,25 @@ func (b *NftBackend) Remove(sourceIP string) error {
 }
 
 func (b *NftBackend) List() ([]string, error) {
+	values, _, err := b.readSet()
+	return values, err
+}
+func (b *NftBackend) readSet() ([]string, bool, error) {
 	set := "blocked_v4"
 	if b.cfg.Destination.To4() == nil {
 		set = "blocked_v6"
 	}
 	output, err := b.runner.Run(context.Background(), "nft", []string{"-j", "list", "set", "inet", "uvp_sip_guard", set}, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var document interface{}
 	if err := json.Unmarshal(output, &document); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	values := make([]string, 0)
 	collectNftValues(document, &values)
-	return values, nil
+	return values, bytes.Contains(output, []byte(`"expires"`)), nil
 }
 
 // CheckRules verifies the chain as well as its sets, including when no sources are blocked.
@@ -229,23 +237,67 @@ func (b *NftBackend) CheckRules(ctx context.Context) error {
 	return nil
 }
 
-func (b *NftBackend) isAllowlisted(ip net.IP) bool {
-	for _, network := range b.cfg.Allowlist {
-		if network.Contains(ip) {
-			return true
-		}
+func (b *NftBackend) AddressBits() int {
+	if b.cfg.Destination.To4() != nil {
+		return 32
 	}
-	return false
+	return 128
 }
 
-func (b *NftBackend) sourceSet(ip net.IP) (string, error) {
-	if (ip.To4() != nil) != (b.cfg.Destination.To4() != nil) {
+func (b *NftBackend) sourceSet(ip netip.Prefix) (string, error) {
+	if ip.Addr().BitLen() != b.AddressBits() {
 		return "", errors.New("source address family does not match configured destination")
 	}
-	if ip.To4() != nil {
+	if ip.Addr().Is4() {
 		return "blocked_v4", nil
 	}
 	return "blocked_v6", nil
+}
+
+// Update the scoped set in one nft transaction. Individual removals followed
+// by additions would briefly expose an entire subnet when an exemption changes.
+func (b *NftBackend) Replace(next map[string]time.Time) error {
+	set := "blocked_v4"
+	if b.AddressBits() == 128 {
+		set = "blocked_v6"
+	}
+	elements := make([]string, 0, len(next))
+	for value, until := range next {
+		p, err := security.FirewallPrefix(value)
+		if err != nil {
+			return err
+		}
+		if _, err = b.sourceSet(p); err != nil {
+			return err
+		}
+		if overlapsProtected(p, b.cfg.Allowlist) {
+			return ErrAllowlisted
+		}
+		elem := security.FirewallTarget(p)
+		if !until.IsZero() {
+			remaining := time.Until(until)
+			if remaining <= 0 {
+				continue
+			}
+			elem += fmt.Sprintf(" timeout %ds", max(1, int(remaining/time.Second)))
+		}
+		elements = append(elements, elem)
+	}
+	// Permanent sets are the common case. Read back the exact network
+	// membership to repair external changes without rewriting stable rules.
+	sort.Strings(elements)
+	if current, expiring, err := b.readSet(); err == nil && !expiring && len(current) == len(elements) {
+		sort.Strings(current)
+		if slices.Equal(current, elements) {
+			return nil
+		}
+	}
+	script := "flush set inet uvp_sip_guard " + set + "\n"
+	if len(elements) > 0 {
+		script += "add element inet uvp_sip_guard " + set + " { " + strings.Join(elements, ", ") + " }\n"
+	}
+	_, err := b.runner.Run(context.Background(), "nft", []string{"-f", "-"}, []byte(script))
+	return err
 }
 
 func (b *NftBackend) tableScript() string {
@@ -256,7 +308,7 @@ func (b *NftBackend) tableScript() string {
 		blocked = "blocked_v6"
 	}
 	var builder strings.Builder
-	fmt.Fprintf(&builder, "add table inet uvp_sip_guard\nadd set inet uvp_sip_guard %s { type %s; flags timeout; }\n", blocked, family)
+	fmt.Fprintf(&builder, "add table inet uvp_sip_guard\nadd set inet uvp_sip_guard %s { type %s; flags interval,timeout; }\n", blocked, family)
 	fmt.Fprintf(&builder, "add chain inet uvp_sip_guard guard_prerouting { type filter hook prerouting priority raw; policy accept; }\n")
 	for _, prefix := range b.rulePrefixes() {
 		fmt.Fprintf(&builder, "add rule inet uvp_sip_guard guard_prerouting %s counter drop\n", prefix)
@@ -287,31 +339,27 @@ func validateNftConfig(cfg NftConfig) error {
 	return nil
 }
 
-func collectNftValues(value interface{}, values *[]string) {
+func collectNftValues(value any, values *[]string) {
 	switch current := value.(type) {
-	case map[string]interface{}:
-		for key, child := range current {
-			if key == "val" {
-				if text, ok := child.(string); ok && net.ParseIP(text) != nil {
-					*values = append(*values, text)
-				}
+	case map[string]any:
+		if prefix, ok := current["prefix"].(map[string]any); ok {
+			if p, err := security.FirewallPrefix(fmt.Sprintf("%v/%v", prefix["addr"], prefix["len"])); err == nil {
+				*values = append(*values, security.FirewallTarget(p))
 			}
-			collectNftValues(child, values)
+			return
 		}
-	case []interface{}:
+		for _, key := range []string{"nftables", "set", "elem", "val"} {
+			if child, ok := current[key]; ok {
+				collectNftValues(child, values)
+			}
+		}
+	case []any:
 		for _, child := range current {
 			collectNftValues(child, values)
 		}
 	case string:
-		if net.ParseIP(current) != nil {
-			*values = append(*values, current)
+		if p, err := security.FirewallPrefix(current); err == nil {
+			*values = append(*values, security.FirewallTarget(p))
 		}
 	}
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
