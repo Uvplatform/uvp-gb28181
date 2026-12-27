@@ -32,25 +32,9 @@ const treeStub = defineComponent({
     "<div><button data-testid='pick-channel' @click=\"$emit('select', { id: 9, name: '东门', alias: '', channelId: '34020000001320000001', deviceId: '34020000001110000001' })\">东门</button></div>"
 });
 
-const rangeStub = defineComponent({
-  name: "a-range-picker",
-  props: ["modelValue"],
-  emits: ["update:modelValue", "picker-value-change"],
-  setup() {
-    return {
-      markedProbe: dayjs().startOf("month"),
-      plainProbe: dayjs().startOf("month").add(1, "month")
-    };
-  },
-  template: `<div data-testid="range-picker">
-    <span data-testid="cell-marked"><slot name="cell" :date="markedProbe" /></span>
-    <span data-testid="cell-unmarked"><slot name="cell" :date="plainProbe" /></span>
-  </div>`
-});
-
 const stubs = {
   ChannelSourceTree: treeStub,
-  "a-range-picker": rangeStub,
+
   "a-button": { template: "<button><slot /></button>" }
 };
 
@@ -111,11 +95,13 @@ describe("channel browse view", () => {
     await wrapper.get("[data-testid='pick-channel']").trigger("click");
     await flushPromises();
 
-    expect(api.listRecordingFiles).toHaveBeenCalledTimes(1);
-    const query = api.listRecordingFiles.mock.calls[0][0];
+    expect(api.listRecordingFiles).toHaveBeenCalledTimes(2);
+    const query = api.listRecordingFiles.mock.calls.find(([q]) => q.start)![0];
+    expect(api.listRecordingFiles.mock.calls.find(([q]) => !q.start)![0]).toMatchObject({ pageSize: 1, end: query.start });
+    expect(dayjs(query.end).format("HH:mm:ss")).toBe("00:00:00");
     expect(query.channelId).toBe("9");
     expect(query.page).toBe(1);
-    expect(query.pageSize).toBe(100);
+    expect(query.pageSize).toBe(200);
     expect(query.start).toBeTruthy();
     expect(query.end).toBeTruthy();
 
@@ -150,10 +136,10 @@ describe("channel browse view", () => {
     await flushPromises();
 
     const items = wrapper.findAll("[data-testid^='channel-segment-']");
-    // 反转后顺序是 [可播(10:30), 节点离线(10:00)]
-    expect(items[0].attributes("disabled")).toBeUndefined();
-    expect(items[1].attributes("disabled")).toBeDefined();
-    expect(items[1].text()).toContain("节点离线");
+    // 始终按实际开始时间排序，不依赖接口返回的顺序。
+    expect(items[1].attributes("disabled")).toBeUndefined();
+    expect(items[0].attributes("disabled")).toBeDefined();
+    expect(items[0].text()).toContain("节点离线");
   });
 
   it("chains the next playable segment when one ends", async () => {
@@ -172,22 +158,15 @@ describe("channel browse view", () => {
     expect(api.issueRecordingAccess).toHaveBeenNthCalledWith(2, "2", "play");
   });
 
-  it("左侧设备树与播放区直接相连，共用一张闭合边框卡片", () => {
-    const rootRule = /\.channel-browse\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
-    expect(rootRule).toMatch(/gap:\s*0/);
-    expect(rootRule).toMatch(/border:\s*1px solid var\(--uvp-list-panel-border\)/);
-    expect(rootRule).toMatch(/border-radius:\s*12px/);
-
-    const treeRule = /\.channel-browse__tree\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
-    expect(treeRule).toMatch(/border-right:\s*1px solid var\(--uvp-list-panel-border\)/);
-    expect(treeRule).not.toMatch(/\bborder:\s*1px/);
-    expect(treeRule).not.toMatch(/border-radius/);
-
-    const bodyRule = /\.channel-browse__body\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
-    expect(bodyRule).not.toMatch(/border:\s*1px/);
-    expect(bodyRule).not.toMatch(/border-radius/);
+  it("可收起通道目录和片段列表，保留时间轴", async () => {
+    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
+    await wrapper.get('[title="收起通道目录"]').trigger("click");
+    await wrapper.get('[title="收起录像片段"]').trigger("click");
+    expect(wrapper.get(".channel-browse__tree").attributes("style")).toContain("display: none");
+    expect(wrapper.get(".rail").attributes("style")).toContain("display: none");
+    expect(wrapper.find(".timeline").exists()).toBe(true);
+    wrapper.unmount();
   });
-
   it("不再对外暴露刷新入口（按通道没有顶部刷新按钮）", () => {
     expect(source).not.toMatch(/defineExpose\(\{\s*refresh/);
   });
@@ -208,21 +187,15 @@ describe("channel browse view", () => {
       startDate: monthStart.format("YYYY-MM-DD"),
       endDate: nextMonthStart.format("YYYY-MM-DD")
     });
-    expect(wrapper.find("[data-testid='cell-marked'] .recording-date-dot").exists()).toBe(true);
-    expect(wrapper.find("[data-testid='cell-unmarked'] .recording-date-dot").exists()).toBe(false);
-
-    // 翻到其他月份时才查那个月，不预扫整年
-    const picker = wrapper.findComponent(rangeStub);
-    picker.vm.$emit("picker-value-change", [
-      nextMonthStart.format("YYYY-MM-DDTHH:mm:ssZ"),
-      nextMonthStart.format("YYYY-MM-DDTHH:mm:ssZ")
-    ]);
+    expect(wrapper.find('[data-date="' + monthStart.format("YYYY-MM-DD") + '"] .recording-date-dot').exists()).toBe(true);
+    expect(wrapper.findAll(".recording-date-dot").filter(n => n.element.parentElement?.tagName === "BUTTON")).toHaveLength(1);
+    await wrapper.get('[title="上个月"]').trigger("click");
     await flushPromises();
     expect(api.listRecordingFileDates).toHaveBeenCalledTimes(2);
     expect(api.listRecordingFileDates.mock.calls[1][0]).toEqual({
       channelId: "9",
-      startDate: nextMonthStart.format("YYYY-MM-DD"),
-      endDate: nextMonthStart.add(1, "month").format("YYYY-MM-DD")
+      startDate: monthStart.subtract(1, "month").format("YYYY-MM-DD"),
+      endDate: monthStart.format("YYYY-MM-DD")
     });
   });
 
@@ -258,10 +231,83 @@ describe("channel browse view", () => {
     const allowed = mount(ChannelBrowseView, { global: { stubs } });
     await allowed.get("[data-testid='pick-channel']").trigger("click");
     await flushPromises();
-    expect(allowed.get("[data-testid='channel-download-0']").attributes("disabled")).toBeUndefined();
-    expect(allowed.get("[data-testid='channel-download-1']").attributes("disabled")).toBeDefined();
+    expect(allowed.get("[data-testid='channel-download-1']").attributes("disabled")).toBeUndefined();
+    expect(allowed.get("[data-testid='channel-download-0']").attributes("disabled")).toBeDefined();
   });
 
+  it("合并跨日片段和后续分页，末页重复 ID 只显示一次", async () => {
+    const start = dayjs().startOf("day");
+    const prev = segment("0", start.subtract(10, "minute").toISOString());
+    const morning = segment("1", start.add(2, "hour").toISOString());
+    const afternoon = segment("2", start.add(14, "hour").toISOString());
+    api.listRecordingFiles.mockImplementation(async q =>
+      !q.start ? pageResult([prev]) : q.page === 1 ? pageResult([afternoon], 101) : pageResult([afternoon, morning], 101)
+    );
+    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
+    await wrapper.get("[data-testid='pick-channel']").trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll(".segment-main")).toHaveLength(3);
+    expect(wrapper.get(".segment-main").text()).toContain("昨日");
+    expect(wrapper.findAll(".track i")).toHaveLength(3);
+    await wrapper.get(".jump input").setValue("01:00:00");
+    await wrapper.get(".jump input").trigger("blur");
+    expect(wrapper.text()).toContain("当前时刻没有录像");
+    expect(api.issueRecordingAccess).not.toHaveBeenCalled();
+    await wrapper.get(".placeholder button").trigger("click");
+    expect(api.issueRecordingAccess).toHaveBeenCalledWith("1", "play");
+    wrapper.unmount();
+  });
+
+  it("快速切换日期时忽略旧请求，过期的播放凭据不能覆盖当前片段", async () => {
+    const start = dayjs().startOf("day");
+    let finish!: (value: ReturnType<typeof pageResult>) => void;
+    const late = new Promise<ReturnType<typeof pageResult>>(resolve => {
+      finish = resolve;
+    });
+    const old = segment("old", start.toISOString());
+    const yesterday = start.subtract(1, "day");
+    const a = segment("a", yesterday.toISOString()),
+      b = segment("b", yesterday.add(2, "hour").toISOString());
+    api.listRecordingFiles.mockImplementation(async q =>
+      !q.start ? pageResult([]) : q.start === start.toISOString() ? late : pageResult([b, a])
+    );
+    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
+    await wrapper.get("[data-testid='pick-channel']").trigger("click");
+    await wrapper.get("[title='前一天']").trigger("click");
+    finish(pageResult([old]));
+    await flushPromises();
+    expect(wrapper.findAll(".segment-main")).toHaveLength(2);
+    let resolveAccess!: (value: unknown) => void;
+    api.issueRecordingAccess.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveAccess = resolve;
+        })
+    );
+    await wrapper.get("[data-testid='channel-segment-0']").trigger("click");
+    await wrapper.get("[data-testid='channel-segment-1']").trigger("click");
+    resolveAccess({ data: { capability: "obsolete" } });
+    await flushPromises();
+    expect(api.contentURL).toHaveBeenCalledTimes(1);
+    expect(api.contentURL).toHaveBeenCalledWith("b", "cap-1");
+    wrapper.unmount();
+  });
+  it("关闭连续播放后片段结束不申请下一段", async () => {
+    const t = dayjs().startOf("day");
+    api.listRecordingFiles.mockResolvedValue(
+      pageResult([segment("1", t.toISOString()), segment("2", t.add(1, "hour").toISOString())])
+    );
+    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
+    await wrapper.get("[data-testid='pick-channel']").trigger("click");
+    await flushPromises();
+    await wrapper.get("[role='switch']").setValue(false);
+    await wrapper.get("[data-testid='channel-segment-0']").trigger("click");
+    await flushPromises();
+    await wrapper.get("video").trigger("ended");
+    await flushPromises();
+    expect(api.issueRecordingAccess).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
   it("surfaces query failures instead of an empty list", async () => {
     api.listRecordingFiles.mockRejectedValue({ response: { status: 503 } });
     const wrapper = mount(ChannelBrowseView, { global: { stubs } });

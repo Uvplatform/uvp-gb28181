@@ -77,6 +77,12 @@
                   </a-space>
                 </a-descriptions-item>
               </template>
+              <a-descriptions-item v-if="detail.recordingPlanName" label="录像计划">{{
+                detail.recordingPlanName
+              }}</a-descriptions-item>
+              <a-descriptions-item v-if="detail.expiresAt" label="预计清理">{{
+                formatDateTime(detail.expiresAt)
+              }}</a-descriptions-item>
               <a-descriptions-item label="文件名" :span="columns">{{ detail.fileName || "--" }}</a-descriptions-item>
               <a-descriptions-item label="开始时间">{{ formatDateTime(detail.startTime) }}</a-descriptions-item>
               <a-descriptions-item label="结束时间">{{ formatDateTime(detail.endTime) }}</a-descriptions-item>

@@ -6,7 +6,7 @@
       </a-alert>
 
       <template v-else>
-        <div class="cloud-recordings-toolbar">
+        <div class="cloud-recordings-toolbar" :class="{ 'on-playback': activeView === 'channel' }">
           <div
             v-if="mode !== 'files'"
             class="segmented recording-view-switch"
@@ -17,26 +17,25 @@
             <button
               v-if="mode === 'all'"
               type="button"
+              data-testid="channel-tab"
+              :class="{ active: activeView === 'channel' }"
+              :aria-pressed="activeView === 'channel'"
+              @click="selectView('channel')"
+            >
+              <MonitorPlay data-testid="channel-tab-icon" :size="14" aria-hidden="true" />
+              录像回放
+            </button>
+            <button
+              v-if="mode === 'all'"
+              type="button"
               data-testid="files-tab"
               :class="{ active: activeView === 'files' }"
               :aria-pressed="activeView === 'files'"
               @click="selectView('files')"
             >
               <FileVideo2 data-testid="files-tab-icon" :size="14" aria-hidden="true" />
-              录像文件 <span class="recording-view-switch__count">{{ pagination.total }}</span>
-            </button>
-            <!-- 「按通道」= 设备录像页同构的浏览方式（左树 + 播放器 + 段列表）。
-                 只给 mode=all 的主页面用：mode=files/tasks 是给抽屉、概览卡复用的窄面板。 -->
-            <button
-              v-if="mode === 'all'"
-              type="button"
-              data-testid="channel-tab"
-              :class="{ active: activeView === 'channel' }"
-              :aria-pressed="activeView === 'channel'"
-              @click="selectView('channel')"
-            >
-              <ListTree data-testid="channel-tab-icon" :size="14" aria-hidden="true" />
-              按通道
+              录像文件
+              <span v-if="filesLoaded" class="recording-view-switch__count">{{ pagination.total.toLocaleString() }}</span>
             </button>
             <button
               type="button"
@@ -46,10 +45,17 @@
               @click="selectView('active')"
             >
               <CircleDot data-testid="active-tab-icon" :size="14" aria-hidden="true" />
-              正在录像 <span class="recording-view-switch__count">{{ visibleActiveRecordings.length }}</span>
+              正在录像 <span v-if="activeLoaded" class="recording-view-switch__count">{{ visibleActiveRecordings.length }}</span>
             </button>
           </div>
           <div class="cloud-recordings-header__actions">
+            <a-tooltip
+              v-if="activeView === 'channel' && !isMobile"
+              content="空格 播放或暂停　← / → 后退或前进 10 秒　F 全屏　滚轮缩放时间轴"
+            >
+              <button type="button" class="shortcuts" aria-label="回放快捷键"><Keyboard :size="18" /></button>
+            </a-tooltip>
+            <RecordingDownloadCenter v-if="mode === 'all' && canDownload" :labeled="!isMobile" />
             <span
               v-if="activeView === 'files' && reconciliationSummary"
               :class="['reconciliation-summary', `is-${reconciliationSummary.tone}`]"
@@ -102,7 +108,7 @@
         </div>
 
         <template v-if="activeView === 'files'">
-          <div v-if="activeView === 'files'" class="recording-files-view">
+          <div class="recording-files-view">
             <s-layout-search>
               <template #fields>
                 <a-range-picker
@@ -117,7 +123,7 @@
                   v-model="form.nodeId"
                   placeholder="存储节点"
                   allow-clear
-                  style="width: 160px"
+                  style="width: 130px"
                   data-testid="recording-node-filter"
                 >
                   <a-option v-for="node in options.nodes" :key="node.id" :value="node.id">
@@ -131,7 +137,7 @@
                     </span>
                   </a-option>
                 </a-select>
-                <a-select v-model="form.availability" placeholder="可用状态" allow-clear style="width: 150px">
+                <a-select v-model="form.availability" placeholder="可用状态" allow-clear style="width: 120px">
                   <a-option v-for="item in availabilityOptions" :key="item.value" :value="item.value">{{ item.label }}</a-option>
                 </a-select>
                 <a-select v-model="form.metadataState" placeholder="信息状态" allow-clear style="width: 130px">
@@ -143,7 +149,7 @@
                   data-testid="recording-keyword"
                   placeholder="文件名 / 设备名称或编号 / 通道名称或编号"
                   allow-clear
-                  style="width: 320px"
+                  style="width: 218px"
                   @press-enter="queryFiles"
                 />
               </template>
@@ -175,7 +181,7 @@
                   <template #content>
                     <div class="uvp-confirm-title">批量删除录像文件？</div>
                     <div class="uvp-confirm-desc">
-                      将从 ZLMediaKit 节点物理删除选中的 {{ selectedRowKeys.length }} 个录像文件，删除后不可恢复。
+                      将删除选中的 {{ selectedRowKeys.length }} 个录像文件及其受管存储副本，删除后不可恢复。
                     </div>
                   </template>
                   <a-button
@@ -212,74 +218,75 @@
                 @page-size-change="handlePageSizeChange"
               >
                 <template #columns>
-                  <a-table-column title="录像时间" :width="FILE_TABLE_COLUMN_WIDTHS.time">
+                  <a-table-column title="通道 / 设备" :width="FILE_TABLE_COLUMN_WIDTHS.channel">
                     <template #cell="{ record }">
-                      <div :data-testid="`recording-time-${record.id}`" class="recording-time-cell mono">
-                        <span><small>开始</small>{{ formatDateTime(record.startTime) }}</span>
-                        <span><small>结束</small>{{ formatDateTime(recordingEndTime(record)) }}</span>
-                      </div>
-                    </template>
-                  </a-table-column>
-                  <a-table-column title="时长" :width="FILE_TABLE_COLUMN_WIDTHS.duration">
-                    <template #cell="{ record }">{{ formatDuration(record.timeLen) }}</template>
-                  </a-table-column>
-                  <a-table-column title="设备" :width="FILE_TABLE_COLUMN_WIDTHS.device">
-                    <template #cell="{ record }">
-                      <!-- 推流接入没有设备：写「推流接入」比一个「--」有用，能直接看出录像来源 -->
-                      <div v-if="record.ownerType === 'push_ingest'" class="recording-entity-cell">
-                        <span>推流接入</span><small>第三方推流</small>
-                      </div>
-                      <div v-else class="recording-entity-cell">
-                        <span>{{ record.deviceName || record.deviceId || "--" }}</span
-                        ><small>{{ entitySubLine(record.deviceName, record.deviceId) }}</small>
-                      </div>
-                    </template>
-                  </a-table-column>
-                  <a-table-column title="通道" :width="FILE_TABLE_COLUMN_WIDTHS.channel">
-                    <template #cell="{ record }">
-                      <div class="recording-entity-cell">
-                        <span>{{ record.channelName || record.channelCode || "--" }}</span
-                        ><small>{{ entitySubLine(record.channelName, record.channelCode) }}</small>
-                      </div>
-                    </template>
-                  </a-table-column>
-                  <a-table-column title="大小" :width="FILE_TABLE_COLUMN_WIDTHS.size">
-                    <template #cell="{ record }">{{ formatFileSize(record.fileSize) }}</template>
-                  </a-table-column>
-                  <a-table-column title="节点" :width="FILE_TABLE_COLUMN_WIDTHS.node">
-                    <template #cell="{ record }">{{ record.node.name || `节点 ${record.node.id}` }}</template>
-                  </a-table-column>
-                  <a-table-column title="信息" :width="FILE_TABLE_COLUMN_WIDTHS.metadata">
-                    <template #cell="{ record }">
-                      <a-tag :color="record.metadataState === 'complete' ? 'blue' : 'orange'">
-                        {{ record.metadataState === "complete" ? "完整" : "待完善" }}
-                      </a-tag>
-                    </template>
-                  </a-table-column>
-                  <a-table-column title="状态" :width="FILE_TABLE_COLUMN_WIDTHS.availability">
-                    <template #cell="{ record }">
-                      <a-tag :color="availabilityPresentation(record.availability).color">
-                        {{ availabilityPresentation(record.availability).label }}
-                      </a-tag>
-                    </template>
-                  </a-table-column>
-                  <a-table-column title="录像计划" :width="FILE_TABLE_COLUMN_WIDTHS.recordingPlan">
-                    <template #cell="{ record }">
-                      <!-- 未关联不显示占位文案；已关联显示计划名称，过长省略号截断并悬停看全名。 -->
-                      <span
-                        v-if="record.recordingPlanName"
-                        class="recording-plan-cell"
-                        :data-testid="`recording-plan-${record.id}`"
-                        :title="record.recordingPlanName"
+                      <div
+                        class="recording-entity-cell"
+                        :title="
+                          [record.channelName, record.channelCode, record.deviceName, record.deviceId].filter(Boolean).join(' · ')
+                        "
                       >
-                        {{ record.recordingPlanName }}
-                      </span>
-                    </template>
-                  </a-table-column>
-                  <!--
-                    剩余清理时间：由后端按「录像结束时间 + 生效保留天数」推算后下发，
-                    ⛔ 前端不自己算（配置在哪、按通道还是全局，都是后端的口径，前端重算必然漂移）。
-                  -->
+                        <span>{{
+                          record.channelName ||
+                          record.channelCode ||
+                          (record.ownerType === "push_ingest" ? record.fileName : "归属待补全")
+                        }}</span>
+                        <small>{{
+                          record.ownerType === "push_ingest"
+                            ? "推流接入 · 第三方推流"
+                            : record.deviceName || record.deviceId || "归属待补全"
+                        }}</small>
+                      </div></template
+                    ></a-table-column
+                  >
+                  <a-table-column title="录像时间" :width="FILE_TABLE_COLUMN_WIDTHS.time">
+                    <template #cell="{ record }"
+                      ><div
+                        :data-testid="`recording-time-${record.id}`"
+                        class="recording-time-cell"
+                        :title="formatDateTime(record.startTime) + ' – ' + formatDateTime(recordingEndTime(record))"
+                      >
+                        <span>{{ timeRange(record) }}</span
+                        ><small>{{
+                          record.startTime ? dayjs(record.startTime).format("YYYY-MM-DD") : record.recordDate || "--"
+                        }}</small>
+                      </div></template
+                    ></a-table-column
+                  >
+                  <a-table-column title="时长 / 大小" :width="FILE_TABLE_COLUMN_WIDTHS.duration"
+                    ><template #cell="{ record }"
+                      ><div class="recording-entity-cell">
+                        <span>{{ formatDuration(record.timeLen) }}</span
+                        ><small>{{ formatFileSize(record.fileSize) }}</small>
+                      </div></template
+                    ></a-table-column
+                  >
+                  <a-table-column title="节点 / 录像计划" :width="FILE_TABLE_COLUMN_WIDTHS.node"
+                    ><template #cell="{ record }"
+                      ><div class="recording-entity-cell">
+                        <span :title="record.node.name">{{ record.node.name || "节点 " + record.node.id }}</span>
+                        <small
+                          v-if="record.recordingPlanName"
+                          class="recording-plan-cell"
+                          :data-testid="`recording-plan-${record.id}`"
+                          :title="record.recordingPlanName"
+                          >{{ record.recordingPlanName }}</small
+                        >
+                      </div></template
+                    ></a-table-column
+                  >
+                  <a-table-column title="状态" :width="FILE_TABLE_COLUMN_WIDTHS.availability"
+                    ><template #cell="{ record }">
+                      <div class="recording-entity-cell">
+                        <span
+                          class="file-status"
+                          :class="{ unavailable: !availabilityPresentation(record.availability).canAccess }"
+                          >{{ availabilityPresentation(record.availability).label }}</span
+                        >
+                        <small v-if="record.metadataState !== 'complete'">信息待完善</small>
+                      </div>
+                    </template></a-table-column
+                  >
                   <a-table-column title="剩余清理" :width="FILE_TABLE_COLUMN_WIDTHS.retention">
                     <template #cell="{ record }">
                       <a-tooltip :content="retentionTooltip(record)">
@@ -340,7 +347,7 @@
                           <template #content>
                             <div class="uvp-confirm-title">删除录像文件？</div>
                             <div class="uvp-confirm-desc">
-                              将从 ZLMediaKit 节点物理删除“{{ record.fileName || record.id }}”，删除后不可恢复。
+                              将删除“{{ record.fileName || record.id }}”及其受管存储副本，删除后不可恢复。
                             </div>
                           </template>
                           <a-link
@@ -365,67 +372,106 @@
 
         <!-- 按通道浏览：自己按通道 + 时段查询，不参与下面这张全量表的自动刷新节奏 -->
         <template v-else-if="activeView === 'channel'">
-          <ChannelBrowseView />
+          <ChannelBrowseView
+            v-if="active"
+            :request="playbackRequest"
+            @remember="playbackRequest = $event"
+            @detail="openDetail"
+            @files="selectView('files')"
+          />
         </template>
 
         <template v-else-if="activeView === 'active'">
-          <div v-if="activeView === 'active'" class="active-recordings-view">
+          <div class="active-recordings-view">
             <a-alert v-if="activeError && !activeLoading" type="error" class="cloud-recordings-state">{{ activeError }}</a-alert>
-            <div v-else class="cloud-recordings-table-wrap">
-              <a-table
-                class="uvp-data-table"
-                row-key="id"
-                :data="visibleActiveRecordings"
-                :bordered="false"
-                :loading="activeLoading"
-                :pagination="false"
-                :scroll="activeTableScroll"
-              >
-                <template #columns>
-                  <a-table-column title="开始时间" :width="176"
-                    ><template #cell="{ record }">{{ formatDateTime(record.startedAt) }}</template></a-table-column
-                  >
-                  <a-table-column title="通道" :width="220">
-                    <template #cell="{ record }"
-                      ><div class="recording-entity-cell">
-                        <span>{{ record.channelName || record.channelCode }}</span
-                        ><small>{{ record.channelCode }}</small>
-                      </div></template
+            <div v-else class="active-body">
+              <div v-if="mode === 'all'" class="active-filter">
+                <a-input v-model="activeKeyword" placeholder="搜索通道名称、编号或设备编码" allow-clear />
+                <a-select v-model="activeNode" placeholder="全部存储节点" allow-clear
+                  ><a-option v-for="node in activeNodes" :key="node.id" :value="node.id">{{
+                    node.name || node.id
+                  }}</a-option></a-select
+                >
+                <a-button
+                  @click="
+                    activeKeyword = '';
+                    activeNode = '';
+                  "
+                  >重置</a-button
+                >
+              </div>
+              <div class="cloud-recordings-table-wrap">
+                <a-table
+                  class="uvp-data-table"
+                  row-key="id"
+                  :data="filteredActive"
+                  :bordered="false"
+                  :loading="activeLoading"
+                  :pagination="false"
+                  :scroll="activeTableScroll"
+                >
+                  <template #columns>
+                    <a-table-column title="开始时间" :width="176"
+                      ><template #cell="{ record }">{{ formatDateTime(record.startedAt) }}</template></a-table-column
                     >
-                  </a-table-column>
-                  <a-table-column title="设备编码" :width="210"
-                    ><template #cell="{ record }"
-                      ><code>{{ record.deviceId }}</code></template
-                    ></a-table-column
-                  >
-                  <a-table-column title="节点" :width="160"
-                    ><template #cell="{ record }">{{ record.node.name || `节点 ${record.node.id}` }}</template></a-table-column
-                  >
-                  <a-table-column title="状态" :width="120"
-                    ><template #cell><a-tag color="green">正在录制</a-tag></template></a-table-column
-                  >
-                  <a-table-column title="更新时间" :width="176"
-                    ><template #cell="{ record }">{{ formatDateTime(record.updatedAt) }}</template></a-table-column
-                  >
-                  <a-table-column v-if="canStop" title="操作" :width="140" align="center" :fixed="isMobile ? '' : 'right'">
-                    <template #cell="{ record }">
-                      <div class="uvp-table-actions cloud-recording-actions">
-                        <a-link
-                          :data-testid="`stop-recording-${record.id}`"
-                          class="uvp-table-action uvp-table-action--stop"
-                          :loading="stoppingIds.has(record.id)"
-                          :disabled="stoppingIds.has(record.id)"
-                          @click="requestStopRecording(record)"
-                        >
-                          <template #icon><CircleStop :size="13" /></template>
-                          <span>停止录像</span>
-                        </a-link>
-                      </div>
-                    </template>
-                  </a-table-column>
-                </template>
-                <template #empty><a-empty description="当前没有正在录像的通道" /></template>
-              </a-table>
+                    <a-table-column title="通道" :width="178">
+                      <template #cell="{ record }"
+                        ><div class="recording-entity-cell">
+                          <span>{{ record.channelName || record.channelCode }}</span
+                          ><small>{{ record.channelCode }}</small>
+                        </div></template
+                      >
+                    </a-table-column>
+                    <a-table-column title="设备编码" :width="172"
+                      ><template #cell="{ record }"
+                        ><code>{{ record.deviceId }}</code></template
+                      ></a-table-column
+                    >
+                    <a-table-column title="节点" :width="132"
+                      ><template #cell="{ record }">{{ record.node.name || `节点 ${record.node.id}` }}</template></a-table-column
+                    >
+                    <a-table-column title="状态" :width="108"
+                      ><template #cell><a-tag color="green">正在录制</a-tag></template></a-table-column
+                    >
+                    <a-table-column title="更新时间" :width="176"
+                      ><template #cell="{ record }">{{ formatDateTime(record.updatedAt) }}</template></a-table-column
+                    >
+                    <a-table-column
+                      v-if="canStop || mode === 'all'"
+                      title="操作"
+                      :width="mode === 'all' ? 194 : 140"
+                      align="center"
+                      :fixed="isMobile ? '' : 'right'"
+                    >
+                      <template #cell="{ record }">
+                        <div class="uvp-table-actions cloud-recording-actions">
+                          <a-link
+                            v-if="mode === 'all' && record.channelId && record.channelId !== '0'"
+                            class="uvp-table-action"
+                            :data-testid="`active-play-${record.id}`"
+                            @click="browse(record)"
+                            >查看回放</a-link
+                          >
+                          <a-link
+                            v-if="canStop"
+                            :data-testid="`stop-recording-${record.id}`"
+                            class="uvp-table-action uvp-table-action--stop"
+                            :loading="stoppingIds.has(record.id)"
+                            :disabled="stoppingIds.has(record.id)"
+                            @click="requestStopRecording(record)"
+                          >
+                            <template #icon><CircleStop :size="13" /></template>
+                            <span>停止录像</span>
+                          </a-link>
+                        </div>
+                      </template>
+                    </a-table-column>
+                  </template>
+                  <template #empty
+                    ><a-empty :description="visibleActiveRecordings.length ? '没有匹配的通道' : '当前没有正在录像的通道'"
+                  /></template>
+                </a-table>
+              </div>
             </div>
           </div>
         </template>
@@ -440,7 +486,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { shallowRef, computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import {
   CircleCheck,
   CircleDot,
@@ -448,7 +494,8 @@ import {
   Download,
   Eye,
   FileVideo2,
-  ListTree,
+  Keyboard,
+  MonitorPlay,
   LoaderCircle,
   Play,
   RefreshCw,
@@ -465,6 +512,9 @@ import { hasPermission } from "@/hooks/usePermission";
 import { boundedPageRows, boundedPageSize } from "@/views/gb28181/zlm/workbench/boundedData";
 import RecordingDetailDrawer from "./components/RecordingDetailDrawer.vue";
 import RecordingPlayerDialog from "./components/RecordingPlayerDialog.vue";
+import dayjs from "dayjs";
+import RecordingDownloadCenter from "@/layout/components/Header/components/RecordingDownloadCenter.vue";
+import { recordingEndTime, type PlaybackRequest } from "./recordingTimeline";
 import ChannelBrowseView from "./components/ChannelBrowseView.vue";
 import RecordingRuntimeControl from "./components/RecordingRuntimeControl.vue";
 import {
@@ -535,7 +585,19 @@ const files = ref<RecordingFile[]>([]);
 const options = reactive<RecordingOptions>({ channels: [], devices: [], nodes: [] });
 const activeRecordings = ref<ActiveRecording[]>([]);
 const reconciliations = ref<RecordingReconciliation[]>([]);
-const activeView = ref<RecordingWorkspaceView>(props.mode === "tasks" ? "active" : "files");
+// 只有文件查看权限的账号不应落到无法选通道的空树。
+const playbackRequest = shallowRef<PlaybackRequest>();
+const filesLoaded = ref(false);
+const activeLoaded = ref(false);
+const activeKeyword = ref("");
+const activeNode = ref("");
+const activeView = ref<RecordingWorkspaceView>(
+  props.mode === "tasks"
+    ? "active"
+    : props.mode === "all" && hasPermission("gb28181:device:view") && !props.keyword && !props.nodeId
+      ? "channel"
+      : "files"
+);
 const runtimeControl = ref<{ refresh: () => void } | null>(null);
 const loading = ref(false);
 const activeLoading = ref(false);
@@ -559,20 +621,12 @@ const stoppingIds = ref(new Set<string>());
  * 两者不等 ⇒ 横向滚到右侧时表头比表体少滚（实测 72px）⇒ 表头整体压在内容右边。
  */
 const FILE_TABLE_COLUMN_WIDTHS = {
-  time: 210,
-  duration: 110,
-  device: 190,
-  channel: 200,
-  size: 110,
-  node: 150,
-  metadata: 106,
-  availability: 118,
-  // 录像计划：显示计划名称，空值不占位，留 140 给常见计划名并将超长名省略号截断。
-  recordingPlan: 140,
-  // 剩余清理：最长「365天23时」8 个字/数字 + padding，130 够用且不挤掉状态列。
-  retention: 130,
-  // ⛔ 不能收到 240 以下：详情/播放/下载/删除 四个 l-link（各 53px + 4px 间距）实测占 224px，
-  // 列宽不够会让行内容溢出（`white-space: nowrap`），把表体滚动宽度撑大到超过 scroll.x ⇒ 表头错位。
+  channel: 174,
+  time: 166,
+  duration: 112,
+  node: 154,
+  availability: 112,
+  retention: 110,
   actions: 240
 } as const;
 /** 选择列宽：⛔ 必须写死，否则表头（全选框）与表体（行选框）各自按内容撑开成不同宽度。 */
@@ -592,6 +646,14 @@ const contextualKeyword = computed(() => {
   const value = String(scalar).trim().slice(0, 128);
   return /[:][/][/]|[\u0000-\u001f\u007f]/.test(value) ? "" : value;
 });
+const activeNodes = computed(() => Array.from(new Map(activeRecordings.value.map(item => [item.node.id, item.node])).values()));
+const filteredActive = computed(() =>
+  visibleActiveRecordings.value.filter(
+    r =>
+      (!activeNode.value || activeNode.value === r.node.id) &&
+      [r.channelCode, r.channelName, r.deviceId].some(v => v?.toLowerCase().includes(activeKeyword.value.trim().toLowerCase()))
+  )
+);
 const visibleActiveRecordings = computed(() =>
   contextualNodeId.value
     ? activeRecordings.value.filter(item => String(item.node.id) === contextualNodeId.value)
@@ -611,8 +673,7 @@ const fileTableScroll = computed(() => ({
   ...(files.value.length ? { y: "100%" } : {})
 }));
 const activeTableScroll = computed(() => ({
-  x: "100%",
-  minWidth: canStop.value ? 1222 : 1082,
+  x: props.mode === "all" ? 1136 : canStop.value ? 1082 : 942,
   ...(activeRecordings.value.length ? { y: "100%" } : {})
 }));
 const reconciliationSummary = computed(() => {
@@ -638,15 +699,13 @@ function nodeStateLabel(state: string) {
   return state;
 }
 
-/**
- * 「设备 / 通道」两列的第二行。
- * 有名称 ⇒ 显示编码（便于对国标编号）；名称与编码都空 ⇒ 明确说"归属待补全"，
- *不要也打"--"，否则主副两行一模一样，用户会以为是渲染坏了。
- */
-function entitySubLine(name: string | undefined, code: string | undefined) {
-  if (name && code) return code;
-  if (!name && !code) return "归属待补全";
-  return code || "--";
+function timeRange(file: RecordingFile) {
+  const end = recordingEndTime(file);
+  if (!file.startTime) return "--";
+  const from = dayjs(file.startTime);
+  return (
+    from.format("HH:mm:ss") + " – " + (end ? (from.isSame(end, "day") ? "" : "次日 ") + dayjs(end).format("HH:mm:ss") : "--")
+  );
 }
 
 const requestCoordinator = createLatestRequestCoordinator();
@@ -681,7 +740,7 @@ function currentQuery(): RecordingFileQuery {
   return {
     page: pagination.current,
     pageSize: pagination.pageSize,
-    ...(form.range.length === 2 ? { start: form.range[0], end: form.range[1] } : {}),
+    ...(form.range?.length === 2 ? { start: form.range[0], end: form.range[1] } : {}),
     ...(form.nodeId ? { nodeId: form.nodeId } : {}),
     ...(form.availability ? { availability: form.availability } : {}),
     ...(form.metadataState ? { metadataState: form.metadataState } : {}),
@@ -699,6 +758,7 @@ async function loadFiles() {
     if (!requestCoordinator.isCurrent(request.token)) return;
     const nextPageSize = boundedPageSize(response.data.pageSize, pagination.pageSize);
     files.value = boundedPageRows(response.data.list, nextPageSize);
+    filesLoaded.value = true;
     pagination.total = response.data.total ?? 0;
     pagination.current = response.data.page ?? pagination.current;
     pagination.pageSize = nextPageSize;
@@ -715,7 +775,7 @@ async function loadOptions() {
   if (!props.active || !canView.value) return;
   const requestGeneration = panelGeneration;
   try {
-    const response = await listRecordingOptions(form.range.length === 2 ? { start: form.range[0], end: form.range[1] } : {});
+    const response = await listRecordingOptions(form.range?.length === 2 ? { start: form.range[0], end: form.range[1] } : {});
     if (requestGeneration !== panelGeneration || !props.active) return;
     Object.assign(options, response.data);
   } catch {
@@ -732,6 +792,7 @@ async function loadActive() {
   try {
     const response = await listActiveRecordings();
     if (requestGeneration !== panelGeneration || !props.active) return;
+    activeLoaded.value = true;
     activeRecordings.value = response.data.list ?? [];
     emit("stats", { activeTotal: visibleActiveRecordings.value.length });
   } catch (error) {
@@ -793,6 +854,7 @@ function selectView(view: RecordingWorkspaceView) {
   // 抽屉/概览卡复用的窄面板没有树，切过去只会是一个空壳。
   if (props.mode !== "all" && view === "channel") return;
   if (props.mode === "tasks" && view === "files") return;
+
   activeView.value = view;
 }
 
@@ -816,8 +878,29 @@ function openDetail(id: string) {
   detailVisible.value = true;
 }
 
+function browse(row: ActiveRecording | RecordingFile) {
+  playbackRequest.value = {
+    channelId: row.channelId,
+    channelCode: row.channelCode,
+    channelName: row.channelName,
+    deviceId: row.deviceId,
+    file: "fileName" in row ? row : undefined
+  };
+  selectView("channel");
+}
 function play(recording: RecordingFile) {
   if (!canView.value || !availabilityPresentation(recording.availability).canAccess) return;
+  if (
+    props.mode === "all" &&
+    recording.ownerType !== "push_ingest" &&
+    recording.channelId &&
+    recording.channelId !== "0" &&
+    recording.startTime &&
+    dayjs(recording.startTime).isValid()
+  ) {
+    browse(recording);
+    return;
+  }
   playingRecording.value = recording;
   playerVisible.value = true;
 }
@@ -914,7 +997,10 @@ async function reconcile() {
   if (!canReconcile.value || reconciling.value) return;
   reconciling.value = true;
   try {
-    await triggerReconciliation(form.range.length === 2 ? { start: form.range[0], end: form.range[1] } : {});
+    await triggerReconciliation({
+      ...(form.range?.length === 2 ? { start: form.range[0], end: form.range[1] } : {}),
+      ...(form.nodeId && Number.isSafeInteger(Number(form.nodeId)) ? { nodeIds: [Number(form.nodeId)] } : {})
+    });
     proxy.$message.success("录像目录对账已进入队列");
     await loadReconciliationStates();
   } catch (error) {
@@ -928,14 +1014,6 @@ function formatDateTime(value: string | null | undefined) {
   if (!value) return "--";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "--" : date.toLocaleString("zh-CN", { hour12: false });
-}
-
-function recordingEndTime(record: Pick<RecordingFile, "startTime" | "endTime" | "timeLen">) {
-  if (record.endTime) return record.endTime;
-  if (!record.startTime || record.timeLen == null || record.timeLen < 0) return null;
-  const startedAt = new Date(record.startTime).getTime();
-  if (!Number.isFinite(startedAt)) return null;
-  return new Date(startedAt + record.timeLen * 1000).toISOString();
 }
 
 function formatDuration(seconds: number | null) {
@@ -1010,6 +1088,7 @@ watch(
     requestCoordinator.dispose();
     stopAutoRefresh();
     if (!active || !allowed) {
+      playbackRequest.value = undefined;
       detailVisible.value = false;
       playerVisible.value = false;
       if (!allowed) emit("stats", { filesTotal: null, activeTotal: null });
@@ -1020,8 +1099,8 @@ watch(
       if (keyword) form.keyword = keyword;
       pagination.current = 1;
     }
-    if (mode === "files") activeView.value = "files";
-    else if (mode === "tasks" && activeView.value === "files") activeView.value = "active";
+    if (mode === "files" || (mode === "all" && (nodeId || keyword))) activeView.value = "files";
+    else if (mode === "tasks" && activeView.value !== "runtime") activeView.value = "active";
     // 窄面板（不是 all）不提供「按通道」，模式被换掉时不能把视图卡在空壳上。
     else if (mode !== "all" && activeView.value === "channel") activeView.value = "files";
     if (activeView.value === "files") {
@@ -1126,7 +1205,7 @@ defineExpose({ refresh: refreshCurrent });
   border-color: color-mix(in srgb, #7c3aed 38%, var(--uvp-panel-border));
 }
 .recording-date-range {
-  width: 360px;
+  width: 312px;
   max-width: 100%;
 }
 .recording-view-switch button {
@@ -1233,6 +1312,8 @@ defineExpose({ refresh: refreshCurrent });
   display: flex;
   flex-direction: column;
   gap: 2px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
   white-space: nowrap;
 }
@@ -1287,21 +1368,21 @@ defineExpose({ refresh: refreshCurrent });
   flex: 0 0 auto;
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--detail) {
-  color: #0f7490;
+  color: var(--uvp-brand);
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--detail:hover) {
   color: #0e647c;
   background: rgb(14 116 144 / 8%);
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--preview) {
-  color: #2563eb;
+  color: var(--uvp-brand);
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--preview:hover) {
   color: #1d4ed8;
   background: rgb(37 99 235 / 8%);
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--download) {
-  color: #16845b;
+  color: var(--uvp-success);
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--download:hover) {
   color: #10704b;
@@ -1315,7 +1396,7 @@ defineExpose({ refresh: refreshCurrent });
   background: color-mix(in srgb, var(--uvp-danger) 8%, transparent);
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--stop) {
-  color: #d97706;
+  color: var(--uvp-warning);
 }
 .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action--stop:hover) {
   color: #b45309;
@@ -1380,6 +1461,125 @@ defineExpose({ refresh: refreshCurrent });
 /* 节点下拉里的「名称 + 状态」两段。
    ⛔ a-option 渲染在 body 上的浮层里，scoped 属性到不了 ⇒ 这段必须写成全局
       （见下方 <style> 块），否则选择器完全不命中、状态字样挤在名称后面没间距。 */
+
+.shortcuts {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  color: var(--uvp-text-secondary);
+  cursor: help;
+  background: transparent;
+  border: none;
+}
+.recording-files-view :deep(.uvp-search-panel__main),
+.recording-files-view :deep(.uvp-search-panel__fields) {
+  gap: 8px;
+}
+.recording-files-view :deep(.uvp-search-panel__surface) {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 10px;
+}
+.recording-files-view :deep(.uvp-search-panel__actions .arco-btn) {
+  min-width: 70px;
+  padding: 0 10px;
+}
+.recording-files-view :deep(.arco-picker.recording-date-range) {
+  width: 320px;
+}
+
+@media (width<=768px) {
+  .cloud-recordings-toolbar.on-playback {
+    flex-wrap: nowrap;
+    gap: 5px;
+    align-items: center;
+  }
+  .on-playback .recording-view-switch {
+    flex: 1;
+    min-width: 0;
+  }
+  .on-playback .recording-view-switch button {
+    padding: 0 3px;
+  }
+  .on-playback .recording-view-switch svg {
+    display: none;
+  }
+  .on-playback .cloud-recordings-header__actions :deep(.arco-btn) {
+    min-width: 30px;
+    min-height: 32px;
+    padding: 0;
+  }
+  .recording-files-view :deep(.uvp-search-panel__surface) {
+    padding: 6px;
+  }
+  .recording-files-view :deep(.uvp-search-panel__fields) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .recording-files-view :deep(.uvp-search-panel__fields > *) {
+    width: 100% !important;
+    min-width: 0;
+  }
+  .recording-files-view :deep(.recording-date-range),
+  .recording-files-view :deep(.uvp-search-panel__fields .arco-input-wrapper) {
+    grid-column: 1/-1;
+  }
+  .cloud-recordings-page :deep(.cloud-recording-actions .uvp-table-action) {
+    padding-inline: 1px;
+  }
+}
+.active-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.active-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.active-filter :deep(.arco-input-wrapper) {
+  width: 265px;
+}
+.active-filter :deep(.arco-select) {
+  width: 170px;
+}
+.file-status {
+  font-size: 12px;
+  color: var(--uvp-success);
+}
+.file-status.unavailable {
+  color: var(--uvp-warning);
+}
+.file-status::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  content: "";
+  background: currentColor;
+  border-radius: 50%;
+}
+.cloud-recordings-toolbar,
+.cloud-recordings-header__actions {
+  flex-wrap: wrap;
+}
+
+@media (width <= 768px) {
+  .recording-view-switch button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .recording-view-switch__count {
+    display: none;
+  }
+  .cloud-recordings-header__actions {
+    gap: 5px;
+  }
+}
 </style>
 
 <style lang="scss">

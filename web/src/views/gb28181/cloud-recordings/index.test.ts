@@ -7,6 +7,8 @@ import type { RecordingAvailability, RecordingFile, RecordingMetadataState } fro
 
 const api = vi.hoisted(() => ({
   listRecordingFiles: vi.fn(),
+  listRecordingFileDates: vi.fn(),
+  issueRecordingAccess: vi.fn(),
   listRecordingOptions: vi.fn(),
   listActiveRecordings: vi.fn(),
   listReconciliations: vi.fn(),
@@ -79,6 +81,7 @@ const tableStub = {
     "<div data-testid='recording-table' :data-count='data.length' :data-total='pagination.total'><button v-if='data.length && rowSelection' data-testid='select-first-recording' @click='$emit(`update:selectedKeys`, [data[0].id])'>选择</button><slot name='columns' /><slot v-if='!data.length' name='empty' /></div>"
 };
 const stubs = {
+  RecordingDownloadCenter: true,
   "s-layout-search": { template: "<section><slot name='fields' /><slot name='actions' /></section>" },
   "a-table": tableStub,
   "a-table-column": {
@@ -171,17 +174,17 @@ describe("cloud recording layout", () => {
     expect(source).not.toMatch(/\bx:\s*\d{3,}/);
     // 模板里文件表的每一列都必须引用真源，不能一处写死
     const fileColumns = source.slice(
-      source.indexOf('title="录像时间"'),
+      source.indexOf('title="通道 / 设备"'),
       source.indexOf('data-testid="recording-actions-column"')
     );
     const widths = [...fileColumns.matchAll(/:width="([^"]+)"/g)].map(m => m[1]);
-    expect(widths.length).toBeGreaterThanOrEqual(9);
+    expect(widths.length).toBe(6);
     expect(widths.every(w => w.startsWith("FILE_TABLE_COLUMN_WIDTHS."))).toBe(true);
   });
 
   it("列表不再展示文件名称列（文件名在详情抽屉里看）", () => {
     const fileColumns = source.slice(
-      source.indexOf('title="录像时间"'),
+      source.indexOf('title="通道 / 设备"'),
       source.indexOf('data-testid="recording-actions-column"')
     );
     expect(fileColumns).not.toContain('title="文件"');
@@ -205,6 +208,7 @@ describe("CloudRecordings", () => {
     account.permissions = ["gb28181:recording:view", "gb28181:recording:reconcile", "gb28181:recording:download"];
     Object.values(api).forEach(mock => mock.mockReset());
     api.listRecordingFiles.mockResolvedValue(pageResult());
+    api.listRecordingFileDates.mockResolvedValue({ data: { dates: [] } });
     api.listRecordingOptions.mockResolvedValue({ code: 0, message: "", data: { channels: [], devices: [], nodes: [] } });
     api.listActiveRecordings.mockResolvedValue({
       code: 0,
@@ -290,18 +294,16 @@ describe("CloudRecordings", () => {
     expect(wrapper.get("[data-testid='recording-table']").attributes("data-total")).toBe("1");
   });
 
-  it("orders recording time, duration, device and channel while deriving a missing end time", async () => {
+  it("combines related file columns and derives a missing end time", async () => {
     const inferred = { ...file(), endTime: null };
     api.listRecordingFiles.mockResolvedValue(pageResult([inferred]));
     const wrapper = mount(CloudRecordings, { global: { stubs } });
     await flushPromises();
 
-    expect(source).toMatch(
-      /title="录像时间"[^>]*>[\s\S]*?title="时长"[^>]*>[\s\S]*?title="设备"[^>]*>[\s\S]*?title="通道"[^>]*>/
-    );
+    expect(source).toContain('title="时长 / 大小"');
     const timeCell = wrapper.get("[data-testid='recording-time-9007199254740993']");
-    expect(timeCell.text()).toContain(new Date("2026-08-10T12:00:00Z").toLocaleString("zh-CN", { hour12: false }));
-    expect(timeCell.text()).toContain(new Date("2026-08-10T12:10:00Z").toLocaleString("zh-CN", { hour12: false }));
+    expect(timeCell.attributes("title")).toContain(new Date("2026-08-10T12:00:00Z").toLocaleString("zh-CN", { hour12: false }));
+    expect(timeCell.attributes("title")).toContain(new Date("2026-08-10T12:10:00Z").toLocaleString("zh-CN", { hour12: false }));
   });
 
   it("prefers the recorded end time over a duration-derived value", async () => {
@@ -311,7 +313,7 @@ describe("CloudRecordings", () => {
     await flushPromises();
 
     const timeCell = wrapper.get("[data-testid='recording-time-9007199254740993']");
-    expect(timeCell.text()).toContain(new Date("2026-08-10T12:20:00Z").toLocaleString("zh-CN", { hour12: false }));
+    expect(timeCell.attributes("title")).toContain(new Date("2026-08-10T12:20:00Z").toLocaleString("zh-CN", { hour12: false }));
   });
 
   it("automatically refreshes the current list every 10 seconds with a countdown", async () => {
@@ -360,6 +362,10 @@ describe("CloudRecordings", () => {
   it("allows the admin wildcard permission to view and reconcile recordings", async () => {
     account.permissions = ["*:*:*"];
     const wrapper = mount(CloudRecordings, { global: { stubs } });
+    await flushPromises();
+    expect(wrapper.get("[data-testid='channel-tab']").attributes("aria-pressed")).toBe("true");
+    expect(api.listRecordingFiles).not.toHaveBeenCalled();
+    await wrapper.get("[data-testid='files-tab']").trigger("click");
     await flushPromises();
 
     expect(api.listRecordingFiles).toHaveBeenCalledTimes(1);
@@ -532,6 +538,18 @@ describe("CloudRecordings", () => {
     expect(messages.success).toHaveBeenCalledWith("录像已停止");
   });
 
+  it("正在录像可定位通道回放，查看权限不能停录", async () => {
+    account.permissions = ["gb28181:recording:view"];
+    const wrapper = mount(CloudRecordings, { global: { stubs } });
+    await wrapper.get("[data-testid='active-tab']").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-testid='stop-recording-77']").exists()).toBe(false);
+    await wrapper.get("[data-testid='active-play-77']").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-testid='channel-browse']").exists()).toBe(true);
+    expect(api.listRecordingFiles.mock.calls.at(-1)?.[0]).toMatchObject({ channelId: "12" });
+    wrapper.unmount();
+  });
   it("registers Cloud and creates a cookie-bound download task through the coordinator", async () => {
     const wrapper = mount(CloudRecordings, { global: { stubs } });
     await flushPromises();
@@ -597,10 +615,11 @@ describe("CloudRecordings", () => {
   });
 
   // 名称在、编码也在 ⇒ 第二行显示编码（对国标编号有用），不是"归属待补全"。
-  it("名称齐全时第二行显示编码", async () => {
+  it("通道与设备合并显示且悬停可以核对完整编码", async () => {
     const wrapper = mount(CloudRecordings, { global: { stubs } });
     await flushPromises();
-    const subs = wrapper.findAll(".recording-entity-cell small").map(cell => cell.text());
+    const subs = wrapper.get(".recording-entity-cell").attributes("title");
+    expect(wrapper.get(".recording-entity-cell").text()).toContain("一号 NVR");
     expect(subs).toContain("34020000001110000001");
     expect(subs).toContain("34020000001320000001");
     expect(subs).not.toContain("归属待补全");
@@ -648,7 +667,7 @@ describe("CloudRecordings", () => {
     const wrapper = mount(CloudRecordings, { global: { stubs } });
     await flushPromises();
 
-    expect(source).toContain('title="录像计划"');
+    expect(source).toContain('title="节点 / 录像计划"');
     expect(wrapper.text()).toContain("录像计划");
     expect(wrapper.get('[data-testid="recording-plan-1"]').text()).toBe("全天录像");
     expect(wrapper.get('[data-testid="recording-plan-1"]').attributes("title")).toBe("全天录像");

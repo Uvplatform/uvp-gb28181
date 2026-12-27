@@ -6,6 +6,9 @@
       <span v-if="store.activeCount" class="uvp-user-menu-count">{{ store.activeCount }}</span>
     </template>
   </a-doption>
+  <a-button v-else-if="canDownload && props.labeled" class="uvp-page-action-btn" @click="visible = true"
+    ><template #icon><Download :size="15" /></template>下载任务{{ store.activeCount ? " · " + store.activeCount : "" }}</a-button
+  >
   <a-badge v-else-if="canDownload" :count="store.activeCount" :max-count="9" dot>
     <a-tooltip content="下载任务">
       <a-button type="text" size="small" class="icon_btn" aria-label="下载任务" :aria-expanded="visible" @click="visible = true">
@@ -62,7 +65,7 @@ import { recordingDownloadCoordinator } from "@/views/gb28181/cloud-recordings/r
 import { useUserStoreHook } from "@/store/modules/user";
 
 const visible = ref(false);
-const props = defineProps<{ menu?: boolean }>();
+const props = defineProps<{ menu?: boolean; labeled?: boolean }>();
 const store = useRecordingDownloadStore();
 const permissions = computed(() => useUserStoreHook().account.permissions);
 const canDownload = computed(
