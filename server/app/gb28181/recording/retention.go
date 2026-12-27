@@ -49,3 +49,32 @@ func LookupChannelRetentionDays(ctx context.Context, db *gorm.DB, channelIDs []u
 	}
 	return result, nil
 }
+
+// LookupChannelRecordingPlans 返回给定通道中「当前已关联录像计划」的集合。
+//
+// 口径与 LookupChannelRetentionDays 同源：一个通道最多绑定一个录像计划
+// （gb_recording_plan_binding.channel_id 唯一）；计划未删除即算关联 ——
+// 停用（status != 1）但绑定仍在仍算已关联，避免停用瞬间台账上的关联状态整体翻转。
+// 通道被永久删除时绑定会被清掉，旧录像因此回到「未关联」，这也是当前状态口径。
+func LookupChannelRecordingPlans(ctx context.Context, db *gorm.DB, channelIDs []uint) (map[uint]bool, error) {
+	result := make(map[uint]bool)
+	if db == nil || len(channelIDs) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		ChannelID uint
+	}
+	err := db.WithContext(ctx).
+		Table("gb_recording_plan_binding AS b").
+		Select("DISTINCT b.channel_id AS channel_id").
+		Joins("JOIN gb_recording_plan AS p ON p.id = b.plan_id").
+		Where("b.channel_id IN ? AND p.deleted_at IS NULL", channelIDs).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.ChannelID] = true
+	}
+	return result, nil
+}

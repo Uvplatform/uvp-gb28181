@@ -49,6 +49,8 @@ export interface RecordingFile {
   retentionDays?: number;
   /** 按保留期推算的清理时刻；录像时间未知（元数据 partial）时为 null。 */
   expiresAt?: string | null;
+  /** 所属通道当前是否关联录像计划（通道现有绑定实时判断，不是录像写入时的历史快照）。 */
+  hasRecordingPlan?: boolean;
 }
 
 export interface RecordingFileQuery {

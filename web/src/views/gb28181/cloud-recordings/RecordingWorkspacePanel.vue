@@ -263,6 +263,15 @@
                       </a-tag>
                     </template>
                   </a-table-column>
+                  <a-table-column title="录像计划" :width="FILE_TABLE_COLUMN_WIDTHS.recordingPlan">
+                    <template #cell="{ record }">
+                      <a-tooltip :content="'按该录像所属通道当前绑定的录像计划判断'">
+                        <a-tag :data-testid="`recording-plan-${record.id}`" :color="record.hasRecordingPlan ? 'blue' : undefined">
+                          {{ record.hasRecordingPlan ? "已关联" : "未关联" }}
+                        </a-tag>
+                      </a-tooltip>
+                    </template>
+                  </a-table-column>
                   <!--
                     剩余清理时间：由后端按「录像结束时间 + 生效保留天数」推算后下发，
                     ⛔ 前端不自己算（配置在哪、按通道还是全局，都是后端的口径，前端重算必然漂移）。
@@ -554,6 +563,8 @@ const FILE_TABLE_COLUMN_WIDTHS = {
   node: 150,
   metadata: 106,
   availability: 118,
+  // 录像计划：「已关联 / 未关联」三字 + tag padding，100 够用。
+  recordingPlan: 100,
   // 剩余清理：最长「365天23时」8 个字/数字 + padding，130 够用且不挤掉状态列。
   retention: 130,
   // ⛔ 不能收到 240 以下：详情/播放/下载/删除 四个 l-link（各 53px + 4px 间距）实测占 224px，
