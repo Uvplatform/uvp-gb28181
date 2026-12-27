@@ -45,8 +45,13 @@ func (c *RecordingPlanController) Storage(op string) gin.HandlerFunc {
 			data, e = s.Overview(ctx, dept)
 		case "jobs":
 			page, _ := strconv.Atoi(g.Query("page"))
+			size, _ := strconv.Atoi(g.Query("pageSize"))
+			offset, _ := strconv.Atoi(g.Query("offset"))
 			pool, _ := strconv.ParseUint(g.Query("pool"), 10, 64)
-			rows, total, err := s.Jobs(ctx, page, g.Query("state"), g.Query("keyword"), pool, g.Query("ack"))
+			rows, total, err := s.Jobs(ctx, recording.StorageJobQuery{
+				Page: page, PageSize: size, Offset: offset, Pool: pool,
+				State: g.Query("state"), Keyword: g.Query("keyword"), Ack: g.Query("ack"),
+			})
 			data = gin.H{"rows": rows, "total": total}
 			e = err
 		case "pools", "test":

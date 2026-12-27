@@ -115,29 +115,41 @@ func (s *Storage) Overview(ctx context.Context, dept uint) (StorageOverview, err
 	return out, e
 }
 
-func (s *Storage) Jobs(ctx context.Context, page int, state, keyword string, pool uint64, ack string) ([]StorageJob, int64, error) {
+type StorageJobQuery struct {
+	Page, PageSize, Offset int
+	Pool                   uint64
+	State, Keyword, Ack    string
+}
+
+func (s *Storage) Jobs(ctx context.Context, q StorageJobQuery) ([]StorageJob, int64, error) {
 	db := s.db.WithContext(ctx).Model(&StorageJob{})
-	if state != "" {
-		db = db.Where("state=?", state)
+	if q.State != "" {
+		db = db.Where("state=?", q.State)
 	}
-	if keyword != "" {
-		db = db.Where("channel LIKE ?", "%"+keyword+"%")
+	if q.Keyword != "" {
+		db = db.Where("channel LIKE ?", "%"+q.Keyword+"%")
 	}
-	if pool > 0 {
-		db = db.Where("local_id=? OR remote_id=?", pool, pool)
+	if q.Pool > 0 {
+		db = db.Where("local_id=? OR remote_id=?", q.Pool, q.Pool)
 	}
-	if ack == "0" || ack == "1" {
-		db = db.Where("acknowledged=?", ack)
+	if q.Ack == "0" || q.Ack == "1" {
+		db = db.Where("acknowledged=?", q.Ack)
 	}
 	var total int64
 	var rows []StorageJob
 	if e := db.Count(&total).Error; e != nil {
 		return nil, 0, e
 	}
-	if page < 1 {
-		page = 1
+	if q.PageSize < 1 || q.PageSize > 100 {
+		q.PageSize = 20
 	}
-	e := db.Order("updated_at DESC, file_id DESC").Limit(20).Offset((page - 1) * 20).Find(&rows).Error
+	// Capacity alerts precede failed transfers in the combined alert list.
+	// Its first transfer may start partway through a page.
+	offset := max(q.Offset, 0)
+	if q.Page > 1 {
+		offset = (q.Page - 1) * q.PageSize
+	}
+	e := db.Order("updated_at DESC, file_id DESC").Limit(q.PageSize).Offset(offset).Find(&rows).Error
 	for i, j := range rows {
 		if v, ok := s.running.Load(j.FileID); ok {
 			rows[i].Progress = int(v.(*transfer).percent.Load())

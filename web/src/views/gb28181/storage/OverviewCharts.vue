@@ -121,25 +121,25 @@ const points = computed(() => series.value.map(o => o.x + "," + o.y).join(" "));
 .charts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 14px;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 button,
 section {
   min-width: 0;
   padding: 16px 20px;
-  color: var(--color-text-1);
+  color: var(--uvp-text-primary);
   text-align: left;
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-2);
+  background: var(--uvp-panel-bg);
+  border: 1px solid var(--uvp-list-panel-border);
   border-radius: 12px;
 }
 button {
   cursor: pointer;
 }
 button:hover {
-  color: #367af0;
-  border-color: #609afa;
+  color: var(--uvp-brand);
+  border-color: var(--uvp-brand);
 }
 .stats span,
 .row,
@@ -151,7 +151,7 @@ button:hover {
 }
 .stats span {
   font-size: 13px;
-  color: var(--color-text-2);
+  color: var(--uvp-text-secondary);
 }
 .stats span svg:last-child,
 .legend b {
@@ -164,7 +164,7 @@ button:hover {
 }
 small {
   font-size: 12px;
-  color: var(--color-text-3);
+  color: var(--uvp-text-tertiary);
 }
 .charts {
   grid-template-columns: 1.35fr 1fr;
@@ -195,7 +195,7 @@ small {
   width: 74%;
   aspect-ratio: 1;
   font-size: clamp(13px, 1.1vw, 18px);
-  background: var(--color-bg-2);
+  background: var(--uvp-panel-bg);
   border-radius: 50%;
 }
 .legend {
@@ -217,7 +217,7 @@ small {
   position: relative;
   height: 136px;
   margin: 19px 24px 25px;
-  background: repeating-linear-gradient(to bottom, var(--color-border-2) 0 1px, transparent 1px 25%);
+  background: repeating-linear-gradient(to bottom, var(--uvp-list-panel-border) 0 1px, transparent 1px 25%);
 }
 .plot svg {
   width: 100%;
@@ -233,7 +233,7 @@ small {
   width: 7px;
   height: 7px;
   cursor: help;
-  background: var(--color-bg-2);
+  background: var(--uvp-panel-bg);
   border: 2px solid #3377f5;
   border-radius: 50%;
 }
@@ -245,6 +245,7 @@ small {
 }
 .date {
   top: 110%;
+  white-space: nowrap;
 }
 
 @media (width <= 1000px) {

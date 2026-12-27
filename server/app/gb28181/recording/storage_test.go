@@ -367,3 +367,22 @@ func TestStorageWorkerDrainsQueue(t *testing.T) {
 		return s.db.Model(&StorageJob{}).Where("state=?", "complete").Count(&count).Error == nil && count == 10
 	}, 10*time.Second, 50*time.Millisecond)
 }
+
+func TestStorageJobPagination(t *testing.T) {
+	s, _, _ := storageFixture(t)
+	ctx := context.Background()
+	now := time.Now()
+	for id := uint64(1); id <= 24; id++ {
+		require.NoError(t, s.db.Create(&StorageJob{FileID: id, State: "failed", Channel: "园区", RemoteID: 5, UpdatedAt: now}).Error)
+	}
+	for _, tc := range []struct {
+		page, size, offset, count int
+		first                     uint64
+	}{{1, 0, 0, 20, 24}, {2, 10, 0, 10, 14}, {0, 10, 8, 10, 16}, {0, 50, 0, 24, 24}, {0, 500, -3, 20, 24}} {
+		rows, total, err := s.Jobs(ctx, StorageJobQuery{Page: tc.page, PageSize: tc.size, Offset: tc.offset, State: "failed", Keyword: "园", Pool: 5, Ack: "0"})
+		require.NoError(t, err)
+		require.EqualValues(t, 24, total)
+		require.Len(t, rows, tc.count)
+		require.Equal(t, tc.first, rows[0].FileID)
+	}
+}

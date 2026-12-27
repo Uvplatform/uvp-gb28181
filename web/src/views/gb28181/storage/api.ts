@@ -81,8 +81,15 @@ export const emptyOverview = (): Overview => ({
 });
 export const base = (key: string) => baseUrlApi("gb28181/storage/" + key);
 export const overview = async () => (await http.request<BaseResult<Overview>>("get", base("overview"))).data;
-export const listJobs = async (params: { state: string; page: number; pool: number; keyword: string; ack: string }) =>
-  (await http.request<BaseResult<{ rows: Job[]; total: number }>>("get", base("jobs"), { params })).data;
+export const listJobs = async (params: {
+  state: string;
+  page?: number;
+  pageSize: number;
+  offset?: number;
+  pool: number;
+  keyword: string;
+  ack: string;
+}) => (await http.request<BaseResult<{ rows: Job[]; total: number }>>("get", base("jobs"), { params })).data;
 export const saveStorage = async <T = unknown>(key: string, data: unknown) =>
   (await http.request<BaseResult<T>>("post", base(key), { data, timeout: 25000 }, { sensitive: true })).data;
 export const bindPlans = (plans: Plan[]) =>

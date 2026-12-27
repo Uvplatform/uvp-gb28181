@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
+import SNumberField from "@/components/s-number-field/index.vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { HardDrive, Server, Database, Cloud, PlugZap } from "@lucide/vue";
 import { types, modes, saveStorage, bindPlans, type Overview, type Pool, type Policy, type Plan } from "./api";
@@ -8,6 +9,7 @@ const emit = defineEmits<{ saved: [kind: string, id: number] }>();
 const visible = ref(false),
   busy = ref(false),
   tested = ref(false);
+const testing = ref(false);
 const kind = ref(""),
   ids = ref<number[]>([]);
 const blankPool = () => ({
@@ -25,6 +27,15 @@ const blankPool = () => ({
   secret: ""
 });
 const pool = ref(blankPool());
+watch(pool, () => (tested.value = false), { deep: true, flush: "sync" });
+const capacityField = ref<InstanceType<typeof SNumberField>>();
+const thresholdField = ref<InstanceType<typeof SNumberField>>();
+const localField = ref<InstanceType<typeof SNumberField>>();
+const remoteField = ref<InstanceType<typeof SNumberField>>();
+const delayField = ref<InstanceType<typeof SNumberField>>();
+const numberError = computed(() =>
+  [capacityField, thresholdField, localField, remoteField, delayField].some(field => field.value?.error)
+);
 const blankPolicy = (): Policy => ({ id: 0, name: "", mode: 3, local: 0, remote: 0, ld: 3, rd: 30, delay: 1 });
 const policy = ref(blankPolicy());
 const plan = ref<Plan>({ id: 0, name: "", policy: 0, slice: 0 });
@@ -49,8 +60,9 @@ function editPool(p?: Pool) {
   pool.value = { ...blankPool(), ...p };
   show("pool");
 }
-function changeType(i: number) {
+function changeType(value: string | number | boolean) {
   if (pool.value.id) return;
+  const i = Number(value);
   const { name, cap, limit } = pool.value;
   pool.value = {
     ...blankPool(),
@@ -88,12 +100,22 @@ function editPlan(p: Plan) {
 }
 defineExpose({ editPool, editPolicy, bind, editPlan });
 async function save(test = false) {
-  if (busy.value) return;
+  if (busy.value || numberError.value) return;
   busy.value = true;
+  testing.value = test;
   try {
     let id = 0;
     if (kind.value === "pool") {
-      const saved = await saveStorage<Pool>(test ? "test" : "pools", pool.value);
+      const p = pool.value;
+      const saved = await saveStorage<Pool>(test ? "test" : "pools", {
+        ...p,
+        name: p.name.trim(),
+        endpoint: p.endpoint.trim(),
+        region: p.region.trim(),
+        bucket: p.bucket.trim(),
+        path: p.path.trim(),
+        accessKey: p.accessKey.trim()
+      });
       if (test) {
         tested.value = true;
         Message.success({ id: "storage-editor", content: "写入、回读和删除测试通过" });
@@ -101,7 +123,7 @@ async function save(test = false) {
       }
       if (!pool.value.id) id = saved.id;
     } else if (kind.value === "policy") {
-      const saved = await saveStorage<Policy>("policies", policy.value);
+      const saved = await saveStorage<Policy>("policies", { ...policy.value, name: policy.value.name.trim() });
       if (!policy.value.id) id = saved.id;
     } else if (kind.value === "bind") {
       await bindPlans(props.data.plans.filter(p => ids.value.includes(p.id)).map(p => ({ ...p, policy: policy.value.id })));
@@ -113,7 +135,7 @@ async function save(test = false) {
     // The HTTP client reports a sanitized message. Avoid logging a request with credentials.
     if (test) tested.value = false;
   } finally {
-    busy.value = false;
+    busy.value = testing.value = false;
   }
 }
 function confirm() {
@@ -133,164 +155,194 @@ function confirm() {
     v-model:visible="visible"
     :title="title"
     width="min(520px,100vw)"
+    unmount-on-close
     :mask-closable="!busy"
     :closable="!busy"
     :esc-to-close="!busy"
     @close="pool = blankPool()"
   >
-    <div class="storage-editor">
-      <fieldset :disabled="busy">
-        <template v-if="kind === 'pool'">
-          <b>存储类型</b>
-          <div class="choices">
-            <button
-              v-for="(name, i) in types"
-              :key="i"
-              :disabled="!!pool.id && pool.type !== i"
-              :class="{ selected: pool.type === i }"
-              @click="changeType(i)"
+    <a-form
+      class="uvp-system-form storage-editor"
+      layout="vertical"
+      :model="kind === 'pool' ? pool : kind === 'plan' ? plan : policy"
+      :disabled="busy"
+    >
+      <template v-if="kind === 'pool'">
+        <a-form-item label="存储类型">
+          <a-radio-group class="choices" type="button" :model-value="pool.type" :disabled="!!pool.id" @change="changeType">
+            <a-radio v-for="(name, i) in types" :key="i" :value="i">
+              <span class="choice"><component :is="[HardDrive, Server, Database, Cloud][i]" :size="15" />{{ name }}</span>
+            </a-radio>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item label="资源名称" required
+          ><a-input v-model="pool.name" :max-length="100" allow-clear placeholder="例如：园区录像备份"
+        /></a-form-item>
+        <template v-if="pool.type >= 2">
+          <a-form-item label="服务地址 Endpoint" required
+            ><a-input v-model="pool.endpoint" :disabled="!!pool.id" allow-clear placeholder="https://minio.example.com"
+          /></a-form-item>
+          <div class="two">
+            <a-form-item label="地域 Region" required
+              ><a-input v-model="pool.region" :disabled="!!pool.id" allow-clear placeholder="请输入地域"
+            /></a-form-item>
+            <a-form-item label="存储桶 Bucket" required
+              ><a-input v-model="pool.bucket" :disabled="!!pool.id" allow-clear placeholder="请输入存储桶名称"
+            /></a-form-item>
+          </div>
+          <div :class="{ two: pool.type === 2 }">
+            <a-form-item label="对象前缀"
+              ><a-input v-model="pool.path" :disabled="!!pool.id" allow-clear placeholder="例如：video/"
+            /></a-form-item>
+            <a-form-item v-if="pool.type === 2" label="寻址方式">
+              <a-select v-model="pool.address" :disabled="!!pool.id">
+                <a-option value="Path-style">Path-style</a-option>
+                <a-option value="Virtual-hosted">Virtual-hosted</a-option>
+              </a-select>
+            </a-form-item>
+          </div>
+          <a-form-item label="Access Key ID" :required="!pool.id">
+            <a-input
+              v-model="pool.accessKey"
+              allow-clear
+              autocomplete="off"
+              :placeholder="pool.id ? '留空沿用原凭据' : '请输入访问密钥 ID'"
+            />
+          </a-form-item>
+          <a-form-item label="Access Key Secret" :required="!pool.id">
+            <a-input-password
+              v-model="pool.secret"
+              allow-clear
+              autocomplete="new-password"
+              :placeholder="pool.id ? '留空沿用原凭据' : '请输入访问密钥'"
+            />
+          </a-form-item>
+        </template>
+        <template v-else>
+          <a-form-item :label="pool.type ? 'NAS 挂载目录' : '本地目录'" required>
+            <a-input v-model="pool.path" :disabled="!!pool.id" allow-clear placeholder="/mnt/video" />
+            <template #extra
+              >填写 UVP 后端可读写的已有绝对路径。ZLM 先在原节点录制，封片后复制到该目录的 uvp-storage 子目录。</template
             >
-              <component :is="[HardDrive, Server, Database, Cloud][i]" :size="20" />{{ name }}
-            </button>
-          </div>
-          <div @input="tested = false" @change="tested = false">
-            <label>资源名称<input v-model.trim="pool.name" maxlength="100" placeholder="例如：园区录像备份" /></label>
-            <template v-if="pool.type >= 2">
-              <label
-                >服务地址 Endpoint<input
-                  v-model.trim="pool.endpoint"
-                  :disabled="!!pool.id"
-                  placeholder="https://minio.example.com"
-              /></label>
-              <div class="two">
-                <label>地域 Region<input v-model.trim="pool.region" :disabled="!!pool.id" /></label
-                ><label>存储桶 Bucket<input v-model.trim="pool.bucket" :disabled="!!pool.id" /></label>
-              </div>
-              <div class="two">
-                <label>对象前缀<input v-model.trim="pool.path" :disabled="!!pool.id" /></label
-                ><label v-if="pool.type === 2"
-                  >寻址方式<select v-model="pool.address" :disabled="!!pool.id">
-                    <option>Path-style</option>
-                    <option>Virtual-hosted</option>
-                  </select></label
-                >
-              </div>
-              <label
-                >Access Key ID<input
-                  v-model.trim="pool.accessKey"
-                  autocomplete="off"
-                  :placeholder="pool.id ? '留空沿用原凭据' : '请输入访问密钥 ID'"
-              /></label>
-              <label
-                >Access Key Secret<input
-                  type="password"
-                  v-model="pool.secret"
-                  autocomplete="new-password"
-                  :placeholder="pool.id ? '留空沿用原凭据' : '请输入访问密钥'"
-              /></label>
-            </template>
-            <template v-else>
-              <label
-                >{{ pool.type ? "NAS 挂载目录" : "本地目录"
-                }}<input v-model.trim="pool.path" :disabled="!!pool.id" placeholder="/mnt/video"
-              /></label>
-              <small>填写 UVP 后端可读写的已有绝对路径。ZLM 先在原节点录制，封片后复制到该目录的 uvp-storage 子目录。</small>
-            </template>
-            <div class="two">
-              <label>统计配额（TB）<input type="number" v-model.number="pool.cap" min="0.001" step="0.1" /></label
-              ><label>告警阈值（%）<input type="number" v-model.number="pool.limit" min="1" max="100" /></label>
-            </div>
-          </div>
-          <small>配额用于告警。测试会写入、校验并删除一个临时文件。保存时再次验证。</small>
-          <a-button :loading="busy" @click="save(true)"
-            ><template #icon><PlugZap :size="16" /></template>{{ tested ? "测试通过，重新测试" : "测试连接" }}</a-button
-          >
+          </a-form-item>
         </template>
-        <template v-if="kind === 'policy'">
-          <label>策略名称<input v-model.trim="policy.name" placeholder="例如：重点区域长期留存" maxlength="100" /></label>
-          <div class="choices modes">
-            <button v-for="(name, i) in modes" :key="i" :class="{ selected: policy.mode === i }" @click="policy.mode = i">
-              {{ name }}<small>{{ ["仅保留本地录像", "校验后释放临时文件", "立即上传，分别保留", "延迟迁移到远端"][i] }}</small>
-            </button>
-          </div>
-          <div v-if="policy.mode !== 1" class="two">
-            <label
-              >本地存储<select v-model="policy.local">
-                <option :value="0">原媒体节点</option>
-                <option v-for="p in local" :key="p.id" :value="p.id">{{ p.name }}</option>
-              </select></label
-            ><label>本地保留（天）<input type="number" v-model.number="policy.ld" min="1" /></label>
-          </div>
-          <template v-if="policy.mode !== 0">
-            <div class="two">
-              <label
-                >对象存储<select v-model="policy.remote">
-                  <option :value="0" disabled>请选择资源</option>
-                  <option v-for="p in remote" :key="p.id" :value="p.id">{{ p.name }}</option>
-                </select></label
-              ><label>远端保留（天）<input type="number" v-model.number="policy.rd" min="1" /></label>
-            </div>
-            <a-alert v-if="!remote.length" type="warning">请先添加 S3 或 OSS 存储资源。</a-alert></template
+        <div class="two" @input="tested = false">
+          <a-form-item label="统计配额（TB）" required
+            ><s-number-field
+              ref="capacityField"
+              v-model="pool.cap"
+              :integer="false"
+              :min="0.001"
+              :max="1000000"
+              :disabled="busy"
+              required
+          /></a-form-item>
+          <a-form-item label="告警阈值（%）" required
+            ><s-number-field ref="thresholdField" v-model="pool.limit" :max="100" :disabled="busy" required
+          /></a-form-item>
+        </div>
+        <small>配额用于告警。保存前请先测试连接，系统会写入、校验并删除一个临时文件。保存时再次验证。</small>
+      </template>
+      <template v-else-if="kind === 'policy'">
+        <a-form-item label="策略名称" required
+          ><a-input v-model="policy.name" allow-clear placeholder="例如：重点区域长期留存" :max-length="100"
+        /></a-form-item>
+        <a-form-item label="存储模式" required>
+          <a-radio-group class="choices" type="button" v-model="policy.mode">
+            <a-radio v-for="(name, i) in modes" :key="i" :value="i">{{ name }}</a-radio>
+          </a-radio-group>
+          <template #extra>{{
+            ["仅保留本地录像", "上传并校验后释放临时文件", "立即上传，本地和远端分别保留", "先保留本地录像，延迟迁移到远端"][
+              policy.mode
+            ]
+          }}</template>
+        </a-form-item>
+        <div v-if="policy.mode !== 1" class="two">
+          <a-form-item label="本地存储"
+            ><a-select v-model="policy.local" allow-search>
+              <a-option :value="0">原媒体节点</a-option
+              ><a-option v-for="p in local" :key="p.id" :value="p.id">{{ p.name }}</a-option>
+            </a-select></a-form-item
           >
-          <label v-if="policy.mode === 3"
-            >录像结束多少天后开始迁移<input type="number" min="0" v-model.number="policy.delay"
-          /></label>
-          <div class="preview">
-            <b>录像生命周期</b>
-            <template v-for="(days, i) in [policy.ld, policy.rd]" :key="i">
-              <div v-if="policy.mode !== 1 - i" class="life">
-                {{ i ? "远端" : "本地"
-                }}<span
-                  ><i
-                    :style="{
-                      background: i ? '#11b2a7' : '#367cf7',
-                      marginLeft: i && policy.mode === 3 ? (100 * policy.delay) / policy.rd + '%' : '0',
-                      width:
-                        (policy.mode < 2
-                          ? 100
-                          : (100 * (days - (i && policy.mode === 3 ? policy.delay : 0))) / Math.max(policy.ld, policy.rd)) + '%'
-                    }" /></span
-                >{{ days }} 天
-              </div></template
-            >
-            <small>保留期从录像结束起算。迁移校验失败时保留源文件并重试。到期后自动清理。</small>
+          <a-form-item label="本地保留（天）" required
+            ><s-number-field ref="localField" v-model="policy.ld" :max="36500" :disabled="busy" required
+          /></a-form-item>
+        </div>
+        <template v-if="policy.mode !== 0">
+          <div class="two">
+            <a-form-item label="对象存储" required>
+              <a-select v-model="policy.remote" allow-search placeholder="请选择资源">
+                <a-option :value="0" disabled>请选择资源</a-option>
+                <a-option v-for="p in remote" :key="p.id" :value="p.id">{{ p.name }}</a-option>
+              </a-select>
+            </a-form-item>
+            <a-form-item label="远端保留（天）" required
+              ><s-number-field ref="remoteField" v-model="policy.rd" :max="36500" :disabled="busy" required
+            /></a-form-item>
           </div>
+          <a-alert v-if="!remote.length" type="warning">请先添加 S3 或 OSS 存储资源。</a-alert>
         </template>
-        <template v-if="kind === 'bind'"
-          ><b>{{ policy.name }}</b
-          ><small>勾选要应用策略的计划，覆盖原策略并保留切片设置。只影响后续录像。</small>
-          <a-empty v-if="!data.plans.length" description="当前部门还没有录像计划" />
-          <label v-for="p in data.plans" :key="p.id" class="pick"
-            ><input type="checkbox" v-model="ids" :value="p.id" :disabled="p.policy === policy.id" />{{ p.name
-            }}<small>{{ data.policies.find(o => o.id === p.policy)?.name || "原保留规则" }}</small></label
+        <a-form-item v-if="policy.mode === 3" label="录像结束多少天后开始迁移" required
+          ><s-number-field ref="delayField" v-model="policy.delay" :min="0" :max="36499" :disabled="busy" required
+        /></a-form-item>
+        <div class="preview">
+          <b>录像生命周期</b>
+          <template v-for="(days, i) in [policy.ld, policy.rd]" :key="i">
+            <div v-if="policy.mode !== 1 - i" class="life">
+              {{ i ? "远端" : "本地"
+              }}<span
+                ><i
+                  :style="{
+                    background: i ? '#11b2a7' : '#367cf7',
+                    marginLeft: i && policy.mode === 3 ? (100 * policy.delay) / policy.rd + '%' : '0',
+                    width:
+                      (policy.mode < 2
+                        ? 100
+                        : (100 * (days - (i && policy.mode === 3 ? policy.delay : 0))) / Math.max(policy.ld, policy.rd)) + '%'
+                  }" /></span
+              >{{ days }} 天
+            </div></template
           >
-          <small v-if="affected.length">已关联 {{ affected.length }} 个计划，可在录像计划中解除关联。</small>
-        </template>
-        <template v-if="kind === 'plan'"
-          ><b>{{ plan.name }}</b
-          ><label
-            >存储策略<select v-model="plan.policy">
-              <option :value="0">不绑定，使用原保留规则</option>
-              <option v-for="p in data.policies" :key="p.id" :value="p.id">{{ p.name }}</option>
-            </select></label
+          <small>保留期从录像结束起算。迁移校验失败时保留源文件并重试。到期后自动清理。</small>
+        </div>
+      </template>
+      <template v-else-if="kind === 'bind'">
+        <b>{{ policy.name }}</b>
+        <small>勾选要应用策略的计划，覆盖原策略并保留切片设置。只影响后续录像。</small>
+        <a-empty v-if="!data.plans.length" description="当前部门还没有录像计划" />
+        <a-checkbox-group v-else v-model="ids" direction="vertical">
+          <a-checkbox v-for="p in data.plans" :key="p.id" :value="p.id" :disabled="p.policy === policy.id">
+            {{ p.name }} <a-tag>{{ data.policies.find(o => o.id === p.policy)?.name || "原保留规则" }}</a-tag>
+          </a-checkbox>
+        </a-checkbox-group>
+        <small v-if="affected.length">已关联 {{ affected.length }} 个计划，可在录像计划中解除关联。</small>
+      </template>
+      <template v-else-if="kind === 'plan'">
+        <a-form-item label="录像计划">{{ plan.name }}</a-form-item>
+        <a-form-item label="存储策略">
+          <a-select v-model="plan.policy" allow-search
+            ><a-option :value="0">不绑定，使用原保留规则</a-option
+            ><a-option v-for="p in data.policies" :key="p.id" :value="p.id">{{ p.name }}</a-option></a-select
           >
-          <label
-            >录像切片时长<select v-model="plan.slice">
-              <option :value="0">跟随媒体节点</option>
-              <option v-for="n in [1, 5, 10, 15, 30, 60]" :key="n" :value="n">{{ n }} 分钟</option>
-            </select></label
+        </a-form-item>
+        <a-form-item label="录像切片时长">
+          <a-select v-model="plan.slice"
+            ><a-option :value="0">跟随媒体节点</a-option
+            ><a-option v-for="n in [1, 5, 10, 15, 30, 60]" :key="n" :value="n">{{ n }} 分钟</a-option></a-select
           >
-          <small>策略对后续新录像生效，优先于计划保存天数。切片时长从下次启动录制生效。</small></template
-        >
-      </fieldset>
-    </div>
+        </a-form-item>
+        <small>策略对后续新录像生效，优先于计划保存天数。切片时长从下次启动录制生效。</small>
+      </template>
+    </a-form>
     <template #footer
       ><a-space
+        ><a-button v-if="kind === 'pool'" :loading="testing" :disabled="busy || numberError" @click="save(true)">
+          <template #icon><PlugZap :size="15" /></template>{{ tested ? "重新测试" : "测试连接" }} </a-button
         ><a-button :disabled="busy" @click="visible = false">取消</a-button
         ><a-button
           type="primary"
-          :loading="busy"
-          :disabled="(kind === 'bind' && !ids.length) || (kind === 'pool' && !tested)"
+          :loading="busy && !testing"
+          :disabled="numberError || (kind === 'bind' && !ids.length) || (kind === 'pool' && !tested)"
           @click="confirm"
           >{{ kind === "bind" ? "确认关联" : "保存" }}</a-button
         ></a-space
@@ -299,98 +351,49 @@ function confirm() {
   </a-drawer>
 </template>
 <style scoped>
-fieldset {
-  min-width: 0;
-  padding: 0;
-  color: var(--color-text-1);
-  border: none;
-}
-.choices,
 .two {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin: 12px 0 18px;
-}
-.two,
-.modes {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-bottom: 0;
+  gap: 14px;
 }
-.choices button {
-  display: grid;
-  gap: 8px;
-  justify-items: center;
-  padding: 12px 2px;
-  font: inherit;
-  font-size: 13px;
-  color: inherit;
-  cursor: pointer;
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-2);
-  border-radius: 8px;
-}
-button.selected {
-  color: rgb(var(--primary-6));
-  background: var(--color-primary-light-1);
-  border-color: rgb(var(--primary-6));
-}
-button:disabled,
-input:disabled,
-select:disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-label {
-  display: grid;
-  gap: 7px;
-  margin: 0 0 14px;
-  font-size: 13px;
-}
-input,
-select {
-  box-sizing: border-box;
+.choices {
+  display: flex;
+  flex-wrap: wrap;
   width: 100%;
-  min-width: 0;
-  height: 36px;
-  padding: 0 9px;
-  font: inherit;
-  color: var(--color-text-1);
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-2);
-  border-radius: 7px;
+  height: auto;
+}
+.choices :deep(.arco-radio-button) {
+  flex: 1;
+  padding: 0 6px;
+  text-align: center;
+  white-space: nowrap;
+}
+.choice {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  vertical-align: middle;
 }
 small {
   display: block;
   margin: 10px 0 16px;
   font-size: 12px;
   line-height: 1.7;
-  color: var(--color-text-3);
+  color: var(--uvp-text-tertiary);
 }
-.choices small,
-.preview small,
-.pick small {
+.preview {
+  padding: 14px;
+  background: var(--color-fill-1);
+  border-radius: 9px;
+}
+.preview small {
   margin: 0;
 }
-.pick,
 .life {
   display: flex;
   gap: 10px;
   align-items: center;
   margin: 13px 0;
-}
-.pick input {
-  width: 16px;
-  height: 16px;
-}
-.pick small {
-  margin-left: auto;
-}
-.preview,
-.pick {
-  padding: 14px;
-  background: var(--color-fill-1);
-  border-radius: 9px;
 }
 .life span {
   flex: 1;
@@ -402,8 +405,15 @@ small {
   display: block;
   height: 8px;
 }
-.modes button {
-  justify-items: start;
-  padding: 12px;
+
+@media (width <= 480px) {
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
 }
 </style>
