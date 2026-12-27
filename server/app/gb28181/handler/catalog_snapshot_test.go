@@ -22,7 +22,8 @@ func newCatalogSnapshotFixture(t *testing.T) (*gorm.DB, string, []string) {
 	require.NoError(t, err)
 	seedCatalogAuthority(t, db)
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{},
-		&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}))
+		&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{},
+		&gbmodels.GbRecordingPlan{}, &gbmodels.GbRecordingPlanBinding{}, &gbmodels.GbRecordingRetiredChannelRetention{}, &gbmodels.GbRecordingPlanChannelState{}, &gbmodels.GbChannelVideoShare{}))
 	const device = "34020000002000000001"
 	require.NoError(t, db.Create(&gbmodels.GbDevice{DeviceID: device, OwnerDeptID: 1}).Error)
 	previous := catalogprogress.Default
@@ -128,7 +129,7 @@ func TestCatalogSnapshotPersistenceFailuresAreReportedAndDoNotWithdraw(t *testin
 			if failure == "ingest" {
 				require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail_channel", func(tx *gorm.DB) {
 					if tx.Statement.Table == "gb_channel" {
-						tx.AddError(errors.New("channel update failed"))
+						_ = tx.AddError(errors.New("channel update failed"))
 					}
 				}))
 			} else {

@@ -1,13 +1,13 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 )
 
 func TestSIPLogPermissionMigrations(t *testing.T) {
@@ -21,7 +21,7 @@ func TestSIPLogPermissionMigrations(t *testing.T) {
 		"2026-08-09-sip-log-permissions-sqlserver.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			for _, token := range []string{

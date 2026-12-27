@@ -56,7 +56,7 @@ func TestDirectoryVPNLatency(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot initialize configured mysql probe")
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	timings := []float64{}

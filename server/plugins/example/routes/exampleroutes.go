@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func init() {
+func Register() {
 	var exampleControllers = controllers.NewExampleController()
 	ginhelper.RegisterPluginRoutes(func(engine *gin.Engine) {
 		// 示例插件路由组

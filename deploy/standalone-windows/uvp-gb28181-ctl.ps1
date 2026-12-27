@@ -29,7 +29,9 @@ param(
     [string]$Action = 'start',
     # 仅供升级助手使用：migrate 要跑**新包**里的后端，而不是本目录的旧程序。
     [Parameter(Position = 1)]
-    [string]$ServerBinary = ''
+    [string]$ServerBinary = '',
+    [Parameter(Position = 2)]
+    [string]$UpgradeTarget = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +40,7 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } c
 $OutputEncoding = [Console]::OutputEncoding
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$OriginalLocation = Get-Location
 Set-Location -LiteralPath $Root
 # ------------------------------------------------ 升级助手通信文件路径 ----
 # ⛔⛔ Windows 的 AF_UNIX 本地通信通道对路径长度有硬限制：sun_path 共 108 字节
@@ -151,6 +154,17 @@ $UpdaterPidFile = Join-Path $RunDir 'updater.pid'
 $UpdaterLog     = Join-Path $LogsDir 'updater.log'
 $UpgradeInbox   = Join-Path $DataDir 'upgrade-inbox'
 $ReadinessPath  = '/internal/updater/readiness'
+
+# 手动升级只连接当前实例的助手，文件路径相对于调用目录。
+if ($Action -eq 'upgrade') {
+    if (-not (Test-Path -LiteralPath $UpdaterExe -PathType Leaf)) { throw '未找到本机升级助手。' }
+    Set-Location -LiteralPath $OriginalLocation.Path
+    $upgradeArgs = @('upgrade', '--socket', $UpdaterSocket, '--registration', $UpdaterReg)
+    if ($ServerBinary) { $upgradeArgs += $ServerBinary }
+    if ($UpgradeTarget) { $upgradeArgs += $UpgradeTarget }
+    & $UpdaterExe @upgradeArgs
+    exit $LASTEXITCODE
+}
 
 # ---------------------------------------------------------------- 输出样式 ----
 # 三级缩进：`[uvp-gb28181] 阶段行` / `（14 格）✓ 结果行` / `（14 格）· 明细行`
@@ -1694,10 +1708,17 @@ function Install-UpdaterImage {
     if (-not (Test-Path -LiteralPath $staged)) { return }
     if (Test-UpdaterRunning) { return }
     try {
-        if (Test-Path -LiteralPath $UpdaterExe) {
-            Remove-Item -LiteralPath $UpdaterExe -Force -ErrorAction Stop
+        $gate = Join-Path $Root 'updater-gate\gate.json'
+        if (Test-Path -LiteralPath $gate) {
+            $state = Get-Content -LiteralPath $gate -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+            if ($state.mode -ne 'normal') { return }
         }
-        Move-Item -LiteralPath $staged -Destination $UpdaterExe -Force -ErrorAction Stop
+        # 先删除旧文件再移动会在文件被占用或磁盘错误时丢失唯一可用的助手。
+        if (Test-Path -LiteralPath $UpdaterExe) {
+            [System.IO.File]::Replace($staged, $UpdaterExe, "$UpdaterExe.previous")
+        } else {
+            [System.IO.File]::Move($staged, $UpdaterExe)
+        }
         Write-UvpDet '升级助手已更新到本版本'
     } catch {
         Write-UvpWarn "升级助手镜像更新失败（将在下次启动重试）：$($_.Exception.Message)"
@@ -1734,6 +1755,7 @@ function Sync-UpdaterRegistration {
 
 function Start-Updater {
     param([hashtable]$Ports)
+    Install-UpdaterImage
     if (-not (Test-Path -LiteralPath $UpdaterExe)) {
         Write-UvpWarn '本包未包含升级助手（updater\uvp-updater.exe），在线升级不可用'
         return
@@ -1741,7 +1763,6 @@ function Start-Updater {
     if ($script:UpdaterSocketFallback) {
         Write-UvpWarn "安装目录较深，升级助手通信文件已改用短路径：$UpdaterSocket"
     }
-    Install-UpdaterImage
     # 后端靠这个环境变量找 socket；助手不在时也设上，页面只会显示"助手不可用"，
     # 不会影响其余功能。
     $env:UVP_UPDATER_SOCKET = $UpdaterSocket
@@ -2089,7 +2110,7 @@ function Invoke-EntryUrl {
 
 function Show-Usage {
     Write-Banner
-    Write-Host '用法: .\uvp-gb28181-ctl.ps1 <start|stop|restart|status|reset-password>'
+    Write-Host '用法: .\uvp-gb28181-ctl.ps1 <start|stop|restart|status|reset-password|upgrade>'
     Write-Host '  也可以双击同目录的 start.cmd / stop.cmd / status.cmd / reset-password.cmd'
     Write-Host ''
 }

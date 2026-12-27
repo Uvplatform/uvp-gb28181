@@ -138,8 +138,8 @@ const observed = computed(() => {
     color: var(--uvp-warning, #b66b12);
   }
   &:disabled {
+    color: var(--uvp-text-disabled);
     cursor: not-allowed;
-    opacity: 0.55;
   }
   i {
     box-sizing: border-box;
@@ -160,7 +160,10 @@ const observed = computed(() => {
   }
   &[aria-checked="true"] i {
     justify-content: flex-end;
-    background: var(--uvp-brand);
+    background: var(--uvp-solid-bg);
+  }
+  &:disabled i {
+    background: var(--uvp-panel-border);
   }
 }
 .linked-detail-actions {

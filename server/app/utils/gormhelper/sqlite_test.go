@@ -190,7 +190,7 @@ func TestGetOneSqliteClientOpensUsableDatabase(t *testing.T) {
 	// ⛔ 这条曾经**漏掉**过：把 PrepareStmt 改成 true 跑测试依然是绿的 ——
 	// 说明当时没有任何断言在看它。漏掉的后果不是立刻报错，而是语句缓存把写锁
 	// 持有时间拉长，在客户机上以"偶发 database is locked"的形式出现。
-	if db.Config.PrepareStmt {
+	if db.PrepareStmt {
 		t.Error("SQLite 必须关闭 PrepareStmt —— 语句缓存会拉长写锁持有时间，表现为偶发 database is locked")
 	}
 

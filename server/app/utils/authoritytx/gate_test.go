@@ -54,7 +54,7 @@ func TestGateFailsClosedAndRollsBack(t *testing.T) {
 	require.NoError(t, err)
 	raw, err := db.DB()
 	require.NoError(t, err)
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	require.NoError(t, db.AutoMigrate(&Gate{}))
 	require.Error(t, Acquire(context.Background(), db), "autocommit cannot protect later queries")
 	require.Error(t, db.Transaction(func(tx *gorm.DB) error { return Acquire(context.Background(), tx) }), "missing singleton must not silently authorize")

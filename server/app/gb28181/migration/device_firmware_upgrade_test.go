@@ -1,11 +1,11 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -19,18 +19,22 @@ func TestFirmwareUpgradeSchemaAndFreshInstallMatch(t *testing.T) {
 	require.NoError(t, err)
 	for suffix, initial := range map[string]string{"": "uvp-gb28181.sql", "-postgresql": "postgresql_converted.sql", "-sqlserver": "sqlserver_converted.sql"} {
 		t.Run(suffix, func(t *testing.T) {
-			migration, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-05-device-firmware-upgrade"+suffix+".sql"))
+			migration, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-05-device-firmware-upgrade"+suffix+".sql"))
 			require.NoError(t, err)
 			body := string(migration)
-			for _, field := range model.DBNames {
-				require.Contains(t, body, field, "missing persisted field")
-			}
 			for _, index := range []string{"uk_firmware_upgrade_operation", "uk_firmware_upgrade_device_idempotency", "uk_firmware_upgrade_device_session", "uk_firmware_upgrade_sn", "idx_firmware_upgrade_device_sn", "idx_firmware_upgrade_device_session", "idx_firmware_upgrade_device_status", "idx_firmware_upgrade_device_time", "idx_firmware_upgrade_deadline"} {
 				require.Contains(t, body, index)
 			}
-			fresh, err := os.ReadFile(filepath.Join("../../../resource/database", initial))
+			fresh, err := testsql.ReadFile(filepath.Join("../../../resource/database", initial))
 			require.NoError(t, err)
-			require.Contains(t, string(fresh), body, "fresh install must use the same migration block")
+			freshDDL := normalizeWorkRecordingPermissionSQL(string(fresh))
+			start := strings.Index(freshDDL, "create table gb_device_firmware_upgrade (")
+			require.NotEqual(t, -1, start)
+			end := strings.IndexByte(freshDDL[start:], ';')
+			require.Positive(t, end)
+			for _, field := range model.DBNames {
+				require.Contains(t, freshDDL[start:start+end], field, "fresh schema missing persisted column")
+			}
 			if suffix == "" {
 				require.Contains(t, body, "utf8mb4_bin")
 			}
@@ -65,7 +69,7 @@ func TestFirmwareUpgradePermissionMigrationIsScopedAndReversible(t *testing.T) {
 				require.NoError(t, db.Exec(statement).Error)
 			}
 			path := filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-05-device-firmware-upgrade"+suffix)
-			bytes, err := os.ReadFile(path + ".sql")
+			bytes, err := testsql.ReadFile(path + ".sql")
 			require.NoError(t, err)
 			sections := strings.Split(string(bytes), "-- device-firmware-upgrade-permissions:start")
 			require.Len(t, sections, 2)
@@ -93,7 +97,7 @@ func TestFirmwareUpgradePermissionMigrationIsScopedAndReversible(t *testing.T) {
 				require.NoError(t, db.Raw(query).Scan(&count).Error)
 				require.Equal(t, want, count, query)
 			}
-			down, err := os.ReadFile(path + "-down.sql")
+			down, err := testsql.ReadFile(path + "-down.sql")
 			require.NoError(t, err)
 			run(string(down))
 			run(string(down))

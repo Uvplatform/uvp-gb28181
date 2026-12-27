@@ -25,6 +25,7 @@ func openCompactTestDB(t *testing.T, autoVacuum bool) (*gorm.DB, string) {
 	require.NoError(t, err)
 	raw, err := db.DB()
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
 	raw.SetMaxOpenConns(1)
 	require.NoError(t, raw.Ping())
 
@@ -71,6 +72,75 @@ func diskBytes(t *testing.T, db *gorm.DB, path string) int64 {
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	return total
+}
+
+func TestDatabaseCompactChunkProcessesAllRequestedPages(t *testing.T) {
+	db, _ := openCompactTestDB(t, true)
+	fillThenDelete(t, db, 1550, 3700, 10)
+	before := freePages(t, db)
+	require.Greater(t, before, compactChunkPages)
+	require.NoError(t, reclaimSQLitePages(context.Background(), db, compactChunkPages))
+	require.Equal(t, compactChunkPages, before-freePages(t, db), "单批必须走完 incremental_vacuum 结果集")
+	var preserved int
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM blobs WHERE length(body)=3700 AND id BETWEEN 1 AND 10").Scan(&preserved).Error)
+	require.Equal(t, 10, preserved)
+	var result string
+	require.NoError(t, db.Raw("PRAGMA integrity_check").Scan(&result).Error)
+	require.Equal(t, "ok", result)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	before = freePages(t, db)
+	require.ErrorIs(t, reclaimSQLitePages(ctx, db, compactChunkPages), context.Canceled)
+	require.Equal(t, before, freePages(t, db))
+}
+
+// A pinned reader may hold the pre-vacuum view. The sweep must yield before
+// moving the entire tail into a WAL that cannot be checkpointed.
+func TestDatabaseCompactPausesForPinnedWALAndResumes(t *testing.T) {
+	db, path := openCompactTestDB(t, true)
+	raw, err := db.DB()
+	require.NoError(t, err)
+	raw.SetMaxOpenConns(2)
+	require.NoError(t, db.Exec(`WITH RECURSIVE seq(id) AS (
+		VALUES (1) UNION ALL SELECT id+1 FROM seq WHERE id<18000
+	) INSERT INTO blobs(id,body) SELECT id,zeroblob(3000) FROM seq`).Error)
+	require.NoError(t, db.Exec("DELETE FROM blobs WHERE id <= 11000").Error)
+	require.NoError(t, db.Exec("ANALYZE").Error)
+	beforeBytes := diskBytes(t, db, path)
+	beforeFree := freePages(t, db)
+	reader, err := raw.Begin()
+	require.NoError(t, err)
+	defer reader.Rollback()
+	var rows int
+	require.NoError(t, reader.QueryRow("SELECT COUNT(*) FROM blobs").Scan(&rows))
+	require.Equal(t, 7000, rows)
+
+	executor := &DatabaseCompactExecutor{DB: db, MinFreePages: 1}
+	require.NoError(t, executor.Execute(context.Background(), nil))
+	left := freePages(t, db)
+	require.Less(t, left, beforeFree)
+	require.Positive(t, left, "有长期读事务时，应暂停回收并保留下一轮的工作")
+	require.NoError(t, executor.Execute(context.Background(), nil))
+	require.Equal(t, left, freePages(t, db), "WAL 仍积压时重试不得继续搬页")
+	// A normal write can still commit. The existing reader keeps its view.
+	require.NoError(t, db.Exec("UPDATE blobs SET body=CAST(printf('%03000d',1) AS BLOB) WHERE id=18000").Error)
+	var original int
+	require.NoError(t, reader.QueryRow("SELECT body=zeroblob(3000) FROM blobs WHERE id=18000").Scan(&original))
+	require.Equal(t, 1, original)
+	require.NoError(t, reader.QueryRow("SELECT COUNT(*) FROM blobs WHERE length(body)=3000").Scan(&rows))
+	require.Equal(t, 7000, rows)
+	require.NoError(t, reader.Rollback())
+
+	require.NoError(t, executor.Execute(context.Background(), nil))
+	require.Zero(t, freePages(t, db))
+	require.Less(t, diskBytes(t, db, path), beforeBytes)
+	var integrity string
+	require.NoError(t, raw.QueryRow("PRAGMA integrity_check").Scan(&integrity))
+	require.Equal(t, "ok", integrity)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM blobs WHERE length(body)=3000").Scan(&rows))
+	require.Equal(t, 7000, rows)
+	require.NoError(t, raw.QueryRow("SELECT body=zeroblob(3000) FROM blobs WHERE id=18000").Scan(&original))
+	require.Zero(t, original)
 }
 
 // 开了 INCREMENTAL 的库：执行器必须真的把空闲页搬走、文件变小。

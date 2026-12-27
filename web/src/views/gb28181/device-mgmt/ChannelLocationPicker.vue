@@ -195,6 +195,7 @@ function resetView() {
         <label class="location-picker__field">
           <span>经度</span>
           <a-input
+            allow-clear
             v-model="longitudeText"
             size="small"
             placeholder="例如 116.99505"
@@ -205,6 +206,7 @@ function resetView() {
         <label class="location-picker__field">
           <span>纬度</span>
           <a-input
+            allow-clear
             v-model="latitudeText"
             size="small"
             placeholder="例如 36.66237"

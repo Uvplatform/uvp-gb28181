@@ -193,7 +193,8 @@ func TestSyncExternIPIniWritesAndIsIdempotent(t *testing.T) {
 }
 
 // ⛔ 只改 [rtc] 段内的 externIP：这份 ini 有重名段，全局替换会误伤其它段；
-//   行尾也必须保持 CRLF（ZLM 的 ini 是 CRLF，整文件转 LF 会让人以为被别的工具动过）。
+//
+//	行尾也必须保持 CRLF（ZLM 的 ini 是 CRLF，整文件转 LF 会让人以为被别的工具动过）。
 func TestSyncExternIPIniPreservesOtherSectionsAndEOL(t *testing.T) {
 	path := writeTestINI(t)
 	if _, _, err := syncExternIPIni(path, "203.0.113.7"); err != nil {
@@ -247,8 +248,9 @@ func TestRunRTExternIPRequiresIni(t *testing.T) {
 }
 
 // ⛔⛔ 回归用例（2026-11-20）：ini 里已经有值就**不许动**。
-//   以前每次启动都拿探测值覆盖 ⇒ 页面里设好的地址重启/升级后消失，
-//   现场只看到"对讲又没声了"。改值只有两条路：显式 --ip，或页面里改。
+//
+//	以前每次启动都拿探测值覆盖 ⇒ 页面里设好的地址重启/升级后消失，
+//	现场只看到"对讲又没声了"。改值只有两条路：显式 --ip，或页面里改。
 func TestRunRTExternIPKeepsExistingValue(t *testing.T) {
 	path := writeTestINI(t)
 	if _, _, err := syncExternIPIni(path, "203.0.113.7"); err != nil {

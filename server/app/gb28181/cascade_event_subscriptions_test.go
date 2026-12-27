@@ -18,7 +18,7 @@ import (
 func TestCascadeSubscriptionEventDispatchAndScope(t *testing.T) {
 	db, platform, store := cascadeAlarmFixture(t, "2022")
 	manager := newCascadeEventSubscriptions(store, nil, time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	platform.PublishPlatform = false
 	allowed, err := manager.targetAllowed(context.Background(), platform, cascadeEventAlarm, platform.LocalDeviceID)
 	require.NoError(t, err)
@@ -56,7 +56,7 @@ func TestCascadeSubscriptionEventDispatchAndScope(t *testing.T) {
 func TestCascadeAlarmPresenceRefreshDispatchesByDialog(t *testing.T) {
 	_, platform, store := cascadeAlarmFixture(t, "2022")
 	manager := newCascadeEventSubscriptions(store, nil, time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, platform, platform.LocalDeviceID)
 	req.RemoveHeader("Event")
 	req.AppendHeader(sip.NewHeader("Event", "presence"))
@@ -102,7 +102,7 @@ func TestCascadeSubscriptionQueryRequiresMatchingEventPackage(t *testing.T) {
 func TestCascadeEventRefreshRequiresSameEventPackageAndUpdatesSN(t *testing.T) {
 	_, platform, store := cascadeAlarmFixture(t, "2022")
 	manager := newCascadeEventSubscriptions(store, nil, time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, platform, platform.LocalDeviceID)
 	req.RemoveHeader("Event")
 	req.AppendHeader(sip.NewHeader("Event", "PTZPosition"))
@@ -192,7 +192,7 @@ func TestCascadeEventBroadcastsOnlyToActiveAuthorizedDialog(t *testing.T) {
 	require.NoError(t, db.Table("gb_cascade_channel_projection").Where("platform_id = ?", platform.ID).Update("ptz_allowed", true).Error)
 	transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	manager := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	client, err := manager.clients.NewClient(platform)
 	require.NoError(t, err)
 	transactions := client.(*cascadePlatformClient).transactions
@@ -230,7 +230,7 @@ func TestCascadeEventSubscriptionLifecycle(t *testing.T) {
 			require.NoError(t, db.Table("gb_cascade_channel_projection").Where("platform_id = ?", platform.ID).Update("ptz_allowed", true).Error)
 			transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 			manager := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-			defer manager.Shutdown(context.Background())
+			defer func() { _ = manager.Shutdown(context.Background()) }()
 			cmd := manscdp.CmdPTZPosition
 			if event == "presence" {
 				cmd = manscdp.CmdAlarm
@@ -307,7 +307,7 @@ func TestCascadeEventSubscriptionReloadTerminatesUnpublishedTarget(t *testing.T)
 			require.NoError(t, db.Table("gb_cascade_channel_projection").Where("platform_id = ?", platform.ID).Update("ptz_allowed", true).Error)
 			transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 			manager := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-			defer manager.Shutdown(context.Background())
+			defer func() { _ = manager.Shutdown(context.Background()) }()
 			query := manscdp.CmdAlarm
 			if event == "PTZPosition" {
 				query = manscdp.CmdPTZPosition
@@ -344,7 +344,7 @@ func TestCascadeEventBroadcastReportsSIPFailureAndRetiresLostDialog(t *testing.T
 			require.NoError(t, db.Table("gb_cascade_channel_projection").Where("platform_id = ?", platform.ID).Update("ptz_allowed", true).Error)
 			transport := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: status}
 			manager := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-			defer manager.Shutdown(context.Background())
+			defer func() { _ = manager.Shutdown(context.Background()) }()
 			client, err := manager.clients.NewClient(platform)
 			require.NoError(t, err)
 			from := sip.FromHeader{Address: sip.Uri{Scheme: "sip", User: platform.LocalDeviceID, Host: platform.LocalDomain}, Params: sip.NewParams()}
@@ -375,7 +375,7 @@ func TestCascadeEventBroadcastReportsSIPFailureAndRetiresLostDialog(t *testing.T
 func TestCascadeEventHiddenChannelCannotEscalateToPublishedDevice(t *testing.T) {
 	_, platform, store := cascadeAlarmFixture(t, "2022")
 	manager := newCascadeEventSubscriptions(store, nil, time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	for _, kind := range []cascadeEventSubscriptionKind{cascadeEventPTZ, cascadeEventAlarm} {
 		_, _, allowed, err := manager.resolveSource(context.Background(), platform, kind, "source-only-device", "unpublished-channel")
 		require.NoError(t, err)
@@ -387,7 +387,7 @@ func TestCascadeEventInitialStatusRetriesBoundedly(t *testing.T) {
 	_, platform, store := cascadeAlarmFixture(t, "2022")
 	transport := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 500}
 	manager := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), 5*time.Millisecond)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, platform, platform.LocalDeviceID)
 	req.RemoveHeader("Event")
 	req.AppendHeader(sip.NewHeader("Event", "Alarm"))

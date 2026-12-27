@@ -142,7 +142,8 @@ func TestNATContactKeepsURIAndUsesTrustedResponseRoute(t *testing.T) {
 				}}
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
-				if kind == "live" {
+				switch kind {
+				case "live":
 					s := validInviteOutcomeSession()
 					s.Dest = "192.0.2.20:47081"
 					s.Transport = "UDP"
@@ -150,11 +151,11 @@ func TestNATContactKeepsURIAndUsesTrustedResponseRoute(t *testing.T) {
 					_, err = u.InviteTracked(ctx, m, s, "v=0\r\n")
 					require.NoError(t, err)
 					require.NoError(t, u.Bye(ctx, m, s.StreamID))
-				} else if kind == "talk" {
+				case "talk":
 					meta, e := u.InviteTalk(ctx, TalkInviteRequest{DeviceID: testDeviceID, ChannelID: testDeviceID, Destination: "192.0.2.20:47081", Transport: "UDP", SSRC: "0100000001", SDP: "v=0\r\n"})
 					require.NoError(t, e)
 					require.NoError(t, u.ByeTalk(ctx, meta.CallID))
-				} else {
+				default:
 					meta, e := u.InvitePlayback(ctx, PlaybackInviteRequest{DeviceID: testDeviceID, ChannelID: testDeviceID, Destination: "192.0.2.20:47081", Transport: "UDP", SSRC: "1000000001", SDP: "v=0\r\ns=Playback\r\n"})
 					require.NoError(t, e)
 					_, e = u.SendPlaybackInfo(ctx, meta.CallID, PlaybackInfoRequest{Action: PlaybackInfoPause})

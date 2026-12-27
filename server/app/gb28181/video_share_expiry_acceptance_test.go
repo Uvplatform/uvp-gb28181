@@ -62,7 +62,8 @@ func TestVideoShareExpiryRuntimeRecoversMissedAuditAcrossReloads(t *testing.T) {
 		service := newService()
 		issued, err := service.SetEnabled(context.Background(), channel.ID, 7, true, 0)
 		require.NoError(t, err)
-		require.Equal(t, 5*time.Minute, issued.ExpiresAt.Sub(time.Now()))
+		require.NotNil(t, issued.ExpiresAt)
+		require.Equal(t, 5*time.Minute, time.Until(*issued.ExpiresAt))
 		readShare := func() gbmodels.GbChannelVideoShare {
 			var share gbmodels.GbChannelVideoShare
 			require.NoError(t, db.Where("channel_pk = ?", channel.ID).Take(&share).Error)

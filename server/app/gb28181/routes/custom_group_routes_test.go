@@ -1,11 +1,11 @@
 package routes
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -14,7 +14,7 @@ func TestCustomGroupPermissionMigrations(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 	for _, name := range []string{"2026-08-02-custom-group-permissions.sql", "2026-08-02-custom-group-permissions-postgresql.sql", "2026-08-02-custom-group-permissions-sqlserver.sql"} {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		for _, token := range []string{"gb28181:device-group:manage", "sys_api", "sys_menu_api", "sys_casbin_rule", "not exists", "/api/gb28181/device-mgmt/custom-groups"} {
@@ -32,7 +32,7 @@ func TestCustomGroupPermissionsIncludedInFreshSchemas(t *testing.T) {
 		"resource/database/postgresql_converted.sql",
 		"resource/database/sqlserver_converted.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, path))
+		body, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		for _, token := range []string{

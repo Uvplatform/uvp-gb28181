@@ -155,7 +155,8 @@ func TestCatalogAndNotifyDoNotReopenNaturallyExpiredShare(t *testing.T) {
 		require.Equal(t, share, after, "%s must preserve expiry, generation, revision and all lifecycle fields", action)
 		status, err := service.Status(context.Background(), share.ChannelPK, creator)
 		require.NoError(t, err)
-		require.False(t, status.Enabled)
+		require.True(t, status.Enabled, "自然过期保留分享配置")
+		require.Empty(t, status.PublicID, "过期链接不应再暴露访问入口")
 		require.True(t, status.Expired)
 		require.False(t, status.Pending)
 	}

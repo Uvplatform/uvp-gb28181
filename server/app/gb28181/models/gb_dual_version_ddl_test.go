@@ -1,12 +1,12 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +30,7 @@ func TestDualVersionMigrationContractsAreIdempotent(t *testing.T) {
 	for _, migration := range migrations {
 		migration := migration
 		t.Run(migration.name, func(t *testing.T) {
-			sql, err := os.ReadFile(filepath.Join(root, migration.path))
+			sql, err := testsql.ReadFile(filepath.Join(root, migration.path))
 			require.NoError(t, err)
 			text := strings.ToLower(string(sql))
 			for _, column := range columns {
@@ -71,7 +71,7 @@ func TestDualVersionMigrationContractsAreIdempotent(t *testing.T) {
 				break
 			}
 		}
-		sql, err := os.ReadFile(filepath.Join(root, path))
+		sql, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err)
 		require.Contains(t, normalizeAlarmDDL(string(sql)), expected)
 	}
@@ -116,7 +116,7 @@ func TestDualVersionMigrationContractsAreIdempotent(t *testing.T) {
 				break
 			}
 		}
-		sql, err := os.ReadFile(filepath.Join(root, path))
+		sql, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err)
 		require.Contains(t, strings.ToLower(string(sql)), expected)
 	}
@@ -134,7 +134,7 @@ func TestDualVersionFullSchemasContainNewTablesAndColumns(t *testing.T) {
 	for path, tokens := range paths {
 		tokens := tokens
 		t.Run(path, func(t *testing.T) {
-			sql, err := os.ReadFile(filepath.Join(root, path))
+			sql, err := testsql.ReadFile(filepath.Join(root, path))
 			require.NoError(t, err)
 			text := strings.ToLower(string(sql))
 			for _, token := range tokens {
@@ -154,7 +154,7 @@ func TestDualVersionFullSchemasCreateDeviceBaseline(t *testing.T) {
 	for _, path := range paths {
 		path := path
 		t.Run(path, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, path))
+			body, err := testsql.ReadFile(filepath.Join(root, path))
 			require.NoError(t, err)
 			text := normalizeAlarmDDL(string(body))
 			deviceTable := ddlTableSection(text, "gb_device")
@@ -180,7 +180,7 @@ func TestOpenAPIFullSchemasPreserveFreshInstallConstraints(t *testing.T) {
 	for _, path := range paths {
 		path := path
 		t.Run(path, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, path))
+			body, err := testsql.ReadFile(filepath.Join(root, path))
 			require.NoError(t, err)
 			text := normalizeAlarmDDL(string(body))
 			deviceTable := ddlTableSection(text, "gb_device")
@@ -195,11 +195,13 @@ func TestOpenAPIFullSchemasPreserveFreshInstallConstraints(t *testing.T) {
 			}
 			for _, constraint := range []string{
 				"ck_device_intent_rtp_size",
-				"rtp_steps_json is null or octet_length(rtp_steps_json) between 1 and 32768",
+
 				"ck_device_intent_sip_size",
-				"sip_steps_json is null or octet_length(sip_steps_json) between 1 and 32768",
 			} {
 				require.Contains(t, intentTable, constraint, "fresh operation-intent schema must enforce "+constraint)
+			}
+			for _, column := range []string{"rtp_steps_json", "sip_steps_json"} {
+				require.Regexp(t, column+` is null\)* or \(*(?:octet_)?length\(`+column+`\) between 1 and 32768`, intentTable)
 			}
 		})
 	}
@@ -216,7 +218,7 @@ func TestDualVersionCruiseTrackOperationLinkIsInBaselines(t *testing.T) {
 	for _, path := range paths {
 		path := path
 		t.Run(path, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, path))
+			body, err := testsql.ReadFile(filepath.Join(root, path))
 			require.NoError(t, err)
 			cruiseTable := ddlTableSection(normalizeAlarmDDL(string(body)), "gb_ptz_cruise_track")
 			require.Contains(t, cruiseTable, "last_operation_id")
@@ -234,11 +236,11 @@ func TestDualVersionFullSchemasIsolateControlStatePerDevice(t *testing.T) {
 	}
 	for path, uniqueKey := range paths {
 		t.Run(path, func(t *testing.T) {
-			sql, err := os.ReadFile(filepath.Join(root, path))
+			sql, err := testsql.ReadFile(filepath.Join(root, path))
 			require.NoError(t, err)
-			text := strings.ToLower(string(sql))
+			text := strings.NewReplacer(" ", "", "`", "", "[", "", "]", "", `"`, "").Replace(strings.ToLower(string(sql)))
 			require.Contains(t, text, "source_operation_seq")
-			require.Contains(t, text, uniqueKey)
+			require.Contains(t, text, strings.NewReplacer(" ", "", "`", "", "[", "", "]", "").Replace(uniqueKey))
 		})
 	}
 }
@@ -253,7 +255,7 @@ func TestDualVersionFullSchemasKeepPTZStateDeviceIdentityAndTargetIndex(t *testi
 	}
 	for path, stateColumns := range paths {
 		t.Run(path, func(t *testing.T) {
-			sql, err := os.ReadFile(filepath.Join(root, path))
+			sql, err := testsql.ReadFile(filepath.Join(root, path))
 			require.NoError(t, err)
 			text := normalizeAlarmDDL(string(sql))
 			require.Contains(t, ddlTableSection(text, "gb_ptz_state"), stateColumns)

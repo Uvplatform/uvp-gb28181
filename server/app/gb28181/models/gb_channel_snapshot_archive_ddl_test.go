@@ -72,10 +72,9 @@ func TestSnapshotArchiveIsRegisteredInEveryDialectSnapshot(t *testing.T) {
 				"'role_1', '"+snapshotArchiveAPIPathLiteral+"', 'get'",
 				"%s 缺少管理员角色对批量下载接口的 casbin 授权", snapshot)
 
-			// 挂载：与读图/列表同属「设备图像抓拍会话」按钮（140450）。
-			// ⛔ 挂到别的菜单会让「有图像库权限、没有某页权限」的角色下载按钮恒 403。
-			require.Containsf(t, text, "(140450, 686)",
-				"%s 未把批量下载接口挂到 140450（设备图像抓拍会话）", snapshot)
+			require.Contains(t, text, "gb28181:snapshot:download")
+			require.Containsf(t, text, "(140620, 686)",
+				"%s 未把接口挂到图像库的批量下载权限", snapshot)
 		})
 	}
 }

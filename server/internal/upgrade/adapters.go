@@ -74,7 +74,7 @@ type RegisteredLayout struct {
 }
 
 func (l *RegisteredLayout) validate() error {
-	if l == nil || filepath.IsAbs(l.Root) == false || strings.TrimSpace(l.Root) == "" {
+	if l == nil || !filepath.IsAbs(l.Root) || strings.TrimSpace(l.Root) == "" {
 		return errors.New("registered deployment root must be absolute")
 	}
 	if l.Current == "" {
@@ -165,58 +165,68 @@ func (a *StandaloneAdapter) PreparePackage(_ context.Context, record TaskRecord)
 }
 
 func (a *StandaloneAdapter) Backup(ctx context.Context, record TaskRecord) error {
-	if err := a.Layout.validate(); err != nil {
+	return backupStandalone(ctx, record, a.Layout, a.ExternalBackup, a.BackupRunner, nil)
+}
+
+func backupStandalone(ctx context.Context, record TaskRecord, layout RegisteredLayout, external *ExternalBackupRegistration, runner ExternalBackupRunner, program func(string, *backupMeter) error) (err error) {
+	if err = layout.validate(); err != nil {
 		return err
 	}
-	sqliteDatabase, err := registeredSQLiteDatabase(a.Layout, record)
+	database, err := registeredSQLiteDatabase(layout, record)
 	if err != nil {
 		return err
 	}
-	backupRoot := filepath.Join(a.Layout.State, "backups", record.TaskID)
-	if err := prepareBackupRoot(backupRoot, record); err != nil {
+	root := filepath.Join(layout.State, "backups", record.TaskID)
+	if err = prepareBackupRoot(root, record); err != nil {
 		return err
 	}
-	if err := prepareExternalBackup(ctx, a.Layout.State, record, a.ExternalBackup, a.BackupRunner); err != nil {
-		return err
-	}
-	if complete, err := validateBackupComplete(backupRoot, sqliteDatabase); err != nil {
-		return err
+	if complete, checkErr := validateBackupComplete(root, database); checkErr != nil {
+		return checkErr
 	} else if complete {
-		return validatePreparedExternalBackup(a.Layout.State, record, a.ExternalBackup)
+		// On recovery, do not export a different recovery point or overwrite
+		// the measurements of the original successful backup.
+		return validatePreparedExternalBackup(layout.State, record, external)
 	}
-	for _, name := range []string{"config", "data"} {
-		source := filepath.Join(a.Layout.Root, name)
-		if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
+	meter := startBackupMeter(ctx, record)
+	defer func() { meter.finish(err) }()
+	if external != nil {
+		meter.report.Method = "dump"
+		meter.report.Dialect = NormalizeDatabaseDialect(external.Dialect)
+		meter.stage("database")
+		if err = prepareExternalBackup(ctx, layout.State, record, external, runner); err != nil {
 			return err
 		}
-		if name == "data" {
-			excluded, err := sqliteSidecarExclusions(source, sqliteDatabase)
-			if err != nil {
-				return err
-			}
-			excluded["zlm-recordings"] = struct{}{}
-			if err := copyTreeExcept(source, filepath.Join(backupRoot, name), excluded); err != nil {
-				return fmt.Errorf("backup %s: %w", name, err)
-			}
-			continue
-		}
-		if err := copyTree(source, filepath.Join(backupRoot, name)); err != nil {
-			return fmt.Errorf("backup %s: %w", name, err)
-		}
+		_, output, _, _ := preparedExternalBackupPaths(layout.State, record.TaskID)
+		meter.databaseDone(output)
+	}
+	meter.stage("files")
+	if _, err = standaloneBackupFiles(ctx, layout, database, root, meter); err != nil {
+		return err
 	}
 	integrity := ""
-	if sqliteDatabase != "" {
-		if err := SQLiteSnapshot(ctx, sqliteDatabase, filepath.Join(backupRoot, "database.sqlite")); err != nil {
+	if database != "" {
+		meter.stage("database")
+		target := filepath.Join(root, "database.sqlite")
+		if err = writeSQLiteSnapshot(ctx, database, target, meter.sqliteProgress); err != nil {
 			return fmt.Errorf("backup sqlite database: %w", err)
 		}
-		// The scan reads the whole snapshot back. It is deferred to
-		// VerifyPendingBackupSnapshots so the upgrade stop window does not wait
-		// for it; a restore verifies the file before it replaces anything.
+		meter.databaseDone(target)
+		// Verify after service recovery, and again before a restore may swap
+		// the live database. Do not rescan gigabytes during the stop window.
 		integrity = backupIntegrityPending
 	}
-	return writeBackupCompleteState(backupRoot, integrity)
+	if program != nil {
+		meter.stage("program")
+		meter.beginFiles("program")
+		if err = program(root, meter); err != nil {
+			return err
+		}
+		meter.endFiles()
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	return writeBackupCompleteState(root, integrity)
 }
 
 func validateSQLiteBackupSource(layout RegisteredLayout, record TaskRecord) error {
@@ -313,6 +323,9 @@ func validateExternalBackupPlan(state string, record TaskRecord, registration *E
 	if err := validateExternalBackupRegistration(registration); err != nil {
 		return err
 	}
+	if registration.Dialect == "sqlserver" {
+		return errors.New("SQL Server 不支持自动备份，请安排人工维护升级")
+	}
 	_, output, _, err := preparedExternalBackupPaths(state, record.TaskID)
 	if err != nil {
 		return err
@@ -327,8 +340,6 @@ func validateExternalBackupPlan(state string, record TaskRecord, registration *E
 		command = "mysqldump"
 	case "postgres", "postgresql":
 		command = "pg_dump"
-	case "sqlserver":
-		return errors.New("automatic SQL Server backup is unsupported because its target file cannot be size-enforced")
 	default:
 		return fmt.Errorf("unsupported external database dialect %q", spec.Dialect)
 	}
@@ -337,7 +348,7 @@ func validateExternalBackupPlan(state string, record TaskRecord, registration *E
 	// is absent.
 	if runner == nil {
 		if _, err := exec.LookPath(command); err != nil {
-			return fmt.Errorf("external database backup tool %q is unavailable: %w", command, err)
+			return fmt.Errorf("升级助手无法运行外置数据库备份工具 %s，请检查安装和 PATH 后重启助手: %w", command, err)
 		}
 	}
 	return nil
@@ -411,7 +422,7 @@ func sha256File(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return "", err
@@ -449,8 +460,8 @@ func (a *StandaloneAdapter) Migrate(ctx context.Context, record TaskRecord) erro
 	if err := os.MkdirAll(migrationRoot, 0700); err != nil {
 		return fmt.Errorf("create standalone migration staging: %w", err)
 	}
-	defer os.RemoveAll(migrationRoot)
-	if err := extractPackage(record.StagingPath, migrationRoot); err != nil {
+	defer func() { _ = os.RemoveAll(migrationRoot) }()
+	if err := extractMigrationPackage(record.StagingPath, migrationRoot); err != nil {
 		return fmt.Errorf("extract standalone migration package: %w", err)
 	}
 	packageRoot, err := extractedPackageRoot(migrationRoot)
@@ -601,11 +612,8 @@ func (a *StandaloneAdapter) activate(record TaskRecord, prepare func(string) err
 	if err := syncDirectory(a.Layout.Releases); err != nil {
 		return fmt.Errorf("sync release directory: %w", err)
 	}
-	// 助手镜像先落成旁挂文件（不就地覆盖运行中的进程），切换 current 之后再重启换上。
-	// 放在翻转 current 之前：落盘失败时还没动线上指向，失败路径更干净。
-	if _, err := stageHelperImage(release, a.Layout.Root, HelperUnixImage); err != nil {
-		return err
-	}
+	// Only SyncHelper may publish an installable sidecar after validation
+	// and commit. A failed candidate must not survive a rollback as .new.
 	if prepare == nil {
 		if err := a.installControl(release, record); err != nil {
 			return err
@@ -768,6 +776,49 @@ func (a *StandaloneAdapter) switchCurrent(record TaskRecord) error {
 	return nil
 }
 
+// CheckRollbackTarget runs before an operator retry, while the service may
+// already have been restored outside the helper. Do not stop an unrelated build.
+func (a *StandaloneAdapter) CheckRollbackTarget(record TaskRecord) error {
+	return a.checkRollbackRelease(record, "")
+}
+
+func (a *SystemdAdapter) CheckRollbackTarget(record TaskRecord) error {
+	return a.checkRollbackRelease(record, systemdBackendRelativePath)
+}
+
+func (a StandaloneAdapter) checkRollbackRelease(record TaskRecord, subdir string) error {
+	if !record.PreviousTargetCaptured {
+		return errors.New("previous release was not captured")
+	}
+	expected, err := expectedRollbackIdentity(record)
+	if err != nil {
+		return err
+	}
+	active, err := a.CurrentTarget()
+	if err != nil {
+		return err
+	}
+	candidate := filepath.Join(a.Layout.Releases, record.TaskID)
+	if active != record.PreviousTarget && active != candidate {
+		return errors.New("active release no longer belongs to this recovery")
+	}
+	previous := record.PreviousTarget
+	if previous == "" {
+		previous = a.Layout.Root
+	} else if !isWithin(a.Layout.Releases, previous) {
+		return errors.New("previous release is outside the registered installation")
+	}
+	if err := checkRecoveryIdentity(filepath.Join(previous, subdir), expected.Version, expected.BuildID); err != nil {
+		return fmt.Errorf("previous release: %w", err)
+	}
+	if active == candidate {
+		if err := checkRecoveryIdentity(filepath.Join(active, subdir), record.Version, record.BuildID); err != nil {
+			return fmt.Errorf("candidate release: %w", err)
+		}
+	}
+	return nil
+}
+
 func (a *StandaloneAdapter) Rollback(ctx context.Context, record TaskRecord) error {
 	if err := a.Layout.validate(); err != nil {
 		return err
@@ -813,7 +864,7 @@ const systemdBackendRelativePath = "backend"
 const systemdBackendBinary = "uvp-gb28181"
 
 func (a *SystemdAdapter) Migrate(ctx context.Context, record TaskRecord) error {
-	if err := a.StandaloneAdapter.Layout.validate(); err != nil {
+	if err := a.Layout.validate(); err != nil {
 		return err
 	}
 	if err := validateSystemdUnit(a.Unit); err != nil {
@@ -825,8 +876,8 @@ func (a *SystemdAdapter) Migrate(ctx context.Context, record TaskRecord) error {
 	if record.TaskID == "" {
 		return errors.New("systemd migration task ID is required")
 	}
-	migrationRoot := filepath.Join(a.StandaloneAdapter.Layout.State, "migration-staging", record.TaskID)
-	if !isWithin(a.StandaloneAdapter.Layout.State, migrationRoot) {
+	migrationRoot := filepath.Join(a.Layout.State, "migration-staging", record.TaskID)
+	if !isWithin(a.Layout.State, migrationRoot) {
 		return errors.New("systemd migration staging path escapes updater state")
 	}
 	if err := os.RemoveAll(migrationRoot); err != nil {
@@ -835,8 +886,8 @@ func (a *SystemdAdapter) Migrate(ctx context.Context, record TaskRecord) error {
 	if err := os.MkdirAll(migrationRoot, 0700); err != nil {
 		return fmt.Errorf("create systemd migration staging: %w", err)
 	}
-	defer os.RemoveAll(migrationRoot)
-	if err := extractPackage(record.StagingPath, migrationRoot); err != nil {
+	defer func() { _ = os.RemoveAll(migrationRoot) }()
+	if err := extractMigrationPackage(record.StagingPath, migrationRoot); err != nil {
 		return fmt.Errorf("extract systemd migration package: %w", err)
 	}
 	packageRoot, err := extractedPackageRoot(migrationRoot)
@@ -873,14 +924,14 @@ func (a *SystemdAdapter) Activate(_ context.Context, record TaskRecord) error {
 	if err := validateSystemdUnit(a.Unit); err != nil {
 		return err
 	}
-	return a.StandaloneAdapter.activate(record, a.prepareRelease)
+	return a.activate(record, a.prepareRelease)
 }
 
 // prepareRelease restores the fixed persistent directories that the bare
 // systemd deployment keeps outside immutable release directories. It runs
 // before current is switched, so a candidate never observes a partial layout.
 func (a *SystemdAdapter) prepareRelease(release string) error {
-	if err := a.StandaloneAdapter.Layout.validate(); err != nil {
+	if err := a.Layout.validate(); err != nil {
 		return err
 	}
 	backendRoot := filepath.Join(release, systemdBackendRelativePath)
@@ -899,12 +950,12 @@ func (a *SystemdAdapter) prepareRelease(release string) error {
 		destination string
 		required    bool
 	}{
-		{source: filepath.Join(a.StandaloneAdapter.Layout.Root, "config"), destination: filepath.Join(backendRoot, "config"), required: true},
-		{source: filepath.Join(a.StandaloneAdapter.Layout.Root, "data", "logs"), destination: filepath.Join(backendRoot, "resource", "logs")},
-		{source: filepath.Join(a.StandaloneAdapter.Layout.Root, "data", "uploads"), destination: filepath.Join(backendRoot, "resource", "public", "uploads")},
+		{source: filepath.Join(a.Layout.Root, "config"), destination: filepath.Join(backendRoot, "config"), required: true},
+		{source: filepath.Join(a.Layout.Root, "data", "logs"), destination: filepath.Join(backendRoot, "resource", "logs")},
+		{source: filepath.Join(a.Layout.Root, "data", "uploads"), destination: filepath.Join(backendRoot, "resource", "public", "uploads")},
 	}
 	for _, path := range persistentPaths {
-		if !isWithin(a.StandaloneAdapter.Layout.Root, path.source) || !isWithin(backendRoot, path.destination) {
+		if !isWithin(a.Layout.Root, path.source) || !isWithin(backendRoot, path.destination) {
 			return errors.New("systemd persistent path escapes registered layout")
 		}
 		if path.required {
@@ -953,7 +1004,7 @@ func makeTreeWorldReadable(root string) error {
 }
 
 func (a *SystemdAdapter) Stop(ctx context.Context, _ TaskRecord) error {
-	if err := a.StandaloneAdapter.Layout.validate(); err != nil {
+	if err := a.Layout.validate(); err != nil {
 		return err
 	}
 	if err := validateSystemdUnit(a.Unit); err != nil {
@@ -963,7 +1014,7 @@ func (a *SystemdAdapter) Stop(ctx context.Context, _ TaskRecord) error {
 }
 
 func (a *SystemdAdapter) Validate(ctx context.Context, record TaskRecord) error {
-	if err := a.StandaloneAdapter.Layout.validate(); err != nil {
+	if err := a.Layout.validate(); err != nil {
 		return err
 	}
 	if err := validateSystemdUnit(a.Unit); err != nil {
@@ -975,14 +1026,14 @@ func (a *SystemdAdapter) Validate(ctx context.Context, record TaskRecord) error 
 	if err := a.systemdRunner().Run(ctx, "systemctl", "is-active", "--quiet", a.Unit); err != nil {
 		return err
 	}
-	if err := validateReleaseIdentityAt(a.StandaloneAdapter.Layout, record, filepath.Join(systemdBackendRelativePath, "version.json")); err != nil {
+	if err := validateReleaseIdentityAt(a.Layout, record, filepath.Join(systemdBackendRelativePath, "version.json")); err != nil {
 		return err
 	}
-	return validateRuntimeIdentity(ctx, a.StandaloneAdapter.Layout, record, a.StandaloneAdapter.Probe)
+	return validateRuntimeIdentity(ctx, a.Layout, record, a.Probe)
 }
 
 func (a *SystemdAdapter) Rollback(ctx context.Context, record TaskRecord) error {
-	if err := a.StandaloneAdapter.Layout.validate(); err != nil {
+	if err := a.Layout.validate(); err != nil {
 		return err
 	}
 	if err := validateSystemdUnit(a.Unit); err != nil {
@@ -991,10 +1042,10 @@ func (a *SystemdAdapter) Rollback(ctx context.Context, record TaskRecord) error 
 	if err := a.systemdRunner().Run(ctx, "systemctl", "stop", a.Unit); err != nil {
 		return err
 	}
-	if err := restoreRollbackDatabase(ctx, a.StandaloneAdapter.Layout, record); err != nil {
+	if err := restoreRollbackDatabase(ctx, a.Layout, record); err != nil {
 		return err
 	}
-	if err := a.StandaloneAdapter.switchCurrent(record); err != nil {
+	if err := a.switchCurrent(record); err != nil {
 		return err
 	}
 	if err := a.systemdRunner().Run(ctx, "systemctl", "start", a.Unit); err != nil {
@@ -1003,7 +1054,7 @@ func (a *SystemdAdapter) Rollback(ctx context.Context, record TaskRecord) error 
 	if err := a.systemdRunner().Run(ctx, "systemctl", "is-active", "--quiet", a.Unit); err != nil {
 		return err
 	}
-	return validateRollbackRuntime(ctx, a.StandaloneAdapter.Layout, record, a.StandaloneAdapter.Probe)
+	return validateRollbackRuntime(ctx, a.Layout, record, a.Probe)
 }
 
 type ComposeAdapter struct {
@@ -1055,7 +1106,7 @@ func ReadRegistration(path string) (Registration, error) {
 	if err != nil {
 		return Registration{}, fmt.Errorf("open trusted updater registration: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return Registration{}, fmt.Errorf("stat opened updater registration: %w", err)
@@ -1506,21 +1557,6 @@ func validateBackupComplete(root, sqliteDatabase string) (bool, error) {
 	return true, nil
 }
 
-func sqliteSidecarExclusions(dataRoot, database string) (map[string]struct{}, error) {
-	excluded := map[string]struct{}{}
-	if database == "" || !isWithin(dataRoot, database) {
-		return excluded, nil
-	}
-	rel, err := filepath.Rel(dataRoot, database)
-	if err != nil {
-		return nil, err
-	}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		excluded[rel+suffix] = struct{}{}
-	}
-	return excluded, nil
-}
-
 // PreparePackage extracts the already verified package into updater-owned
 // state, imports its images and records completion before the service is
 // stopped. A completed stage is immutable from the workflow's point of view:
@@ -1874,14 +1910,26 @@ func extractedPackageRoot(directory string) (string, error) {
 }
 
 func extractPackage(path, destination string) error {
-	if filepath.IsAbs(destination) == false || strings.TrimSpace(destination) == "" {
+	return unpackRelease(path, destination, true)
+}
+
+// Both migration adapters recreate this directory on every attempt and
+// remove it as soon as the migration process exits. Its files never become
+// the active release. Avoid a per-file disk flush and recursive sync here.
+// Durable backups, task state and final release activation are unchanged.
+func extractMigrationPackage(path, destination string) error {
+	return unpackRelease(path, destination, false)
+}
+
+func unpackRelease(path, destination string, durable bool) error {
+	if !filepath.IsAbs(destination) || strings.TrimSpace(destination) == "" {
 		return errors.New("package destination must be absolute")
 	}
 	archive, err := openPackageArchive(path)
 	if err != nil {
 		return err
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	seen := make(map[string]struct{})
 	entries := 0
 	var expanded int64
@@ -1890,6 +1938,9 @@ func extractPackage(path, destination string) error {
 		if errors.Is(err, io.EOF) {
 			if closeErr := archive.Close(); closeErr != nil {
 				return fmt.Errorf("verify package archive: %w", closeErr)
+			}
+			if !durable {
+				return nil
 			}
 			if err := syncTree(destination); err != nil {
 				return fmt.Errorf("sync extracted package: %w", err)
@@ -1932,7 +1983,7 @@ func extractPackage(path, destination string) error {
 		if entry.Exec {
 			mode = 0700
 		}
-		if err := copyFileFromReader(entry.Body, path, entry.Size, mode); err != nil {
+		if err := copyFileFromReader(entry.Body, path, entry.Size, mode, durable); err != nil {
 			return err
 		}
 	}
@@ -1956,45 +2007,12 @@ func isWithin(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
-func copyTree(source, destination string) error {
-	return copyTreeExcept(source, destination, nil)
-}
-
-func copyTreeExcept(source, destination string, excluded map[string]struct{}) error {
-	if err := filepath.Walk(source, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-		if _, skip := excluded[rel]; skip {
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		target := filepath.Join(destination, rel)
-		if info.IsDir() {
-			return os.MkdirAll(target, 0700)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("unsupported backup entry %q", rel)
-		}
-		return copyFile(path, target, 0600)
-	}); err != nil {
-		return err
-	}
-	return syncTree(destination)
-}
-
 func copyFile(source, destination string, mode os.FileMode) error {
 	in, err := os.Open(source)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
 		return err
 	}
@@ -2014,7 +2032,7 @@ func copyFile(source, destination string, mode os.FileMode) error {
 	return out.Close()
 }
 
-func copyFileFromReader(reader io.Reader, destination string, size int64, mode os.FileMode) error {
+func copyFileFromReader(reader io.Reader, destination string, size int64, mode os.FileMode, durable bool) error {
 	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
 		return err
 	}
@@ -2031,6 +2049,9 @@ func copyFileFromReader(reader io.Reader, destination string, size int64, mode o
 		_ = out.Close()
 		return errors.New("package entry is truncated")
 	}
+	if !durable {
+		return out.Close()
+	}
 	if err := out.Sync(); err != nil {
 		_ = out.Close()
 		return err
@@ -2046,7 +2067,7 @@ func replaceFileAtomically(source, destination string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	info, err := in.Stat()
 	if err != nil {
 		return err

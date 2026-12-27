@@ -34,7 +34,7 @@ function readComponent(name: string) {
 }
 
 describe("播放控制台 PTZ 控件", () => {
-  it("标准操作按钮使用 Arco Button，并声明 button 语义和 mini 尺寸", () => {
+  it("标准操作按钮使用 Arco Button，并声明 button 语义和 small 尺寸", () => {
     const nativeButtons = CONTROL_COMPONENTS.flatMap(name => [...readComponent(name).matchAll(/<button\b/g)].map(() => name));
     expect(nativeButtons).toEqual([]);
 
@@ -42,7 +42,7 @@ describe("播放控制台 PTZ 控件", () => {
       const source = readComponent(name);
       if (source.includes("<a-button")) {
         expect(source).toContain('html-type="button"');
-        expect(source).toContain('size="mini"');
+        expect(source).toContain('size="small"');
       }
     }
   });

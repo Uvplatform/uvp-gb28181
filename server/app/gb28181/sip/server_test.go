@@ -47,7 +47,7 @@ func TestServerClosesBannedTCPConnectionBeforeReading(t *testing.T) {
 		client, err = net.DialTimeout("tcp4", addr, 100*time.Millisecond)
 		return err == nil
 	}, time.Second, 20*time.Millisecond)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	require.NoError(t, client.SetReadDeadline(time.Now().Add(time.Second)))
 	_, err = client.Read(make([]byte, 1))
 	require.ErrorIs(t, err, io.EOF)

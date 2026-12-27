@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/devicecapture"
+	"uvplatform.com/uvp-gb28181/app/global/app"
 )
 
 // 批量下载的上限。⛔ 三个都是**必要的刹车**而不是保守估计：
@@ -136,7 +138,7 @@ func (dc *DeviceMgmtController) ArchiveSnapshots(c *gin.Context) {
 	zw := zip.NewWriter(c.Writer)
 	written, failed := 0, 0
 	for i := range entries {
-		if !appendSnapshotZipEntry(zw, entries[i]) {
+		if !appendSnapshotZipEntry(c.Request.Context(), zw, entries[i]) {
 			failed++
 			continue
 		}
@@ -144,13 +146,13 @@ func (dc *DeviceMgmtController) ArchiveSnapshots(c *gin.Context) {
 	}
 	if err := zw.Close(); err != nil {
 		// 客户端中途关掉下载（点了取消）也会走到这里，不算服务故障。
-		zap.S().Infow("抓拍图 zip 收尾失败（可能是客户端提前断开）",
-			zap.Int("written", written), zap.Error(err))
+		app.Log(c.Request.Context()).Info("抓拍图 zip 收尾失败（可能是客户端提前断开）",
+			zap.String("event", "gb28181.snapshot.archive_close_failed"), zap.Int("written", written), zap.Error(err))
 		return
 	}
 	if failed > 0 || skipped > 0 {
-		zap.S().Warnw("图像库打包下载跳过了部分文件",
-			zap.Int("requested", len(ids)), zap.Int("written", written),
+		app.Log(c.Request.Context()).Warn("图像库打包下载跳过了部分文件",
+			zap.String("event", "gb28181.snapshot.archive_partial"), zap.Int("requested", len(ids)), zap.Int("written", written),
 			zap.Int("preflight_skipped", skipped), zap.Int("write_failed", failed))
 	}
 }
@@ -165,7 +167,7 @@ func (dc *DeviceMgmtController) collectSnapshotArchiveEntries(
 	var rows []snapshotArchiveRow
 	err := db.WithContext(c.Request.Context()).
 		Table("gb_channel_snapshot AS s").
-		Select("s.id, s.rel_path, s.captured_at, s.channel_code, " +
+		Select("s.id, s.rel_path, s.captured_at, s.channel_code, "+
 			"ch.name AS channel_name, ch.alias AS channel_alias").
 		// 通道只用于**取名字**，不参与过滤；被删的通道也照样出历史图（同列表接口口径）。
 		Joins(snapshotChannelJoin).
@@ -191,8 +193,8 @@ func (dc *DeviceMgmtController) collectSnapshotArchiveEntries(
 		// 不能直接 filepath.Join。
 		path, err := registry.FilePath(row.RelPath)
 		if err != nil {
-			zap.S().Errorw("快照相对路径非法，打包时跳过",
-				zap.Uint("id", row.ID), zap.String("rel_path", row.RelPath))
+			app.Log(c.Request.Context()).Error("快照相对路径非法，打包时跳过",
+				zap.String("event", "gb28181.snapshot.archive_path_invalid"), zap.Uint("id", row.ID), zap.String("rel_path", row.RelPath))
 			skipped++
 			continue
 		}
@@ -298,11 +300,11 @@ func parseSnapshotArchiveIDs(raw []string) []uint64 {
 // ⛔ 用 `zip.Store`（不压缩）而不是默认的 Deflate：抓拍图是 JPEG，本身已经压过了，
 // 再 Deflate 一次平均只省 1~2% 的体积，却要多花几倍 CPU —— 200 张图的打包时间
 // 从"磁盘读多久就多久"变成"CPU 算多久"，还会和视频转发抢 CPU。
-func appendSnapshotZipEntry(zw *zip.Writer, entry snapshotArchiveEntry) bool {
+func appendSnapshotZipEntry(ctx context.Context, zw *zip.Writer, entry snapshotArchiveEntry) bool {
 	file, err := os.Open(entry.absPath)
 	if err != nil {
-		zap.S().Warnw("抓拍图打包时打开文件失败，已跳过",
-			zap.Uint("id", entry.id), zap.Error(err))
+		app.Log(ctx).Warn("抓拍图打包时打开文件失败，已跳过",
+			zap.String("event", "gb28181.snapshot.archive_open_failed"), zap.Uint("id", entry.id), zap.Error(err))
 		return false
 	}
 	defer func() { _ = file.Close() }()
@@ -315,14 +317,15 @@ func appendSnapshotZipEntry(zw *zip.Writer, entry snapshotArchiveEntry) bool {
 	}
 	writer, err := zw.CreateHeader(header)
 	if err != nil {
-		zap.S().Warnw("抓拍图打包时创建 zip 条目失败", zap.Uint("id", entry.id), zap.Error(err))
+		app.Log(ctx).Warn("抓拍图打包时创建 zip 条目失败",
+			zap.String("event", "gb28181.snapshot.archive_entry_failed"), zap.Uint("id", entry.id), zap.Error(err))
 		return false
 	}
 	if _, err := io.Copy(writer, file); err != nil {
 		// 读盘 IO 错（坏道 / 文件被并发删除）时这一条已经不完整了，但 zip 流无法回退：
 		// 只能记日志，让日志里能回答"为什么少了这张"。
-		zap.S().Warnw("抓拍图打包时读取文件失败（该张在包里不完整）",
-			zap.Uint("id", entry.id), zap.Error(err))
+		app.Log(ctx).Warn("抓拍图打包时读取文件失败（该张在包里不完整）",
+			zap.String("event", "gb28181.snapshot.archive_copy_failed"), zap.Uint("id", entry.id), zap.Error(err))
 		return false
 	}
 	return true

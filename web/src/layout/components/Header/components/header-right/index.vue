@@ -2,12 +2,15 @@
   <div class="header_setting">
     <!-- SIP 引导提醒:未配置/启动失败时才显示 -->
     <SipSetupBell />
-    <div v-if="isMobile" class="header-display-actions">
-      <RecordCacheTaskCenter variant="header" />
+    <ResourceStats v-if="visibleMetrics.length" :key="account.id" :metrics="visibleMetrics" />
+    <div v-if="enabled('cache') || enabled('fullscreen') || enabled('theme')" class="header-display-actions">
+      <RecordCacheTaskCenter v-if="enabled('cache')" :variant="isMobile ? 'header' : 'tabs'" />
       <button
-        id="system-header-fullscreen"
+        v-if="enabled('fullscreen')"
+        :id="isMobile ? 'system-header-fullscreen' : 'system-tabs-fullscreen'"
         class="header-display-action"
         type="button"
+        :title="$t(`system.${fullScreen ? 'full-screen' : 'exit-full-screen'}`)"
         :aria-label="$t(`system.${fullScreen ? 'full-screen' : 'exit-full-screen'}`)"
         @click="onFullScreen"
       >
@@ -15,9 +18,11 @@
         <icon-fullscreen-exit v-else :size="18" />
       </button>
       <button
-        id="system-header-theme"
+        v-if="enabled('theme')"
+        :id="isMobile ? 'system-header-theme' : 'system-tabs-theme'"
         class="header-display-action"
         type="button"
+        :title="darkMode ? '明亮' : '暗色'"
         :aria-label="darkMode ? '明亮' : '暗色'"
         @click="toggleThemeMode"
       >
@@ -26,7 +31,7 @@
       </button>
     </div>
     <!-- 我的 -->
-    <a-dropdown trigger="click" position="br" :popup-max-height="false">
+    <a-dropdown trigger="click" position="br" :popup-max-height="false" @popup-visible-change="widgetsOpen = false">
       <button class="my_setting" id="system-my-setting" type="button" aria-label="账号">
         <a-image width="32" height="32" fit="cover" :src="account.avatar" :preview="false" class="my_image" />
         <span class="user-nickname">{{ accountDisplayName }}</span>
@@ -50,6 +55,35 @@
           </div>
         </div>
         <a-divider margin="0" />
+        <div class="widget-menu" @click.stop>
+          <button type="button" class="widget-toggle" :aria-expanded="widgetsOpen" @click="widgetsOpen = !widgetsOpen">
+            <SlidersHorizontal :size="16" />顶栏组件<ChevronDown :size="14" :class="{ expanded: widgetsOpen }" />
+          </button>
+          <div v-if="widgetsOpen" class="widget-editor">
+            <div v-if="presets[1].items.length" class="widget-presets">
+              <button
+                v-for="preset in presets"
+                :key="preset.title"
+                type="button"
+                :aria-pressed="available.every(item => enabled(item) === preset.items.includes(item))"
+                @click="select(preset.items)"
+              >
+                {{ preset.title }}
+              </button>
+            </div>
+            <div class="widget-options">
+              <label v-for="item in available" :key="item">
+                <input type="checkbox" :checked="enabled(item)" @change="toggle(item)" />{{ labels[item] }}
+              </label>
+            </div>
+          </div>
+        </div>
+        <a-doption v-if="!enabled('fullscreen')" class="uvp-user-menu-option" @click="onFullScreen">
+          <span class="uvp-user-menu-icon"><icon-fullscreen :size="16" /></span>{{ fullScreen ? "进入全屏" : "退出全屏" }}
+        </a-doption>
+        <a-doption v-if="!enabled('theme')" class="uvp-user-menu-option" @click="toggleThemeMode">
+          <span class="uvp-user-menu-icon"><icon-moon-fill :size="16" /></span>{{ darkMode ? "切换至明亮" : "切换至暗色" }}
+        </a-doption>
         <!-- 工作台 -->
         <a-doption class="uvp-user-menu-option" @click="onSystemSetting">
           <template #default>
@@ -94,6 +128,10 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref } from "vue";
+import { SlidersHorizontal, ChevronDown } from "@lucide/vue";
+import ResourceStats from "../ResourceStats.vue";
+import { labels, useHeaderWidgets } from "../../useHeaderWidgets";
 import { useHeaderDisplayActions } from "../../useHeaderDisplayActions";
 import SipSetupBell from "@/layout/components/Header/components/SipSetupBell.vue";
 import RecordCacheTaskCenter from "@/layout/components/Header/components/RecordCacheTaskCenter.vue";
@@ -105,6 +143,8 @@ import { useRouter } from "vue-router";
 import { useDevicesSize } from "@/hooks/useDevicesSize";
 import { useRouteConfigStore } from "@/store/modules/route-config";
 import { logout } from "@/api/user";
+const widgetsOpen = ref(false);
+const { enabled, available, visibleMetrics, presets, select, toggle } = useHeaderWidgets();
 const router = useRouter();
 const { isMobile } = useDevicesSize();
 const { darkMode, toggleThemeMode, fullScreen, onFullScreen } = useHeaderDisplayActions();
@@ -269,6 +309,11 @@ const logOut = () => {
   display: flex;
   flex-direction: column;
   gap: 0;
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+}
+:global(.arco-dropdown:has(.uvp-user-menu-profile) .arco-dropdown-list > *) {
+  flex-shrink: 0;
 }
 
 :global(.arco-dropdown:has(.uvp-user-menu-profile) .uvp-user-menu-profile) {
@@ -366,8 +411,8 @@ const logOut = () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 32px;
   padding: 0;
   color: var(--uvp-text-secondary);
   cursor: pointer;
@@ -381,13 +426,105 @@ const logOut = () => {
   }
 }
 
+.widget-menu {
+  font-size: 13px;
+  color: var(--uvp-text-secondary);
+  button {
+    display: flex;
+    align-items: center;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 8px;
+  }
+  button:hover,
+  label:hover {
+    background: color-mix(in srgb, var(--uvp-text-primary) 7%, transparent);
+  }
+  .widget-toggle {
+    gap: 14px;
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    svg:last-child {
+      margin-left: auto;
+    }
+    .expanded {
+      transform: rotate(180deg);
+    }
+  }
+  .widget-editor {
+    padding: 4px 8px 8px;
+  }
+  .widget-presets {
+    display: flex;
+    padding: 3px;
+    margin-bottom: 6px;
+    background: var(--uvp-secondary-action-bg);
+    border-radius: 9px;
+    button {
+      flex: 1;
+      justify-content: center;
+      height: 28px;
+      padding: 0;
+      font-size: 12px;
+    }
+    button[aria-pressed="true"] {
+      font-weight: 600;
+      color: var(--uvp-brand);
+      background: var(--uvp-panel-bg);
+      box-shadow: var(--uvp-panel-shadow);
+    }
+  }
+  .widget-options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    label {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      padding: 6px;
+      cursor: pointer;
+      border-radius: 6px;
+    }
+    input {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      accent-color: var(--uvp-brand);
+    }
+  }
+}
+
 @media (width <= 768px) {
+  .header-display-action {
+    width: 40px;
+    height: 40px;
+  }
+  .header_setting {
+    gap: 3px;
+  }
+  .header-display-actions {
+    gap: 0;
+  }
   .header_setting .my_setting {
     padding: 4px;
     margin-left: 0;
   }
 
   .header_setting .user-nickname {
+    display: none;
+  }
+}
+
+@media (width <= 400px) {
+  .header-display-action {
+    width: 32px;
+  }
+  .header_setting .my_setting .icon_down {
     display: none;
   }
 }

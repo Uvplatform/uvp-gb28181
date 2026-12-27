@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,9 +18,12 @@ func TestCloudRecordingStopPermissionCoversAllDatabasesAndFreshSeeds(t *testing.
 		"resource/database/sqlserver_converted.sql",
 	} {
 		body := readNormalizedAlarmManagementDDL(t, root, path)
+		if strings.Contains(path, "/migrations/") {
+			require.Contains(t, body, "not exists", path)
+		}
 		for _, token := range []string{
 			"gb28181:recording:stop", "/api/gb28181/cloud-recordings/active/:id/stop", "post",
-			"sys_menu_api", "sys_role_menu", "sys_casbin_rule", "role_1", "not exists",
+			"sys_menu_api", "sys_role_menu", "sys_casbin_rule", "role_1",
 		} {
 			require.Contains(t, body, token, path)
 		}

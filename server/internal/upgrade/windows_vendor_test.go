@@ -3,6 +3,7 @@ package upgrade
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"uvplatform.com/uvp-gb28181/internal/upgrade/tlsrecovery"
@@ -65,8 +66,13 @@ func TestReplaceWindowsVendorPreservesUploadedTLS(t *testing.T) {
 	if got := readTestFile(t, keyPath); got != customKey {
 		t.Errorf("uploaded private key lost: %q", got)
 	}
-	if info, err := os.Stat(keyPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("private key mode = %v err=%v, want 0600", info.Mode().Perm(), err)
+	if info, err := os.Stat(keyPath); err != nil {
+		t.Fatal(err)
+	} else if !info.Mode().IsRegular() {
+		t.Fatalf("private key is not a regular file: %s", info.Mode())
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		// Windows does not represent ACL permissions through os.FileMode.
+		t.Errorf("private key mode = %v, want 0600", info.Mode().Perm())
 	}
 	if got := readTestFile(t, filepath.Join(root, filepath.FromSlash(tlsrecovery.ZLMPEMPath))); got != customPEM {
 		t.Errorf("ZLM PEM lost: %q", got)

@@ -61,7 +61,7 @@ function tokenScopes() {
 
 /** 找出「白字压品牌浅色底」的规则块 —— 暗色下必然糊。 */
 function whiteOnBrandOffenders() {
-  const block = /([^{}]*)\{([^{}]*)\}/g;
+  const block = /(?:^|(?<=[{}]))([^{}]*)\{([^{}]*)\}/g;
   const offenders: string[] = [];
   for (const file of SOURCE_FILES) {
     const source = stripComments(readFileSync(file, "utf8"));

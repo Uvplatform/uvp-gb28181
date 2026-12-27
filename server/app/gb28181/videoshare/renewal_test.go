@@ -209,7 +209,7 @@ func TestRenewalFailuresRollBackAndKeepExistingViewers(t *testing.T) {
 			default:
 				require.NoError(t, s.db.Callback().Create().Before("gorm:create").Register("test:fail_renewal_audit", func(tx *gorm.DB) {
 					if tx.Statement.Table == "sys_operation_logs" {
-						tx.AddError(boom)
+						_ = tx.AddError(boom)
 					}
 				}))
 			}
@@ -299,10 +299,10 @@ func TestRenewedLinkKeepsExistingFLVAndHLSMediaFlowing(t *testing.T) {
 			}
 		case strings.HasSuffix(r.URL.Path, ".m3u8"):
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-			fmt.Fprintf(w, "#EXTM3U\n#EXTINF:2,\nsegment-%d.ts\n", sequence.Add(1))
+			_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXTINF:2,\nsegment-%d.ts\n", sequence.Add(1))
 		default:
 			w.Header().Set("Content-Type", "video/mp2t")
-			fmt.Fprint(w, r.URL.Path)
+			_, _ = fmt.Fprint(w, r.URL.Path)
 		}
 	}))
 	defer upstream.Close()
@@ -321,7 +321,7 @@ func TestRenewedLinkKeepsExistingFLVAndHLSMediaFlowing(t *testing.T) {
 	require.NoError(t, err)
 	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
 	require.NoError(t, err)
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	prefix := make([]byte, 3)
 	_, err = io.ReadFull(response.Body, prefix)
 	require.NoError(t, err)

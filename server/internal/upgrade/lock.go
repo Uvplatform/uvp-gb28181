@@ -27,19 +27,20 @@ func acquireUpgradeLock(path string) (*upgradeLock, error) {
 }
 
 func acquireUpgradeLockWait(path string) (*upgradeLock, error) {
-	var last error
-	for attempt := 0; attempt < 200; attempt++ {
+	// A task write includes a durable index and directory sync. Slow disks
+	// routinely exceed 200 ms. Leave headroom inside the 10 s status RPC
+	// without reopening the lock file every millisecond for that whole time.
+	deadline := time.Now().Add(4 * time.Second)
+	for delay := time.Millisecond; ; delay = min(25*time.Millisecond, 2*delay) {
 		lock, err := acquireUpgradeLock(path)
 		if err == nil {
 			return lock, nil
 		}
-		last = err
-		if !errors.Is(err, errUpgradeLockBusy) {
+		if !errors.Is(err, errUpgradeLockBusy) || time.Now().After(deadline) {
 			return nil, err
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(delay)
 	}
-	return nil, last
 }
 
 func (l *upgradeLock) Close() error {

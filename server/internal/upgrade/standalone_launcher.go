@@ -17,11 +17,6 @@ import "strings"
 const (
 	// upgradeLauncherImage 是 Windows 绿色包根目录下托盘启动器的文件名。
 	upgradeLauncherImage = "UVP-GB28181.exe"
-	// upgradeLauncherControl 用来确认当前目录确实是绿色包安装根（而不是
-	// 开发目录或其它文件夹）。
-	upgradeLauncherControl = "uvp-gb28181-ctl.ps1"
-	// upgradeLauncherRespawnFlag 与 Windows ctl.ps1 的 $TrayRespawnFlag 同名。
-	upgradeLauncherRespawnFlag = "tray-respawn.flag"
 )
 
 // launcherPathKey 归一化 Windows 路径用于比较：去首尾空白与引号、`\\?\`
@@ -30,9 +25,7 @@ const (
 func launcherPathKey(path string) string {
 	path = strings.TrimSpace(path)
 	path = strings.Trim(path, `"`)
-	if strings.HasPrefix(path, `\\?\`) {
-		path = path[4:]
-	}
+	path = strings.TrimPrefix(path, `\\?\`)
 	path = strings.ReplaceAll(path, "/", `\`)
 	for strings.Contains(path, `\\`) {
 		path = strings.ReplaceAll(path, `\\`, `\`)

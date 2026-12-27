@@ -304,21 +304,6 @@ func upgradeBlockingStatuses() []gbmodels.FirmwareUpgradeStatus {
 // 一分钟内的记录仍然挡住重复下发，避免同一次点击被连成两条升级。
 const upgradeRecentWindow = time.Minute
 
-// hasBlockingDeviceUpgrade 汇总一次升级的阻塞判定：
-// 真在跑的任务，或一分钟内刚创建、结论还没回来的任务。
-func hasBlockingDeviceUpgrade(tx *gorm.DB, deviceID uint, now time.Time) (bool, error) {
-	var count int64
-	err := tx.Model(&gbmodels.GbDeviceFirmwareUpgrade{}).
-		Where(
-			"device_id = ? AND (status IN ? OR (status = ? AND created_at >= ?))",
-			deviceID,
-			upgradeBlockingStatuses(),
-			gbmodels.FirmwareUpgradeUnknown,
-			now.Add(-upgradeRecentWindow),
-		).Count(&count).Error
-	return count > 0, err
-}
-
 func hasRecentDeviceReboot(tx *gorm.DB, deviceID uint, now time.Time) (bool, error) {
 	var count int64
 	err := tx.Model(&gbmodels.GbPTZOperation{}).

@@ -95,7 +95,7 @@ describe("RecordingScheduleEditorDialog half-hour editor", () => {
     expect(source).toContain('v-model="form.retentionDays"');
     expect(source).toContain(':min="0"');
     expect(source).toContain(':max="365"');
-    expect(source).toContain(':precision="0"');
+    expect(source).toContain(':integer="true"');
     expect(source).toContain("0 表示沿用全局默认");
     expect(source).toContain("录像保存天数需为 0-365 的整数");
     expect(source).toContain("retentionDays: 0");

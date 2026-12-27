@@ -80,14 +80,6 @@ func buildCascadeAdvancedControl(profile protocol.Profile, targetCode string, sn
 	}
 }
 
-func buildCascadeAdvancedControlOperation(operation gbmodels.GbPTZOperation) ([]byte, error) {
-	var payload cascadeAdvancedControlPayload
-	if err := json.Unmarshal([]byte(operation.PayloadJSON), &payload); err != nil {
-		return nil, err
-	}
-	return buildCascadeAdvancedControl(operationProtocolProfile(operation), payload.TargetCode, operation.SN, payload)
-}
-
 func (s *Service) validateCascadeAdvancedControlAuthorization(ctx context.Context, operation gbmodels.GbPTZOperation) error {
 	if operation.ID != 0 {
 		epoch := int64(0)

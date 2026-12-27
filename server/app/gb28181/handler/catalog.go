@@ -296,7 +296,7 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 	aggregated, received, sumNum, done, authoritative := catalogAgg.aggregate(resp, owner)
 	if tracked {
 		if !authoritative {
-			tracker.FailQuery(resp.DeviceID, resp.SN, errors.New("Catalog 总数、分包数量或目录编码异常，未入库"))
+			tracker.FailQuery(resp.DeviceID, resp.SN, errors.New("设备目录总数、分包数量或目录编码异常，未入库"))
 			logger.Warn("Catalog 目录分包不可信，已终止查询",
 				zap.String("event", "gb28181.catalog.invalid_chunk"),
 				zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
@@ -312,7 +312,7 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 	if done {
 		pipeline := getCatalogPipeline()
 		if pipeline == nil {
-			tracker.FailQuery(resp.DeviceID, resp.SN, errors.New("Catalog Pipeline 不可用，通道未入库"))
+			tracker.FailQuery(resp.DeviceID, resp.SN, errors.New("目录写入管道不可用，通道未入库"))
 			logger.Warn("CatalogPipeline 不可用，目录应答已收到但通道未入库",
 				zap.String("event", "gb28181.catalog.pipeline_unavailable"),
 				zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),

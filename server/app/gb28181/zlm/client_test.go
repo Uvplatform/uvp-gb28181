@@ -6,18 +6,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
-	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 	"uvplatform.com/uvp-gb28181/app/global/app"
-	"uvplatform.com/uvp-gb28181/app/utils/ymlconfig"
 )
 
 // TestMain 初始化测试环境:app.ZapLog 必须非 nil
@@ -28,80 +26,56 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// loadNode 从 server/config 读 yaml,构造一个临时 Node 用于联通真机 ZLM 的 IT 测试
-func loadNode(t *testing.T) *node.Node {
-	_, thisFile, _, _ := runtime.Caller(0)
-	configDir := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "config")
-	if app.ConfigYml == nil {
-		app.ConfigYml = ymlconfig.CreateYamlFactory(configDir)
-	}
-	cfg := gbconfig.Load().ZLM
-	if cfg.Host == "" || cfg.Secret == "" {
-		t.Skip("跳过(ZLM 未配置)")
-	}
-	return &node.Node{
-		Host:      cfg.Host,
-		APIPort:   cfg.HTTPPort,
-		APISecret: cfg.Secret,
-	}
-}
-
-// TestGetServerConfig T1-测1: 连通 uvp-zlm
 func TestGetServerConfig(t *testing.T) {
-	c := NewClientForNode(loadNode(t))
-	conf, err := c.GetServerConfig(context.Background())
-	if err != nil {
-		t.Skipf("跳过(无法连接 ZLM,可能不在内网): %v", err)
-	}
-	if conf["api.secret"] == "" && conf["http.port"] == "" {
-		t.Errorf("getServerConfig 返回异常: %v", conf)
-	}
-	t.Logf("ZLM http.port=%s rtp_proxy.port=%s", conf["http.port"], conf["rtp_proxy.port"])
+	client, server := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/index/api/getServerConfig", r.URL.Path)
+		_, _ = w.Write([]byte(`{"code":0,"data":[{"http.port":"18080","rtp_proxy.port":"10000"}]}`))
+	})
+	defer server.Close()
+
+	conf, err := client.GetServerConfig(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "18080", conf["http.port"])
+	require.Equal(t, "10000", conf["rtp_proxy.port"])
 }
 
-// TestSetServerConfig T1-测2: 下发 Hook 地址,读回确认
 func TestSetServerConfig(t *testing.T) {
-	c := NewClientForNode(loadNode(t))
-	ctx := context.Background()
-	hookURL := "http://192.168.0.204:8280/index/hook/on_stream_changed"
-	err := c.SetServerConfig(ctx, map[string]string{"hook.on_stream_changed": hookURL})
-	if err != nil {
-		t.Skipf("跳过(无法连接 ZLM): %v", err)
-	}
-	conf, err := c.GetServerConfig(ctx)
-	if err != nil {
-		t.Fatalf("读回失败: %v", err)
-	}
-	if conf["hook.on_stream_changed"] != hookURL {
-		t.Errorf("Hook 下发未生效: 期望 %s, 实际 %s", hookURL, conf["hook.on_stream_changed"])
-	}
+	const hookURL = "http://127.0.0.1:8280/index/hook/on_stream_changed"
+	client, server := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/index/api/setServerConfig", r.URL.Path)
+		assert.Equal(t, hookURL, r.FormValue("hook.on_stream_changed"))
+		_, _ = w.Write([]byte(`{"code":0}`))
+	})
+	defer server.Close()
+
+	require.NoError(t, client.SetServerConfig(t.Context(), map[string]string{"hook.on_stream_changed": hookURL}))
 }
 
-// TestIsMediaOnlineNotExist T6.1-测1: 查询不存在的流 → online=false 且无错误
 func TestIsMediaOnlineNotExist(t *testing.T) {
-	c := NewClientForNode(loadNode(t))
-	online, err := c.IsMediaOnline(context.Background(), "rtp", "definitely-not-exist-stream-id")
-	if err != nil {
-		t.Skipf("跳过(ZLM 不可达): %v", err)
-	}
-	if online {
-		t.Error("不存在的流应返回 online=false")
-	}
+	client, server := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/index/api/isMediaOnline", r.URL.Path)
+		assert.Equal(t, "missing-stream", r.FormValue("stream"))
+		_, _ = w.Write([]byte(`{"code":-500,"msg":"stream not found"}`))
+	})
+	defer server.Close()
+
+	online, err := client.IsMediaOnline(t.Context(), "rtp", "missing-stream")
+	require.NoError(t, err)
+	require.False(t, online)
 }
 
-// TestGetMediaInfoNotExist T6.1-测2: 查不存在的流 → online=false 且不报错
 func TestGetMediaInfoNotExist(t *testing.T) {
-	c := NewClientForNode(loadNode(t))
-	info, err := c.GetMediaInfo(context.Background(), "rtsp", "__defaultVhost__", "rtp", "definitely-not-exist-stream-id")
-	if err != nil {
-		t.Skipf("跳过(ZLM 不可达): %v", err)
-	}
-	if info == nil {
-		t.Fatal("info 不应为 nil")
-	}
-	if info.Online {
-		t.Error("不存在的流应返回 online=false")
-	}
+	client, server := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/index/api/getMediaInfo", r.URL.Path)
+		assert.Equal(t, "missing-stream", r.FormValue("stream"))
+		_, _ = w.Write([]byte(`{"code":-500,"msg":"stream not found"}`))
+	})
+	defer server.Close()
+
+	info, err := client.GetMediaInfo(t.Context(), "rtsp", "__defaultVhost__", "rtp", "missing-stream")
+	require.NoError(t, err)
+	require.NotNil(t, info)
+	require.False(t, info.Online)
 }
 
 // mockZLMNodeID 测试用节点主键。显式给值,这样 zlm.* 日志里的 node_id 是可断言的

@@ -1,10 +1,10 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -40,39 +40,35 @@ func flatMenuSQL(text string) string {
 	return strings.NewReplacer("n'", "'", "[", "", "]", "").Replace(strings.ToLower(text))
 }
 
-// TestChannelSnapshotLibraryFreshInstallUsesTheMigrationBlock 三份**全量快照**都必须带
+// TestChannelSnapshotLibraryFreshInstallMatchesSchemaAndMenu 三份**全量快照**都必须带
 // 「建表块 + 权限块」，且三方言 up 文件里都有同名物件。
 //
 // 依据是 runner 的基线语义（见 migration/runner.go）：空版本表 + 基线探测表已存在
 // ⇒ **整批迁移被标记成已应用而一条都不执行**。所以快照里没有的物件在快照新建出来的
 // 库上永远不会出现，增量迁移补不回来 —— 表现是"服务起得来、用到就报 no such table"。
-func TestChannelSnapshotLibraryFreshInstallUsesTheMigrationBlock(t *testing.T) {
+func TestChannelSnapshotLibraryFreshInstallMatchesSchemaAndMenu(t *testing.T) {
 	for suffix, snapshot := range map[string]string{
 		"":            "uvp-gb28181.sql",
 		"-postgresql": "postgresql_converted.sql",
 		"-sqlserver":  "sqlserver_converted.sql",
 	} {
 		t.Run(snapshot, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database", snapshot))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database", snapshot))
 			require.NoError(t, err)
 			text := string(body)
 
-			require.Contains(t, text, "-- channel-snapshot-library:start", "%s 缺少建表块", snapshot)
-			require.Contains(t, text, "-- channel-snapshot-library:end", "%s 建表块未闭合", snapshot)
-			require.Contains(t, text, "-- channel-snapshot-library-permissions:start", "%s 缺少权限块", snapshot)
-			require.Contains(t, text, "-- channel-snapshot-library-permissions:end", "%s 权限块未闭合", snapshot)
-			require.Contains(t, text, "gb_channel_snapshot")
+			require.Contains(t, normalizeWorkRecordingPermissionSQL(text), "create table gb_channel_snapshot (")
 			require.Contains(t, text, channelSnapshotAPIPath)
 			// 菜单行与列表接口也必须进快照：漏了它们的表现是"用快照新建的库上，
 			// 图像库表在、接口通，但菜单栏里没有入口"，而且增量迁移补不回来。
 			// ⛔ 菜单行用**组合片段**（parent_id=0 + path + name + component 连在一起）：
 			// 授权语句里同样带着那个 path，只断言 path 的话"菜单行整条没进快照"也能通过。
-			require.Containsf(t, flatMenuSQL(text),
-				"select 0,'"+channelSnapshotMenuPath+"','"+channelSnapshotMenuName+"','"+channelSnapshotMenuComponent+"'",
+			require.Containsf(t, strings.ToLower(strings.ReplaceAll(text, "N'", "'")),
+				"0, '"+channelSnapshotMenuPath+"', '"+channelSnapshotMenuName+"', null, '"+channelSnapshotMenuComponent+"'",
 				"%s 缺图像库一级菜单行（parent_id=0 / type=2 / component 路径对不上）", snapshot)
 			require.Contains(t, text, channelSnapshotListAPIPath, "%s 缺少图像库列表接口", snapshot)
 
-			up, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations",
+			up, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations",
 				channelSnapshotMigration+suffix+".sql"))
 			require.NoError(t, err)
 			require.Contains(t, string(up), "gb_channel_snapshot")
@@ -131,7 +127,7 @@ func TestChannelSnapshotLibraryPermissionMigrationIsScopedAndReversible(t *testi
 			}
 
 			path := filepath.Join("../../../resource/database/gb28181/migrations", channelSnapshotMigration+suffix)
-			upBytes, err := os.ReadFile(path + ".sql")
+			upBytes, err := testsql.ReadFile(path + ".sql")
 			require.NoError(t, err)
 			sections := strings.Split(string(upBytes), "-- channel-snapshot-library-permissions:start")
 			require.Len(t, sections, 2, "up 迁移缺少权限段标记")
@@ -207,7 +203,7 @@ func TestChannelSnapshotLibraryPermissionMigrationIsScopedAndReversible(t *testi
 			// 复原：把 role 1 的抓拍按钮授权还回去，后面的 down 计数断言才与初始 seed 一致。
 			require.NoError(t, db.Exec("INSERT INTO sys_role_menu(role_id,menu_id) VALUES(1,41)").Error)
 
-			downBytes, err := os.ReadFile(path + "-down.sql")
+			downBytes, err := testsql.ReadFile(path + "-down.sql")
 			require.NoError(t, err)
 			// 落库表的回收集在方言 DDL 里（sqlite 执行不了 SQL Server 那份），
 			// 所以按文本断言三份 down 都回收了它 —— 只断言 DML 会漏掉这个物件。

@@ -60,7 +60,7 @@ func (sc *ServiceConfigController) StartSIPLogTimer(stopTrace func() error) {
 			app.ConfigYml.Set(gbconfig.SIPTraceEnabledConfigKey, false)
 			app.ConfigYml.Set(gbconfig.SIPTraceExpiresAtConfigKey, "")
 			state.ExpiresAt = ""
-			logSIPTimerError("无法保存 SIP 日志截止时间，已暂停采集", err)
+			logSIPTimerError("save_deadline", err)
 		}
 	}
 	sc.scheduleSIPLogLocked(state.ExpiresAt)
@@ -106,15 +106,16 @@ func (sc *ServiceConfigController) expireSIPLog(expires string) {
 	// Even if the disk is full, stop the writer. The previously persisted
 	// deadline also prevents a restart from reactivating this session.
 	if err != nil {
-		logSIPTimerError("SIP 日志到期，保存关闭状态失败", err)
+		logSIPTimerError("save_disabled_state", err)
 	}
 	if err := stop(); err != nil {
-		logSIPTimerError("SIP 日志到期，停止采集失败", err)
+		logSIPTimerError("stop_capture", err)
 	}
 }
 
-func logSIPTimerError(msg string, err error) {
+func logSIPTimerError(stage string, err error) {
 	if logger := app.BackgroundLog(); logger != nil {
-		logger.Error(msg, zap.String("event", "gb28181.trace.auto_close_failed"), zap.Error(err))
+		logger.Error("SIP 日志自动关闭失败", zap.String("event", "gb28181.trace.auto_close_failed"),
+			zap.String("stage", stage), zap.Error(err))
 	}
 }

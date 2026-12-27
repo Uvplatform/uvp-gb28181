@@ -125,6 +125,7 @@ NGINX_BIN="$ROOT/nginx"
 NGINX_CONF="$ROOT/nginx.conf"
 NGINX_LOG="$ROOT/nginx.log"
 NGINX_HTTPS_PORT=51001
+ensure_snapshot_upload_conf() { :; }
 render_nginx_conf() { :; }
 ensure_self_signed_cert() { :; }
 nginx_healthy() { return 0; }

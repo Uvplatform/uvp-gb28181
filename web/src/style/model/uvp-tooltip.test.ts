@@ -80,7 +80,6 @@ describe("设备树提示走组件而不是原生 title", () => {
 
   it("设备行由 a-tooltip 承载 nodeTitle（而不是仅仅删掉提示）", () => {
     const template = squash(templateOf(panel));
-    expect(template).toContain('<a-tooltipv-for="{node,level}invisibleRows"');
-    expect(template).toContain(':content="nodeTitle(node)"');
+    expect(template).toMatch(/<templatev-for="\{node,level,branch\}invisibleRows"[^>]*><a-tooltip:content="nodeTitle\(node\)"/);
   });
 });

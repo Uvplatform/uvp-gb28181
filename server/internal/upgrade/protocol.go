@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+
+	"uvplatform.com/uvp-gb28181/internal/resources"
 )
 
 const UpdaterProtocolVersion = 1
@@ -14,6 +16,7 @@ const UpdaterProtocolVersion = 1
 type Action string
 
 const (
+	ActionResources   Action = "resources"
 	ActionStatus      Action = "status"
 	ActionPrepare     Action = "prepare"
 	ActionApply       Action = "apply"
@@ -79,6 +82,8 @@ type ProtocolRequest struct {
 }
 
 type ProtocolResponse struct {
+	Backups   BackupReports       `json:"backups,omitempty"`
+	Resources *resources.Sample   `json:"resources,omitempty"`
 	Progress  *ProgressWatch      `json:"progress,omitempty"`
 	Protocol  int                 `json:"protocol"`
 	OK        bool                `json:"ok"`
@@ -93,6 +98,12 @@ type ProtocolResponse struct {
 	Import    *ImportRecord       `json:"import,omitempty"`
 }
 
+// StateLockBusy identifies a transient read rejection from a v1 helper.
+// Do not replay a mutation merely because the last response was ambiguous.
+func (r ProtocolResponse) StateLockBusy() bool {
+	return !r.OK && r.Error == errUpgradeLockBusy.Error()
+}
+
 func (r ProtocolRequest) Validate() error {
 	if r.Protocol != UpdaterProtocolVersion {
 		return fmt.Errorf("unsupported updater protocol %d", r.Protocol)
@@ -100,7 +111,7 @@ func (r ProtocolRequest) Validate() error {
 	switch r.Action {
 	// 分页只对历史任务列表有意义；其它动作带分页字段一律拒收，
 	// 让「协议没写清楚」在入口就暴露，而不是被静默忽略。
-	case ActionStatus, ActionCheck:
+	case ActionStatus, ActionCheck, ActionResources:
 		if !r.hasOnlyZeroOptionalFields() || r.Page != 0 || r.PageSize != 0 {
 			return errors.New("read request contains unexpected fields")
 		}
@@ -223,7 +234,7 @@ func validDigest(value string) bool {
 		return false
 	}
 	for _, char := range value {
-		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f' || char >= 'A' && char <= 'F') {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') && (char < 'A' || char > 'F') {
 			return false
 		}
 	}

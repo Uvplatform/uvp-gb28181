@@ -43,7 +43,7 @@ vi.mock("@/views/gb28181/sip/useSipSetup", async () => {
 
 const ModalStub = {
   props: ["visible"],
-  template: '<div v-if="visible"><slot /><slot name="footer" /></div>'
+  template: '<div v-if="visible"><div class="arco-modal-body"><slot /></div><footer><slot name="footer" /></footer></div>'
 };
 
 const ButtonStub = {
@@ -120,6 +120,32 @@ describe("SipSetupModal SIP reload confirmation", () => {
 
     expect(wrapper.text()).toContain("首次接入国标设备前需要完成平台接入配置");
     expect(wrapper.text()).not.toContain("SIP 服务启动失败");
+
+    await advanceToConfirmation(wrapper);
+    expect(wrapper.find(".sip-modal-intro").exists()).toBe(false);
+    expect(wrapper.get("footer").text()).toContain("保存并启动");
+    await wrapper
+      .findAll("button")
+      .find(button => button.text().includes("上一步"))!
+      .trigger("click");
+    expect(wrapper.find(".sip-modal-intro").exists()).toBe(true);
+  });
+
+  it("shows the latest startup failure at the top of the scrollable confirmation", async () => {
+    (mocks.status as { value: unknown }).value = { runtime: { state: "failed", errorSummary: "上次启动失败" } };
+    mocks.save.mockResolvedValue({ reloadedOk: false, reloadError: "端口被占用" });
+    const wrapper = mountModal(false);
+    await advanceToConfirmation(wrapper);
+    expect(wrapper.get(".sip-modal-intro").text()).toContain("上次启动失败");
+
+    const body = wrapper.get(".arco-modal-body").element;
+    body.scrollTop = 100;
+    await wrapper.get("footer button:last-child").trigger("click");
+    await flushPromises();
+    expect(body.scrollTop).toBe(0);
+    expect(wrapper.text()).not.toContain("上次启动失败");
+    expect(wrapper.get(".sip-modal-error").text()).toContain("端口被占用");
+    expect(wrapper.get("footer").text()).toContain("保存并启动");
   });
 
   it("closes with a restarting notice when the old SIP is still draining", async () => {

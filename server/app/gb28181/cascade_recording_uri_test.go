@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
+	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordquery"
 	"uvplatform.com/uvp-gb28181/app/gb28181/sdp"
-	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 )
 
 // 上级用 `t=0 0` 表示「范围未指定」时，必须用设备录像清单把真实区间补出来。

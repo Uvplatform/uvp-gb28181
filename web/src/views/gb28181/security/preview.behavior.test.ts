@@ -46,7 +46,7 @@ it("returns the visible policy to observe on a firewall failure and allows retry
   };
   const protect: SecurityPolicy = { ...observe, mode: "protect" };
   const read = vi.mocked(getSecurityPolicy);
-  read.mockResolvedValue({ code: 0, data: observe });
+  read.mockResolvedValue({ code: 0, message: "", data: observe });
   const save = vi.mocked(updateSecurityPolicy);
   save.mockRejectedValueOnce({
     isAxiosError: true,
@@ -71,8 +71,8 @@ it("returns the visible policy to observe on a firewall failure and allows retry
   expect(alert.text()).toContain("sudo ./uvp-gb28181-service-install.sh --firewall-only");
   expect(alert.get("a").attributes("href")).toContain("/blog/tutorials/linux-green-package-sip-firewall");
 
-  save.mockResolvedValueOnce({ code: 0, data: protect });
-  read.mockResolvedValue({ code: 0, data: protect });
+  save.mockResolvedValueOnce({ code: 0, message: "", data: protect });
+  read.mockResolvedValue({ code: 0, message: "", data: protect });
   await wrapper.get("button.mode-protect").trigger("click");
   await saveButton!.trigger("click");
   await flushPromises();

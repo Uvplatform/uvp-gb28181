@@ -650,9 +650,9 @@ if [ -f "$WEB_DIR/dist/index.html" ]; then
   cp -a "$WEB_DIR/dist/." "$PKG/resource/public/"
 fi
 
-log "复制后端资源（SQLite 建库脚本 + 静态资源）"
+log "复制后端资源（SQLite 建库脚本）"
 cp -a "$SERVER_DIR/resource/database/sqlitebaseline" "$PKG/resource/baseline"
-[ -d "$SERVER_DIR/resource/public" ] && cp -a "$SERVER_DIR/resource/public/." "$PKG/resource/public/" || true
+# server/resource/public 是运行目录（uploads、gb-channel-snapshot）。静态资源使用 web/dist，头像种子在下方单独复制。
 
 # ⛔⛔ 包内不再保留 EasyPlayer 的**明文副本**：vite 插件（web/build/easyplayer-assets.ts）
 #   会把同一份资源再按内容哈希放一份到 easyplayer/<16hex>/，且把 index.html 的 <script>
@@ -671,8 +671,7 @@ fi
 # ---- 内置自签证书（安装时不再现场生成）----
 # ⛔⛔ 为什么要随包带：客户机（CentOS 7 等）不保证有 openssl，而"安装时生成"
 #   等于在交付链路上多加一个会失败、且失败了只写在日志里的步骤。
-# ⛔ 放在 resource/cert/ 而**不是** vendor/nginx/conf/：升级是原地 tar 覆盖，
-#   而 vendor/nginx/conf 会被整目录替换 —— 客户上传的真证书会被内置证书盖掉。
+# 出厂证书放在 resource/cert/，与安装根 vendor/nginx/conf/ 下的现场证书隔离。
 #   ctl 只在目标文件缺失时才拷贝（见 ensure_self_signed_cert）。
 # ⛔ 有效期见 assets/cert 的生成说明：起点刻意写在过去，现场机器时间不准也不会被判失效。
 CERT_SRC="$DEPLOY_DIR/assets/cert"

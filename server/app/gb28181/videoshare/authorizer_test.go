@@ -107,7 +107,7 @@ func TestDatabaseAuthorizerPreservesDatabaseFailures(t *testing.T) {
 	db, channel := authorizerFixture(t, 10)
 	failure := errors.New("authority database unavailable")
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("video_share_authority_failure", func(query *gorm.DB) {
-		query.AddError(failure)
+		_ = query.AddError(failure)
 	}))
 	authorizer := NewDatabaseAuthorizer(func(context.Context, uint, string, string) (bool, error) { return true, nil })
 	_, err := authorizer(context.Background(), db, 7, channel.ID)
@@ -174,11 +174,11 @@ func TestDatabaseAuthorizerRoleLookupFailureReturnsServiceUnavailable(t *testing
 	}))
 	viewer, err := service.CreateViewer(context.Background(), link.PublicID, link.Signature)
 	require.NoError(t, err)
-	defer service.CloseViewer(viewer.Token)
+	defer func() { _ = service.CloseViewer(viewer.Token) }()
 	failure := errors.New("role store unavailable")
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("share_role_failure", func(query *gorm.DB) {
 		if query.Statement.Table == "sys_role" {
-			query.AddError(failure)
+			_ = query.AddError(failure)
 		}
 	}))
 	_, err = authorizer(context.Background(), db, 7, channel.ID)

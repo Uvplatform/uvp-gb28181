@@ -152,7 +152,7 @@ func (adapter *deviceSessionAdapter) Execute(ctx context.Context, invocation cat
 	if (adapter.operation == captureRead || adapter.operation == libraryList) && deviceID == "" && channelID == "" {
 		deviceID, channelID = invocation.Query["deviceId"], invocation.Query["channelId"]
 	}
-	if !(allowSessionOnly && deviceID == "" && channelID == "") && (!validPathID(deviceID) || !validPathID(channelID)) {
+	if (!allowSessionOnly || deviceID != "" || channelID != "") && (!validPathID(deviceID) || !validPathID(channelID)) {
 		return nil, ErrInvalidRequest
 	}
 	switch adapter.operation {

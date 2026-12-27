@@ -51,7 +51,7 @@ describe("播放控制台表单控件", () => {
     expect(
       hasMarkup(
         source,
-        '<a-button type="primary" size="mini" html-type="button" class="btn-primary player-retry" @click="reconnect">'
+        '<a-button type="primary" size="small" html-type="button" class="btn-primary player-retry" @click="reconnect">'
       )
     ).toBe(true);
   });
@@ -70,7 +70,6 @@ describe("播放控制台表单控件", () => {
     expect(
       hasRuleBlock(source, '.resource-sync-btn.arco-btn[type="button"]', "padding: 2px 6px", "color: var(--uvp-refresh-btn-text)")
     ).toBe(true);
-    expect(hasRuleBlock(source, '.mask-switch.arco-btn[type="button"]', "height: 20px", "padding: 0 7px")).toBe(true);
     expect(hasRuleBlock(source, '.mirror-choice.arco-btn[type="button"]', "padding: 6px 4px")).toBe(true);
   });
 
@@ -120,21 +119,7 @@ describe("播放控制台表单控件", () => {
   });
 
   it("状态徽标统一使用语义色 token，暗色主题不再依赖浅色硬编码", () => {
-    const cardSource = readFileSync(
-      resolve(process.cwd(), "src/views/gb28181/components/play-console/detail-cards.scss"),
-      "utf8"
-    );
     const drawerSource = readFileSync(resolve(process.cwd(), "src/views/gb28181/device-mgmt/DeviceConfigDrawer.vue"), "utf8");
-
-    expect(
-      hasRuleBlock(
-        cardSource,
-        '.mask-switch.arco-btn[type="button"].on',
-        "color: var(--uvp-success)",
-        "background: var(--uvp-success-soft)",
-        "border-color: var(--uvp-success-border)"
-      )
-    ).toBe(true);
     expect(hasMarkup(drawerSource, "&.is-ready { color: var(--uvp-success); background: var(--uvp-success-soft);")).toBe(true);
     expect(hasMarkup(drawerSource, "&.is-ok { color: var(--uvp-success); background: var(--uvp-success-soft);")).toBe(true);
     expect(
@@ -181,7 +166,7 @@ describe("播放控制台表单控件", () => {
   });
 
   it("共享配置控件的禁用态保留层级和边界，不用整体透明度压低文字", () => {
-    for (const name of ["DeviceConfigSlider.vue", "DeviceConfigTextItems.vue", "DeviceConfigWeekPlan.vue"]) {
+    for (const name of ["DeviceConfigSlider.vue", "DeviceConfigTextItems.vue"]) {
       const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/device-mgmt", name), "utf8");
       expect(source).toContain("&.is-disabled");
       expect(source).toContain("color: var(--uvp-text-disabled)");
@@ -215,15 +200,12 @@ describe("播放控制台表单控件", () => {
 
   it("画面遮挡和镜像按钮的禁用态保留文字对比度，不整体降低透明度", () => {
     const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/components/play-console/detail-cards.scss"), "utf8");
-    expect(
-      hasRuleBlock(
-        source,
-        '.mask-switch.arco-btn[type="button"]:disabled',
-        "color: var(--uvp-text-disabled)",
-        "background: var(--uvp-dialog-control-bg)",
-        "border-color: var(--uvp-panel-border)"
-      )
-    ).toBe(true);
+    const picturePanel = readFileSync(
+      resolve(process.cwd(), "src/views/gb28181/components/play-console/PlayConsolePicturePanel.vue"),
+      "utf8"
+    );
+    expect(hasRuleBlock(picturePanel, "&:disabled", "color: var(--uvp-text-disabled)")).toBe(true);
+    expect(hasRuleBlock(picturePanel, '&[aria-checked="true"] i', "background: var(--uvp-solid-bg)")).toBe(true);
     expect(
       hasRuleBlock(
         source,
@@ -315,7 +297,7 @@ describe("播放控制台表单控件", () => {
 
   it("数值输入框收紧 Arco 外层内边距，避免窄布局遮挡数值", () => {
     const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/device-mgmt/DeviceConfigSlider.vue"), "utf8");
-    expect(source).toMatch(/\.cfg-slider-input :deep\(\.arco-input-wrapper\)\s*\{[^}]*padding:\s*0 5px/s);
+    expect(source).toMatch(/\.cfg-slider-input :deep\(\.arco-input-wrapper\)\s*\{[^}]*padding:\s*0 7px/s);
     expect(source).toMatch(/\.cfg-slider-input :deep\(\.arco-input\)\s*\{[^}]*min-width:\s*0;[^}]*padding:\s*0;/s);
   });
 

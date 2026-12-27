@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -53,7 +53,7 @@ func TestAlarmManagementMigrationsContainIndexMenuAndPermissions(t *testing.T) {
 
 func TestAlarmManagementBaselinesDeclareAlarmTimeIndex(t *testing.T) {
 	root := dualVersionDDLRoot(t)
-	modelBody, err := os.ReadFile(filepath.Join(root, "app/gb28181/models/gb_subscription.go"))
+	modelBody, err := testsql.ReadFile(filepath.Join(root, "app/gb28181/models/gb_subscription.go"))
 	require.NoError(t, err)
 	require.Contains(t, strings.ToLower(string(modelBody)), "index:idx_alarm_time")
 
@@ -86,7 +86,7 @@ func TestAlarmInfoBackfillMigrationsAreBoundedAndIdempotent(t *testing.T) {
 
 func readNormalizedAlarmManagementDDL(t *testing.T, root, path string) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(root, path))
+	body, err := testsql.ReadFile(filepath.Join(root, path))
 	require.NoError(t, err)
 	replacer := strings.NewReplacer("`", "", "[", "", "]", "", "\"", "", "\r", " ", "\n", " ", "\t", " ")
 	return strings.Join(strings.Fields(strings.ToLower(replacer.Replace(string(body)))), " ")

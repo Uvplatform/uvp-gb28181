@@ -99,7 +99,7 @@ func BenchmarkDeviceCleanupDiscoveryWriterHeld(b *testing.B) {
 	raw, err := db.DB()
 	require.NoError(b, err)
 	baseline := db.Session(&gorm.Session{})
-	baseline.Config.Plugins = nil
+	baseline.Plugins = nil
 	for _, tc := range []struct {
 		name string
 		db   *gorm.DB

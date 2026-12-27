@@ -22,7 +22,7 @@ func newCapabilityRefreshTest(t *testing.T, deviceCode, deviceType string) *devi
 	conn, err := db.DB()
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { _ = conn.Close() })
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbPTZOperation{}))
 	require.NoError(t, db.Create(&gbmodels.GbDevice{
 		DeviceID: deviceCode, DeviceType: deviceType, Status: gbmodels.DeviceStatusOnline,

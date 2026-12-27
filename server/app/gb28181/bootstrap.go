@@ -608,7 +608,8 @@ func startControlPlane(cfg gbconfig.Config, authority *processauthority.Authorit
 		nodeSvc.SetPlaybackCompatibility(playbackCompatibility)
 		gbroutes.SetServiceConfigPlaybackCompatibility(playbackCompatibility)
 		if err := playbackCompatibility.Reconcile(); err != nil {
-			app.ZapLog.Error("单端口节点与固定播放地址配置冲突修复失败，请检查配置文件写入权限", zap.Error(err))
+			app.ZapLog.Error("单端口节点与固定播放地址配置冲突修复失败，请检查配置文件写入权限",
+				zap.String("event", "gb28181.lifecycle.playback_compatibility_reconcile_failed"), zap.Error(err))
 		}
 
 		restartCoordinator := gbzlmsvc.NewRestartCoordinator(zlmRegistry)
@@ -1248,7 +1249,7 @@ func startSIPDependenciesWithFactory(cfg gbconfig.Config, authority *processauth
 					return
 				case now := <-ticker.C:
 					if err := devicecapture.RefreshTasks(deviceDB.WithContext(sweepCtx), now); err != nil && sweepCtx.Err() == nil {
-						app.ZapLog.Warn("抓拍任务状态更新失败", zap.Error(err))
+						app.ZapLog.Warn("抓拍任务状态更新失败", zap.String("event", "gb28181.snapshot.task_refresh_failed"), zap.Error(err))
 					}
 				}
 			}
@@ -1947,7 +1948,8 @@ func setupRecordingRuntime(cfg gbconfig.Config) {
 			zap.String("event", "gb28181.lifecycle.recording_catalog_cleanup_started"),
 			zap.Duration("interval", cleanupInterval))
 	} else {
-		app.ZapLog.Info("GB28181 云端录像保留期清理未启用(catalog_cleanup_interval_sec=0)")
+		app.ZapLog.Info("GB28181 云端录像保留期清理未启用",
+			zap.String("event", "gb28181.lifecycle.recording_catalog_cleanup_disabled"))
 	}
 	gbroutes.SetCloudRecordingCatalogService(catalogService)
 	app.ZapLog.Info("GB28181 云端录像目录对账已装配", zap.String("event", "gb28181.lifecycle.recording_catalog_assembled"), zap.Duration("interval", catalogInterval))
@@ -2355,7 +2357,6 @@ func resolveSeedRTPRangeWith(ctx context.Context, cfg gbconfig.Config, read zlmC
 			app.ZapLog.Warn("GB28181 ZLM 收流段探测失败,回退出厂默认",
 				zap.String("event", "zlm.seed.rtp_range_probe_failed"),
 				zap.String("endpoint", candidate.HTTPEndpoint()),
-				zap.Bool("secret_set", candidate.APISecret != ""),
 				zap.Error(err))
 		}
 		return start, end, "default"
@@ -2367,7 +2368,7 @@ func resolveSeedRTPRangeWith(ctx context.Context, cfg gbconfig.Config, read zlmC
 		app.ZapLog.Warn("GB28181 ZLM 收流段解析失败,回退出厂默认",
 			zap.String("event", "zlm.seed.rtp_range_parse_failed"),
 			zap.String("endpoint", candidate.HTTPEndpoint()),
-			zap.String("raw", config["rtp_proxy.port_range"]))
+			zap.String("port_range", config["rtp_proxy.port_range"]))
 	}
 	return start, end, "default"
 }
@@ -2526,7 +2527,8 @@ func setupZLMSchedulerLog() {
 	pruneDone := make(chan struct{})
 	close(pruneDone)
 	schedulerLogDone = pruneDone
-	app.ZapLog.Info("GB28181 ZLM 调度日志服务已启动(buffer=1000, retention=platform-scheduler)")
+	app.ZapLog.Info("GB28181 ZLM 调度日志服务已启动",
+		zap.String("event", "gb28181.lifecycle.zlm_scheduler_log_started"))
 }
 
 // setupZLMSchedulerController 装配算法切换 + 日志查询 controller(M3 T3.3)

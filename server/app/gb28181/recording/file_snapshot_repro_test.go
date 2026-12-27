@@ -66,7 +66,7 @@ func TestLoadRecordingSnapshotsKeepsCallerValuesWhenChannelMissing(t *testing.T)
 	db := newSnapshotTestDB(t)
 
 	file := &models.GbRecordingFile{
-		ChannelID:999, // gb_channel 里不存在
+		ChannelID: 999, // gb_channel 里不存在
 		DeviceID:  "34020000001110000001",
 		FileKey:   "k2",
 		FilePath:  "/f2.mp4",
@@ -117,7 +117,7 @@ func TestLoadRecordingSnapshotsFallsBackWhenNoNotFoundMaskInstalled(t *testing.T
 		"本用例的前提是「未装屏蔽回调时 First 会真的报错」；若哪天 gorm 行为变了，这里会先红")
 
 	file := &models.GbRecordingFile{
-		ChannelID:9999, ChannelCode: "34020000001320000001",
+		ChannelID: 9999, ChannelCode: "34020000001320000001",
 		NodeID: 2, FileKey: "k5", FilePath: "/f5.mp4",
 	}
 	require.NoError(t, loadRecordingSnapshots(db, file))

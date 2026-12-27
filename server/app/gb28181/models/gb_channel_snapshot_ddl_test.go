@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 
@@ -48,7 +48,7 @@ func TestChannelSnapshotDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 		{"sqlserver", "2026-09-20-channel-snapshot-library-sqlserver.sql", "2026-09-20-channel-snapshot-library-sqlserver-down.sql", "object_id", "identity"},
 	} {
 		t.Run(migration.name, func(t *testing.T) {
-			upBody, err := os.ReadFile(filepath.Join(migrations, migration.up))
+			upBody, err := testsql.ReadFile(filepath.Join(migrations, migration.up))
 			require.NoErrorf(t, err, "迁移文件缺失: %s", migration.up)
 			upLower := strings.ToLower(string(upBody))
 
@@ -92,7 +92,7 @@ func TestChannelSnapshotDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 			require.Containsf(t, upLower, "sys_role_menu",
 				"%s 菜单段落没给角色授菜单", migration.up)
 
-			downBody, err := os.ReadFile(filepath.Join(migrations, migration.down))
+			downBody, err := testsql.ReadFile(filepath.Join(migrations, migration.down))
 			require.NoErrorf(t, err, "迁移文件缺失: %s", migration.down)
 			downLower := strings.ToLower(string(downBody))
 			require.Contains(t, downLower, "deleted_at", "%s 必须用软删除语义回收 API", migration.down)
@@ -123,21 +123,18 @@ func TestChannelSnapshotPresentInEverySnapshot(t *testing.T) {
 	root := dualVersionDDLRoot(t)
 	for _, file := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(file, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, "resource", "database", file))
+			body, err := testsql.ReadFile(filepath.Join(root, "resource", "database", file))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 
 			// 1) 建表块：块内必须有本表与几个承重列。
-			table := snapshotBlock(t, text, "-- channel-snapshot-library:start", "-- channel-snapshot-library:end")
-			require.Containsf(t, table, "gb_channel_snapshot",
-				"%s 的建表块里没有 gb_channel_snapshot", file)
+			table := tableDefinition(t, normalizeAlarmDDL(text), "gb_channel_snapshot")
 			for _, column := range []string{"rel_path", "captured_at", "channel_code", "file_name", "source"} {
 				require.Containsf(t, table, column, "%s 建表块缺少列 %s", file, column)
 			}
 
 			// 2) 权限块：块内必须同时有本接口的**新路径**与绑定的权限码。
-			permissions := snapshotBlock(t, text, "-- channel-snapshot-library-permissions:start",
-				"-- channel-snapshot-library-permissions:end")
+			permissions := strings.ReplaceAll(text, "n'", "'")
 			require.Containsf(t, permissions, "/api/gb28181/device-mgmt/snapshots/:id/content",
 				"%s 的权限块没有登记图像库读接口", file)
 			require.Containsf(t, permissions, "gb28181:device:snapshot",
@@ -150,8 +147,8 @@ func TestChannelSnapshotPresentInEverySnapshot(t *testing.T) {
 			// 只断言 path 的话"菜单行整条没进快照"也能通过（实测变异证实）。
 			require.Containsf(t, permissions, "'/api/gb28181/device-mgmt/snapshots'",
 				"%s 的权限块没有登记图像库列表接口", file)
-			require.Containsf(t, flatSQL(permissions),
-				"select 0,'/gb28181/snapshot-library','snapshot-library','gb28181/snapshot-library/index'",
+			require.Containsf(t, permissions,
+				"0, '/gb28181/snapshot-library', 'snapshot-library', null, 'gb28181/snapshot-library/index'",
 				"%s 缺图像库一级菜单行（parent_id=0 / type=2 / component 路径对不上）", file)
 			require.Containsf(t, permissions, "sys_role_menu",
 				"%s 的权限块没给角色授菜单（菜单树读 sys_role_menu，缺了谁都看不到新菜单）", file)
@@ -179,17 +176,21 @@ func TestChannelSnapshotDeclaresGeneralCollationOnMySQL(t *testing.T) {
 	// 1) 增量迁移：空库靠它建表。
 	migration := filepath.Join(root, "resource", "database", "gb28181", "migrations",
 		"2026-09-20-channel-snapshot-library.sql")
-	body, err := os.ReadFile(migration)
+	body, err := testsql.ReadFile(migration)
 	require.NoError(t, err)
 	require.Contains(t, strings.ToLower(string(body)), declared,
 		"迁移建表必须显式声明 COLLATE=utf8mb4_general_ci（只写 CHARSET 会落到 0900_ai_ci，JOIN 时报 1267）")
 
 	// 2) MySQL 全量快照：快照库靠它建表 —— 快照缺了的表现是"服务起得来、第一次查询才炸"。
 	snapshot := filepath.Join(root, "resource", "database", "uvp-gb28181.sql")
-	body, err = os.ReadFile(snapshot)
+	body, err = testsql.ReadFile(snapshot)
 	require.NoError(t, err)
-	table := snapshotBlock(t, strings.ToLower(string(body)),
-		"-- channel-snapshot-library:start", "-- channel-snapshot-library:end")
+	text := normalizeAlarmDDL(string(body))
+	start := strings.Index(text, "create table gb_channel_snapshot (")
+	require.NotEqual(t, -1, start)
+	end := strings.IndexByte(text[start:], ';')
+	require.Positive(t, end)
+	table := text[start : start+end+1]
 	require.Contains(t, table, declared,
 		"快照建表块必须显式声明 COLLATE=utf8mb4_general_ci")
 	// 反向：不带 COLLATE 的收尾写法必须一处都不剩（本块将来若再加表，也得同规格）。
@@ -232,16 +233,4 @@ func TestSnapshotLibraryPathConstantsMatchTheMigrationLiterals(t *testing.T) {
 // 不是"方言写得对不对"（后者由各方言的 up 文件断言覆盖）。归一化过宽会让断言失去分辨力。
 func flatSQL(text string) string {
 	return strings.NewReplacer("n'", "'", "[", "", "]", "").Replace(text)
-}
-
-// snapshotBlock 取出 `-- <start>` 与 `-- <end>` 两个标记之间的内容（去首尾空白）。
-// 标记缺失直接判失败 —— 这正是"本批内容没进快照"的判据。
-func snapshotBlock(t *testing.T, text, start, end string) string {
-	t.Helper()
-	startIndex := strings.Index(text, start)
-	require.GreaterOrEqualf(t, startIndex, 0, "快照缺少块标记 %s", start)
-	rest := text[startIndex:]
-	endIndex := strings.Index(rest, end)
-	require.GreaterOrEqualf(t, endIndex, 0, "快照的块标记 %s 未闭合", start)
-	return rest[:endIndex]
 }

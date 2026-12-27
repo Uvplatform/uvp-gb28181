@@ -18,10 +18,10 @@ import (
 func TestCascadeMobilePositionHandlerLeavesCatalogForCatalogManager(t *testing.T) {
 	_, platform, store := cascadeDeviceStatusFixture(t, "2022")
 	positionManager := newCascadeMobilePositionSubscriptions(store, nil, time.Hour)
-	defer positionManager.Shutdown(context.Background())
+	defer func() { _ = positionManager.Shutdown(context.Background()) }()
 	transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 1)}
 	catalogManager := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-	defer catalogManager.Shutdown(context.Background())
+	defer func() { _ = catalogManager.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, platform, platform.LocalDeviceID)
 	tx := siptest.NewServerTxRecorder(req)
 	defer tx.Terminate()
@@ -44,7 +44,7 @@ func TestCascadeMobilePositionSubscriptionHonorsRequestedInterval(t *testing.T) 
 	}).Error)
 	transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	manager := newCascadeMobilePositionSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), 10*time.Millisecond)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, platform, platform.LocalDeviceID)
 	req.RemoveHeader("Event")
 	req.AppendHeader(sip.NewHeader("Event", "presence"))
@@ -81,7 +81,7 @@ func TestCascadeMobilePositionSubscriptionRejectsIntervalOverflow(t *testing.T) 
 func TestCascadeMobilePositionRefreshKeepsStateWhenResponseFails(t *testing.T) {
 	_, platform, store := cascadeDeviceStatusFixture(t, "2022")
 	manager := newCascadeMobilePositionSubscriptions(store, nil, time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 
 	req := newCatalogSubscribeRequest(t, platform, platform.LocalDeviceID)
 	req.RemoveHeader("Event")
@@ -123,7 +123,7 @@ func TestCascadeMobilePositionSubscriptionSnapshot(t *testing.T) {
 		dialog:           sipclient.NotifyDialog{CallID: "position", Event: "presence"},
 		lastNotifyStatus: "success", lastNotifyCode: 200,
 	}
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	status := m.Subscriptions(platform)
 	require.Equal(t, "active", status.MobilePosition.State)
 	require.Len(t, status.MobilePosition.Sessions, 1)
@@ -139,7 +139,7 @@ func TestCascadeMobilePositionSubscriptionReloadTerminatesUnpublishedTarget(t *t
 	require.NoError(t, db.Create(&gbmodels.GbMobilePositionLatest{DeviceID: 10, SourceCode: "source-only-channel", ChannelID: &channelID, EventTime: now, ReceivedAt: now, Longitude: 116.4, Latitude: 39.9}).Error)
 	transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	manager := newCascadeMobilePositionSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, platform, "34020000001320000012")
 	req.RemoveHeader("Event")
 	req.AppendHeader(sip.NewHeader("Event", "presence"))

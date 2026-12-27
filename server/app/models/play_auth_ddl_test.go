@@ -1,13 +1,13 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 )
 
 func TestPlayAuthPermissionMigrations(t *testing.T) {
@@ -20,7 +20,7 @@ func TestPlayAuthPermissionMigrations(t *testing.T) {
 		"2026-08-11-play-auth-permissions-sqlserver.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			for _, token := range []string{
@@ -85,7 +85,7 @@ func TestPlayAuthPermissionDownMigrations(t *testing.T) {
 		"2026-08-11-play-auth-permissions-sqlserver-down.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			require.Contains(t, sql, "/api/gb28181/sip/service-config/play-auth")
@@ -121,7 +121,7 @@ func TestPlayAuthFreshInstallSeeds(t *testing.T) {
 	serverRoot := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
 	for _, filename := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", filename))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			for _, token := range []string{

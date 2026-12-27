@@ -156,12 +156,6 @@ func (h *MessageHandler) SetCascadeBroadcastProcessor(router CascadeBroadcastMes
 	h.broadcastMu.Unlock()
 }
 
-func (h *MessageHandler) getBroadcastProcessor() BroadcastMessageProcessor {
-	h.broadcastMu.RLock()
-	defer h.broadcastMu.RUnlock()
-	return h.broadcastProcessor
-}
-
 func (h *MessageHandler) SetRecordInfoSink(sink RecordInfoSink) {
 	h.recordInfoMu.Lock()
 	h.recordInfoSink = sink

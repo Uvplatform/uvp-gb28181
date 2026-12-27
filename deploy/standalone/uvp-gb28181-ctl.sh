@@ -14,6 +14,18 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 只连接已注册的本机助手。保留调用者的工作目录，以便解析相对升级包路径。
+# 这里不执行旧布局迁移、配置生成、启停及任何包覆盖。
+if [[ "${BASH_SOURCE[0]}" == "$0" && "${1:-}" == upgrade ]]; then
+  shift
+  if [ ! -x "$ROOT/updater/uvp-updater" ]; then
+    printf '%s\n' '未找到本机升级助手，请先检查绿色包安装目录。' >&2
+    exit 1
+  fi
+  exec "$ROOT/updater/uvp-updater" upgrade \
+    --socket "$ROOT/run/updater.sock" \
+    --registration "$ROOT/config/updater-registration.json" "$@"
+fi
 cd "$ROOT"
 
 # 稳定入口位于安装根；升级后 current 指向 releases/<task_id>，程序和随包
@@ -521,6 +533,10 @@ install_helper_image() {
   if updater_running; then
     return 0
   fi
+  # 助手异常退出后，current 可能还指向待验证版本。保留原助手完成恢复。
+  if [ -e "$UPDATER_GATE_PATH" ] && ! grep -Eq '"mode"[[:space:]]*:[[:space:]]*"normal"' "$UPDATER_GATE_PATH"; then
+    return 0
+  fi
   local staged="$UPDATER_BIN.new" from_release=0
   if [ ! -f "$staged" ]; then
     staged="$ACTIVE_ROOT/updater/$(basename "$UPDATER_BIN")"
@@ -805,7 +821,7 @@ updater_pid() {
   if [ -f "$UPDATER_PID_FILE" ]; then
     pid="$(cat "$UPDATER_PID_FILE" 2>/dev/null || true)"
   fi
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  if [ -n "$pid" ] && ! is_updater_cli "$pid" "$UPDATER_BIN" && kill -0 "$pid" 2>/dev/null; then
     printf '%s' "$pid"
     return 0
   fi
@@ -1572,6 +1588,26 @@ nonlisten_local_ports() {
 #     （见 proc_pids_by_exe），所以缺 pgrep **不影响功能**，只影响速度。
 has_pgrep() { command -v pgrep >/dev/null 2>&1; }
 
+# 升级助手和手动升级命令共用一个文件。重启助手时不能把管理员正在
+# 等待结果的客户端也停掉，更不能用客户端冒充仍在监听的助手。
+is_updater_cli() {
+  [ "${2##*/}" = uvp-updater ] || return 1
+  local arg0="" verb=""
+  if [ -r "/proc/$1/cmdline" ]; then
+    {
+      IFS= read -r -d '' arg0 || return 1
+      IFS= read -r -d '' verb || return 1
+    } < "/proc/$1/cmdline" 2>/dev/null || return 1
+    [ "$verb" = upgrade ]
+    return
+  fi
+  arg0="$(ps -o command= -p "$1" 2>/dev/null)" || return 1
+  case "$arg0" in
+    "$2 upgrade"|"$2 upgrade "*|"uvp-updater upgrade"|"uvp-updater upgrade "*) return 0 ;;
+  esac
+  return 1
+}
+
 # proc_pids_by_exe 按**可执行文件绝对路径**列出本包进程的 pid（每行一个）。
 #
 # ⛔ 为什么不能只有 pgrep 一条路：ZLM 会**daemon 化**（自己 fork，pidfile 里
@@ -1581,8 +1617,8 @@ has_pgrep() { command -v pgrep >/dev/null 2>&1; }
 #   /proc 由内核提供、不需要任何外部命令，正好把这条路补上。
 #   有 pgrep 时仍优先用 pgrep（一次调用，胜过遍历整个 /proc）。
 proc_pids_by_exe() {
-  local exe="$1" d pid p
-  local exe_name="${exe##*/}"
+  local exe="$1" d pid p have_readlink=0
+  if command -v readlink >/dev/null 2>&1; then have_readlink=1; fi
   # ⛔⛔ 必须排除「调用者自身」：本函数的 argv 文本里可能就写着这个路径
   #   （例如 `bash -c '<脚本正文>'` 这种调用方式），不排除就会把自己算成
   #   目标进程 —— 判活恒为真、stop 直接自杀（2026-10-12 在 Linux 上跑契约
@@ -1613,11 +1649,13 @@ proc_pids_by_exe() {
   #   ⇒ 判据从「任一 argv 包含」收紧成两级（脚本正文只出现在 `sh -c` 的 argv[1]，
   #     两级都不命中）：
   #       ① /proc/<pid>/exe 就指向它 —— 最准，argv[0] 被改写也照样成立；
-  #       ② argv[0] **恰好**等于绝对路径或程序名（兼容 redis 把 argv[0] 改成 basename）。
-  #   ⛔ 不能只留 ①：无 /proc 的平台（macOS）与 argv[0] 被改名的进程只能靠 ②。
+  #       ② argv[0] 恰好等于本实例的绝对路径。只凭程序名会命中其他安装。
+  #   Linux 上优先按文件身份识别改写了 argv[0] 的进程，无需依赖 readlink。
   _pbe_match() {
     local p_pid="$1" p_link="" p_first=""
-    if [ -L "/proc/$p_pid/exe" ]; then
+    if is_updater_cli "$p_pid" "$exe"; then return 1; fi
+    if [[ "/proc/$p_pid/exe" -ef "$exe" ]]; then return 0; fi
+    if [ "$have_readlink" = 1 ] && [ -L "/proc/$p_pid/exe" ]; then
       p_link="$(readlink "/proc/$p_pid/exe" 2>/dev/null || true)"
       # 可执行文件被删除/升级换掉后，内核会在这个链接末尾加 " (deleted)"。
       p_link="${p_link% (deleted)}"
@@ -1627,7 +1665,7 @@ proc_pids_by_exe() {
       # cmdline 是 NUL 分隔的 argv；只取**第一段**（argv[0]）。
       IFS= read -r -d '' p_first < "/proc/$p_pid/cmdline" || true
       case "$p_first" in
-        "$exe"|"$exe_name") return 0 ;;
+        "$exe") return 0 ;;
       esac
       return 1
     fi
@@ -1637,7 +1675,7 @@ proc_pids_by_exe() {
     #   "不是目标" —— 那会让兜底静默失效（症状又回到「stop 说停了、进程还在」）。
     p_first="$(ps -o comm= -p "$p_pid" 2>/dev/null)" || return 2
     case "$p_first" in
-      "$exe"|"$exe_name") return 0 ;;
+      "$exe") return 0 ;;
     esac
     p_first="$(ps -o command= -p "$p_pid" 2>/dev/null)" || return 2
     case "$p_first" in
@@ -1692,7 +1730,7 @@ proc_alive_by_exe() {
 #   **永远匹配不到**：stop 全程报「已停止」，51004-51014 却仍被它占着，
 #   紧接着 start 在端口预检处被拦下，服务停在「半停」状态
 #   （1.1.13 → 1.1.14 那次就是这么中断的）。
-#   ⇒ 兜底再补一路：命令行里出现 `$ROOT/` 且以 `/<程序名>` 结尾的进程。
+#   ⇒ 兜底再补一路：启动程序的绝对路径以 `$ROOT/` 开头且以 `/<程序名>` 结尾的进程。
 #     ⛔ 只认**本安装根之内**，绝不能退化成「按程序名全局匹配」：
 #       生产机上常挂着另一套部署的同名 MediaServer / redis-server，
 #       全局匹配会把别人的服务杀掉（本包红线，见 stop_by_pidfile 注释）。
@@ -1704,20 +1742,18 @@ proc_pids_under_root_by_name() {
   local self_a="$$" self_b="${BASHPID:-$$}"
   local prefix="${root%/}/"
   _purn_match() {
-    # $1=candidate pid；只有「某个 argv 以 $prefix 开头且以 /$name 结尾」才算本包的。
-    _purn_hit=0
+    # 仅读取 argv[0]。查看旧版程序的命令也可能把旧路径作为参数传入。
+    if is_updater_cli "$1" "$name"; then return 1; fi
     [ -r "/proc/$1/cmdline" ] || return 1
-    while IFS= read -r -d '' arg; do
-      case "$arg" in
-        "$prefix"*)
-          case "$arg" in
-            */"$name") _purn_hit=1 ;;
-          esac
-          ;;
-      esac
-      if [ "$_purn_hit" = 1 ]; then break; fi
-    done < "/proc/$1/cmdline" || true
-    [ "$_purn_hit" = 1 ]
+    IFS= read -r -d '' arg < "/proc/$1/cmdline" 2>/dev/null || return 1
+    case "$arg" in
+      "$prefix"*)
+        case "$arg" in
+          */"$name") return 0 ;;
+        esac
+        ;;
+    esac
+    return 1
   }
   # ⛔ 排除自身（含命令替换 fork 出来的子 shell）：本函数的 argv 里就写着
   #   $ROOT 与程序名，不排会把调用者自己算进去 —— 判活恒为真、stop 自杀。
@@ -1770,7 +1806,7 @@ stop_by_pidfile() {
   local exe_name="${exe_path##*/}"
   if [ -f "$pid_file" ]; then
     pid="$(cat "$pid_file")"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    if [ -n "$pid" ] && ! is_updater_cli "$pid" "$exe_path" && kill -0 "$pid" 2>/dev/null; then
       kill -TERM "$pid" 2>/dev/null || true
       for _ in $(seq 1 40); do
         kill -0 "$pid" 2>/dev/null || break
@@ -1995,6 +2031,8 @@ start_redis() {
   fi
   [ -x "$REDIS_BIN" ] || fail "找不到可执行的 $REDIS_BIN"
 
+  # 迁移或从备份恢复时可能没有空目录，Redis 不会自动创建 --dir。
+  mkdir -p "$DATA/redis"
   # ⛔ AOF 必须开：默认快照策略下，Redis 被 kill -9 时最多丢 1 分钟数据。
   #   平台的登录态、字典缓存都在里面，重启丢数据 = 用户要重新登录且功能异常。
   # ⛔ 追加而非截断：Redis 起不来时，上一次的退出原因就在这个文件里。
@@ -2085,9 +2123,14 @@ start_backend() {
   fi
   export UVP_STANDALONE_ROOT="$ROOT"
   export UVP_VERSION_PATH="$ACTIVE_ROOT/version.json"
-  export UVP_UPDATER_SOCKET="$UPDATER_SOCKET"
-  export UVP_UPDATER_STATE="$UPDATER_STATE"
-  export UVP_UPDATER_GATE_PATH="$UPDATER_GATE_PATH"
+  if [ "${1:-}" = --image-managed ]; then
+    # 一体化镜像通过重建容器升级，没有宿主机助手及其事务闸门。
+    unset UVP_UPDATER_SOCKET UVP_UPDATER_STATE UVP_UPDATER_GATE_PATH
+  else
+    export UVP_UPDATER_SOCKET="$UPDATER_SOCKET"
+    export UVP_UPDATER_STATE="$UPDATER_STATE"
+    export UVP_UPDATER_GATE_PATH="$UPDATER_GATE_PATH"
+  fi
   # 级联抓拍没有浏览器 HTTP 请求可反推入口；这里仅告知后端设备应使用的
   # nginx 明文监听端口，具体地址仍由后端按已注册的 SIP 本地接入地址解析。
   export UVP_DEVICE_HTTP_PORT="$NGINX_HTTP_PORT"
@@ -2869,12 +2912,13 @@ sync_zlm_secret() {
 #   平台侧只报「未返回 JPEG」，没人会想到是配置里那行老路径。
 zlm_template_ffmpeg_bin() {
   [ -f "$ZLM_INI_PKG" ] || return 0
-  tr -d '\r' < "$ZLM_INI_PKG" 2>/dev/null | awk '
+  awk '
+    { sub(/\r$/, "") }
     /^\[/ { sec=$0; gsub(/[[:space:]]/, "", sec); next }
     sec=="[ffmpeg]" && /^[[:space:]]*bin[[:space:]]*=/ {
       line=$0; sub(/^[^=]*=/, "", line); gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
       print line; exit
-    }' || true
+    }' "$ZLM_INI_PKG"
 }
 
 sync_zlm_ports_ini() {
@@ -2987,11 +3031,13 @@ zlm_ffmpeg_check() {
   # （新包：./bin/ffmpeg，按 ZLM 的 exeDir=vendor/zlm 解析）。
   local bin path ini="$ZLM_INI"
   [ -f "$ini" ] || ini="$ZLM_INI_PKG"
-  bin="$(tr -d '\r' < "$ini" | awk '
+  # awk 提前退出时管道上游的 tr 会收到 SIGPIPE，pipefail 会误判启动失败。
+  bin="$(awk '
+    { sub(/\r$/, "") }
     /^\[/ { sec=$0; next }
     sec=="[ffmpeg]" && /^[[:space:]]*bin[[:space:]]*=/ {
       sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit
-    }')"
+    }' "$ini")"
   if [ -z "$bin" ]; then
     log "⚠️  ${ini} 里没有 [ffmpeg] bin —— 通道抓拍不可用（ZLM getSnap 无执行器）"
     return 0
@@ -3359,6 +3405,9 @@ reset_admin_password() {
 }
 
 
+# 一体化容器复用上面的初始化与进程管理函数，自行管理生命周期。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
+
 case "${1:-start}" in
   start)
     print_banner
@@ -3565,9 +3614,10 @@ case "${1:-start}" in
     reset_admin_password "${2:-}"
     ;;
   *)
-    echo "用法: $0 {start|stop|stop-all|restart|status|migrate|start-updater|stop-updater|serve-updater|serve-firewall-agent|reset-password [账号名]}" >&2
+    echo "用法: $0 {start|stop|stop-all|restart|status|upgrade|migrate|start-updater|stop-updater|serve-updater|serve-firewall-agent|reset-password [账号名]}" >&2
     echo "  stop          ：停止业务服务（Redis / ZLM / 后端 / nginx），升级助手继续待命" >&2
     echo "  stop-all      ：上面全停，再停升级助手（确实要整机下线时用）" >&2
+    echo "  upgrade       ：手动升级。执行 $0 upgrade help 查看用法" >&2
     echo "  stop-updater  ：只停升级助手（升级进行中请勿执行）" >&2
     echo "  reset-password：忘记了登录口令时，把账号（默认 admin）的口令还原成出厂口令" >&2
     exit 2

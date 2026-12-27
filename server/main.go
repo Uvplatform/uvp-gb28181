@@ -29,7 +29,7 @@ import (
 	upgrade "uvplatform.com/uvp-gb28181/internal/upgrade"
 
 	_ "uvplatform.com/uvp-gb28181/docs/swagger" // swagger docs
-	_ "uvplatform.com/uvp-gb28181/plugins"
+	"uvplatform.com/uvp-gb28181/plugins"
 
 	// ⛔⛔ 时区数据库必须**内置进二进制**，不能指望目标机自带：
 	// Go 在 Windows 上的 platformZoneSources 是空的，LoadLocation 只认
@@ -57,6 +57,8 @@ import (
 // @host localhost:8080
 // @BasePath /api
 func main() {
+	bootstrap.Initialize()
+	plugins.Initialize()
 	finishApplication(runApplication())
 }
 
@@ -262,6 +264,7 @@ func runApplication() (err error) {
 		app.JobScheduler.Start,
 		func(ctx context.Context) {
 			defer finishMaintenance()
+			go controllers.RunResourceMonitor(ctx)
 			openAPI.RunMaintenance(ctx, func(err error) {
 				app.ZapLog.Error("OpenAPI maintenance unavailable", zap.String("event", "startup.openapi_maintenance_failed"), zap.Error(err))
 			})

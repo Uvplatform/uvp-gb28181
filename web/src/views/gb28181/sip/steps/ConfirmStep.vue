@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { Check, Copy, Rocket, Server } from "lucide-vue-next";
+import { Check, Copy, Network, Rocket, Server } from "lucide-vue-next";
 import type { SipNetworkInterfaces } from "@/api/gb28181";
 import type { SipSetupForm } from "../useSipSetup";
 import { activeSipAddresses } from "../sipSetupRules";
@@ -71,9 +71,9 @@ function mediaField(key: string, label: string, raw: string, rule: MediaAddressR
 }
 
 const mediaFields = computed(() => [
-  mediaField("hook-ip", "平台回调地址（平台默认）", props.form.hookIp, mediaPolicy.value.hookIp),
-  mediaField("sdp-ip", "设备推流地址（平台默认）", props.form.sdpIp, mediaPolicy.value.sdpIp),
-  mediaField("stream-ip", "播放地址（平台默认）", props.form.streamIp, mediaPolicy.value.streamIp)
+  mediaField("hook-ip", "平台回调地址", props.form.hookIp, mediaPolicy.value.hookIp),
+  mediaField("sdp-ip", "设备推流地址", props.form.sdpIp, mediaPolicy.value.sdpIp),
+  mediaField("stream-ip", "播放地址", props.form.streamIp, mediaPolicy.value.streamIp)
 ]);
 </script>
 
@@ -100,7 +100,7 @@ const mediaFields = computed(() => [
           <Server :size="16" />
         </span>
         <h4>设备接入信息</h4>
-        <span class="confirm-card__header-hint">设备端 SIP 配置填以下参数</span>
+        <span class="confirm-card__header-hint">用于设备端 SIP 配置</span>
       </header>
       <div class="confirm-card__rows">
         <div v-for="field in fields" :key="field.key" class="confirm-row">
@@ -123,10 +123,10 @@ const mediaFields = computed(() => [
       </div>
     </section>
 
-    <section class="confirm-card">
+    <section class="confirm-card confirm-card--media">
       <header class="confirm-card__header">
         <span class="confirm-card__icon confirm-card__icon--soft">
-          <Server :size="16" />
+          <Network :size="16" />
         </span>
         <h4>媒体网络默认地址</h4>
         <span class="confirm-card__header-hint">媒体节点可单独覆盖</span>
@@ -157,16 +157,15 @@ const mediaFields = computed(() => [
 <style scoped>
 .confirm-groups {
   display: grid;
-  gap: 14px;
-  max-width: 580px;
-  margin: 0 auto;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
 }
 
 .confirm-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 14px;
   background: var(--uvp-panel-bg, #ffffff);
   border: 1px solid var(--uvp-panel-border, #e8edf5);
   border-radius: 12px;
@@ -216,9 +215,10 @@ const mediaFields = computed(() => [
 /* 部署方式卡:横排 */
 .confirm-card--intro {
   flex-direction: row;
+  grid-column: 1 / -1;
   gap: 12px;
   align-items: center;
-  padding: 12px 16px;
+  padding: 10px 14px;
   background: linear-gradient(120deg, var(--uvp-brand-soft, #e8f2ff) 0%, var(--uvp-panel-bg, #ffffff) 62%);
   border-color: rgb(37 99 235 / 18%);
 }
@@ -226,8 +226,8 @@ const mediaFields = computed(() => [
 .confirm-card__intro-body {
   display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 2px;
+  gap: 10px;
+  align-items: center;
   min-width: 0;
 }
 
@@ -249,15 +249,14 @@ const mediaFields = computed(() => [
 
 .confirm-card__rows {
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 
 .confirm-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
   align-items: center;
-  padding: 6px 2px;
 }
 
 .confirm-row__label {
@@ -276,7 +275,7 @@ const mediaFields = computed(() => [
 .confirm-value {
   min-width: 0;
   font-family: SFMono-Regular, Consolas, Menlo, monospace;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--uvp-brand-strong, #1d4ed8);
   letter-spacing: 0;
@@ -311,10 +310,30 @@ const mediaFields = computed(() => [
   border-color: rgb(5 150 105 / 30%);
 }
 
-@media (width <= 520px) {
+.confirm-card--media .confirm-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+@media (width < 740px) {
+  .confirm-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 440px) {
   .confirm-row {
-    grid-template-columns: 1fr;
-    gap: 4px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .confirm-row__label:empty,
+  .confirm-card__intro-label {
+    display: none;
+  }
+
+  .confirm-card__header {
+    flex-wrap: wrap;
   }
 }
 </style>

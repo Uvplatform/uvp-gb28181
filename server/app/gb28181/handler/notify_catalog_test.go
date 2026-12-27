@@ -35,7 +35,7 @@ func newCatalogPushTest(t *testing.T) (*gorm.DB, *NotifyHandler, *sip.TCPConnect
 	raw, err := db.DB()
 	require.NoError(t, err)
 	raw.SetMaxOpenConns(1)
-	t.Cleanup(func() { raw.Close() })
+	t.Cleanup(func() { _ = raw.Close() })
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbDeviceSubscription{}, &gbmodels.GbChannel{}))
 	reg := NewRegisterHandler(securityTestCfg())
 	reg.SetSecurity(&fakeRegisterSecurity{})

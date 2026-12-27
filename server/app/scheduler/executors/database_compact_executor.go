@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"gorm.io/gorm"
@@ -23,6 +24,9 @@ const (
 	compactMinFreePages = 4000
 	// compactDefaultBudget 单次运行的时间预算，用完即停，第二晚接着回收。
 	compactDefaultBudget = 2 * time.Minute
+	// A checkpoint can lag behind a long-lived reader. Stop this maintenance
+	// task at 16 MiB of pending pages. This is not a cap on business writes.
+	compactWALBacklog = 16 << 20
 )
 
 // DatabaseCompactExecutor 把日志清理腾出来的空闲页逐步还给操作系统。
@@ -56,7 +60,7 @@ func (e *DatabaseCompactExecutor) Execute(ctx context.Context, _ *schedulerhelpe
 		return errors.New("database is unavailable")
 	}
 	// MySQL / PostgreSQL 由各自的表空间机制回收，不存在"文件内空闲页"。
-	if db.Dialector.Name() != "sqlite" {
+	if db.Name() != "sqlite" {
 		schedulerhelper.ReportSummary(ctx, "跳过=非 SQLite 数据库，无需分块回收")
 		return nil
 	}
@@ -93,6 +97,8 @@ func (e *DatabaseCompactExecutor) Execute(ctx context.Context, _ *schedulerhelpe
 	if chunk <= 0 {
 		chunk = compactChunkPages
 	}
+	// Limit a single step on databases using larger than 4 KiB pages too.
+	chunk = min(chunk, max(1, (4<<20)/pageSize))
 	minFree := e.MinFreePages
 	if minFree <= 0 {
 		minFree = compactMinFreePages
@@ -108,6 +114,10 @@ func (e *DatabaseCompactExecutor) Execute(ctx context.Context, _ *schedulerhelpe
 		budget = compactDefaultBudget
 	}
 	deadline := time.Now().Add(budget)
+	var mainPath string
+	if err := db.WithContext(ctx).Raw("SELECT file FROM pragma_database_list WHERE name='main'").Row().Scan(&mainPath); err != nil {
+		return fmt.Errorf("读取 SQLite 主库位置失败: %w", err)
+	}
 	startPages := freePages
 	reclaimed := 0
 	stoppedByBudget := false
@@ -122,11 +132,24 @@ func (e *DatabaseCompactExecutor) Execute(ctx context.Context, _ *schedulerhelpe
 			stoppedByBudget = true
 			break
 		}
+		pause, err := compactWALPause(ctx, db, mainPath, pageSize)
+		if err != nil {
+			reportCompact(ctx, statsNote, startPages, freePages, pageSize, reclaimed, "检查 WAL 进度失败")
+			return fmt.Errorf("检查 WAL 进度失败: %w", err)
+		}
+		if pause != "" {
+			reportCompact(ctx, statsNote, startPages, freePages, pageSize, reclaimed, pause)
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			stoppedByBudget = true
+			break
+		}
 		thisChunk := chunk
 		if freePages < thisChunk {
 			thisChunk = freePages
 		}
-		if err := db.WithContext(ctx).Exec(fmt.Sprintf("PRAGMA incremental_vacuum(%d)", thisChunk)).Error; err != nil {
+		if err := reclaimSQLitePages(ctx, db, thisChunk); err != nil {
 			// 写锁竞争（database is locked）不该让整晚算失败：已回收的已经生效。
 			reportCompact(ctx, statsNote, startPages, freePages, pageSize, reclaimed, "执行中断："+err.Error())
 			return fmt.Errorf("增量回收空闲页失败: %w", err)
@@ -156,8 +179,57 @@ func (e *DatabaseCompactExecutor) Execute(ctx context.Context, _ *schedulerhelpe
 	return nil
 }
 
+func compactWALPause(ctx context.Context, db *gorm.DB, mainPath string, pageSize int) (string, error) {
+	if mainPath == "" {
+		return "", nil
+	}
+	// A small or absent WAL cannot contain this much pending data. A large
+	// WAL may simply be reused, so file length alone must never stop a sweep.
+	info, err := os.Stat(mainPath + "-wal")
+	if errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() < compactWALBacklog) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var busy, total, done int64
+	// PASSIVE does not wait for readers or writers, and does not force a
+	// truncate. It may return success even with a backlog.
+	if err := db.WithContext(ctx).Raw("PRAGMA main.wal_checkpoint(PASSIVE)").Row().Scan(&busy, &total, &done); err != nil {
+		return "", err
+	}
+	if busy != 0 {
+		return "WAL 检查点正忙，本轮暂停回收", nil
+	}
+	if total > done && done >= 0 {
+		if pending := (total - done) * int64(pageSize); pending >= compactWALBacklog {
+			return fmt.Sprintf("WAL 仍有约 %s 未写回，本轮暂停回收，请检查长读事务", humanBytes(pending)), nil
+		}
+	}
+	return "", nil
+}
+
+func reclaimSQLitePages(ctx context.Context, db *gorm.DB, pages int) error {
+	// SQLite 每移动一页就返回一次 SQLITE_ROW（无列）。本项目驱动的
+	// Exec 在第一行就结束，必须迭代到 SQLITE_DONE 才能完成这一小批。
+	if pages <= 0 {
+		return errors.New("回收页数必须为正数")
+	}
+	rows, err := db.WithContext(ctx).Raw(fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages)).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func reportCompact(ctx context.Context, statsNote string, startPages, freePages, pageSize, reclaimed int, note string) {
-	summary := fmt.Sprintf("空闲页 %d→%d（归还约 %s，每页 %d 字节）",
+	summary := fmt.Sprintf("空闲页 %d→%d（净减少约 %s，每页 %d 字节）",
 		startPages, freePages, humanBytes(int64(reclaimed)*int64(pageSize)), pageSize)
 	if note != "" {
 		summary += "；" + note

@@ -99,7 +99,7 @@ func (c *SyncCache) Sync(scope, since string, tree []DirectoryNodeVO) TreeSync {
 	if _, ok := c.entries[key]; !ok && size <= maxBytes {
 		for len(c.entries) >= 64 || c.bytes+size > maxBytes {
 			var oldest string
-			var order uint64 = ^uint64(0)
+			var order = ^uint64(0)
 			for k, v := range c.entries {
 				if v.order < order {
 					oldest, order = k, v.order

@@ -205,7 +205,7 @@ func validateTrustedDirectory(path string, info os.FileInfo, allowedOwners []uin
 		return fmt.Errorf("%s owner UID %d is not trusted", path, owner)
 	}
 	mode := info.Mode()
-	if mode.Perm()&0022 != 0 && !(owner == 0 && mode&os.ModeSticky != 0) {
+	if mode.Perm()&0022 != 0 && (owner != 0 || mode&os.ModeSticky == 0) {
 		return fmt.Errorf("%s must not be group/world writable", path)
 	}
 	return nil
@@ -322,7 +322,7 @@ func initializeSharedGate(path string, groupIDs ...uint32) error {
 	if err != nil {
 		return fmt.Errorf("create shared updater gate: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if err := file.Chmod(0640); err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("protect shared updater gate: %w", err)
@@ -348,7 +348,7 @@ func initializeSharedGate(path string, groupIDs ...uint32) error {
 	if err != nil {
 		return fmt.Errorf("open shared updater gate directory: %w", err)
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	if err := dir.Sync(); err != nil {
 		return fmt.Errorf("sync shared updater gate directory: %w", err)
 	}

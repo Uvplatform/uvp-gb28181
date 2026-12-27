@@ -103,6 +103,7 @@ func PruneCompletedArtifacts(ctx context.Context, store *TaskStore, layout Regis
 		for _, entry := range []struct{ root, name string }{
 			{layout.Releases, r.TaskID},
 			{filepath.Join(layout.State, "backups"), r.TaskID},
+			{filepath.Join(layout.State, "backup-reports"), r.TaskID + ".json"},
 			{filepath.Join(layout.State, "prepared-backups"), r.TaskID},
 			{filepath.Join(layout.State, "migration-staging"), r.TaskID},
 			{filepath.Join(layout.State, "compose-staging"), r.TaskID},
@@ -144,7 +145,7 @@ func removeOwnedArtifact(root, name string) error {
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	if err := dir.RemoveAll(name); err != nil {
 		return fmt.Errorf("remove completed upgrade artifact: %w", err)
 	}
@@ -178,22 +179,22 @@ func openCleanupRoot(path string) (*os.Root, error) {
 		}
 		before, err := dir.Lstat(component)
 		if err != nil {
-			dir.Close()
+			_ = dir.Close()
 			return nil, err
 		}
 		if !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
-			dir.Close()
+			_ = dir.Close()
 			return nil, errors.New("cleanup ancestor is not a real directory")
 		}
 		next, err := dir.OpenRoot(component)
 		if err != nil {
-			dir.Close()
+			_ = dir.Close()
 			return nil, err
 		}
 		after, err := next.Stat(".")
-		dir.Close()
+		_ = dir.Close()
 		if err != nil || !os.SameFile(before, after) {
-			next.Close()
+			_ = next.Close()
 			return nil, errors.New("cleanup directory changed while opening")
 		}
 		dir = next

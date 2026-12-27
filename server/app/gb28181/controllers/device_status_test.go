@@ -68,11 +68,11 @@ func TestDeviceMgmtGetDeviceStatusComposesChannelRecordAndResolvedAlarmFact(t *t
 	channel := &gbmodels.GbChannel{DeviceID: "D", ChannelID: "C", Status: gbmodels.ChannelStatusOnline}
 	require.NoError(t, db.Create(channel).Error)
 	alarm := &gbmodels.GbChannel{
-		OwnerDeptID: 1,
-		ChannelType: "134",
-		ChannelID: "A",
-		DeviceID: "D",
-		Name: "门磁",
+		OwnerDeptID:    1,
+		ChannelType:    "134",
+		ChannelID:      "A",
+		DeviceID:       "D",
+		Name:           "门磁",
 		CatalogPresent: true,
 	}
 	require.NoError(t, db.Create(alarm).Error)
@@ -116,13 +116,13 @@ func TestDeviceMgmtGetDeviceStatusReportsAmbiguousAlarmTargets(t *testing.T) {
 	now := time.Now()
 	for index, code := range []string{"A1", "A2"} {
 		alarm := &gbmodels.GbChannel{
-		OwnerDeptID: 1,
-		ChannelType: "134",
-		ChannelID: code,
-		DeviceID: "D",
-		Name: code,
-		CatalogPresent: true,
-	}
+			OwnerDeptID:    1,
+			ChannelType:    "134",
+			ChannelID:      code,
+			DeviceID:       "D",
+			Name:           code,
+			CatalogPresent: true,
+		}
 		require.NoError(t, db.Create(alarm).Error)
 		require.NoError(t, db.Model(alarm).Update("parent_id", "C").Error)
 		guardState := gbmodels.ControlStateOn
@@ -165,11 +165,11 @@ func TestDeviceMgmtGetDeviceStatusUsesUnknownFreshnessWhenResolvedAlarmHasNoFact
 	channel := &gbmodels.GbChannel{DeviceID: "D", ChannelID: "C", Status: gbmodels.ChannelStatusOnline}
 	require.NoError(t, db.Create(channel).Error)
 	alarm := &gbmodels.GbChannel{
-		OwnerDeptID: 1,
-		ChannelType: "134",
-		ChannelID: "A",
-		DeviceID: "D",
-		Name: "门磁",
+		OwnerDeptID:    1,
+		ChannelType:    "134",
+		ChannelID:      "A",
+		DeviceID:       "D",
+		Name:           "门磁",
 		CatalogPresent: true,
 	}
 	require.NoError(t, db.Create(alarm).Error)

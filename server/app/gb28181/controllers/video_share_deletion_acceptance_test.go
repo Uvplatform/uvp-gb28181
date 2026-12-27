@@ -139,7 +139,7 @@ func TestVideoShareDeletionAuditFailureRollsBackSourceAndShare(t *testing.T) {
 			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("video_share_deletion_audit_failure", func(tx *gorm.DB) {
 				if tx.Statement.Table == (basemodels.SysOperationLog{}).TableName() {
 					auditAttempts++
-					tx.AddError(failure)
+					_ = tx.AddError(failure)
 				}
 			}))
 			t.Cleanup(func() { _ = db.Callback().Create().Remove("video_share_deletion_audit_failure") })

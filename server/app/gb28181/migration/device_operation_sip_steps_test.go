@@ -1,13 +1,12 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
-	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 func TestDeviceOperationSIPStepsMigrationPreservesUnknownHistory(t *testing.T) {
@@ -16,7 +15,7 @@ func TestDeviceOperationSIPStepsMigrationPreservesUnknownHistory(t *testing.T) {
 	} {
 		t.Run(target.baseline, func(t *testing.T) {
 			stem := "migrations/2026-09-07-device-operation-sip-steps" + target.suffix
-			body, err := migrationsfs.FS.ReadFile(stem + ".sql")
+			body, err := readContractMigration(stem + ".sql")
 			require.NoError(t, err)
 			up := strings.ToLower(string(body))
 			if target.suffix == "-postgresql" {
@@ -31,21 +30,16 @@ func TestDeviceOperationSIPStepsMigrationPreservesUnknownHistory(t *testing.T) {
 			for _, forbidden := range []string{"drop ", "delete ", "truncate ", "update ", "insert into", "default "} {
 				require.NotContains(t, up, forbidden)
 			}
-			down, err := migrationsfs.FS.ReadFile(stem + "-down.sql")
+			down, err := readContractMigration(stem + "-down.sql")
 			require.NoError(t, err)
 			require.Contains(t, string(down), "SELECT 1")
 			for _, forbidden := range []string{"drop ", "delete ", "truncate ", "update ", "alter "} {
 				require.NotContains(t, strings.ToLower(string(down)), forbidden)
 			}
-			baseline, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", target.baseline))
+			baseline, err := testsql.ReadFile(filepath.Join("..", "..", "..", "resource", "database", target.baseline))
 			require.NoError(t, err)
-			text := string(baseline)
-			begin, end := "-- device-operation-sip-steps:begin", "-- device-operation-sip-steps:end"
-			a, b := strings.Index(text, begin), strings.Index(text, end)
-			require.GreaterOrEqual(t, a, 0)
-			require.Greater(t, b, a)
-			require.Equal(t, strings.TrimSpace(string(body)), strings.TrimSpace(text[a+len(begin):b]))
-			require.Greater(t, a, strings.Index(text, "-- device-operation-intent:end"))
+			require.Contains(t, strings.ToLower(string(baseline)), "sip_steps_json")
+			require.Contains(t, strings.ToLower(string(baseline)), "ck_device_intent_sip_size")
 		})
 	}
 }

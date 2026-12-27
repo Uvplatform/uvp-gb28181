@@ -65,15 +65,15 @@ func parseChildren(b []byte) ([]*node, error) {
 		size := uint64(binary.BigEndian.Uint32(b[0:4]))
 		typ := string(b[4:8])
 		hdr := 8
-		switch {
-		case size == 1:
+		switch size {
+		case 1:
 			if len(b) < 16 {
 				return nil, fmt.Errorf("mp4join: box %q 头部被截断", typ)
 			}
 			size = binary.BigEndian.Uint64(b[8:16])
 			hdr = 16
 
-		case size == 0:
+		case 0:
 			size = uint64(len(b))
 		}
 		if size < uint64(hdr) || size > uint64(len(b)) {

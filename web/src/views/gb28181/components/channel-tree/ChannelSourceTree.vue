@@ -1301,6 +1301,7 @@ defineExpose({ openFavoriteDialogForChannels });
       <div v-if="view === 'devices' && canViewDevices" class="tree-pagination" :aria-label="`共 ${deviceListTotal} 台设备`">
         <span class="device-total">共 {{ deviceListTotal }} 台</span>
         <a-pagination
+          class="uvp-pagination-bar"
           simple
           size="mini"
           :current="devicePage"

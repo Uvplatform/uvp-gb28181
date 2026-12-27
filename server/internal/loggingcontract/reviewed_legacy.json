@@ -272,16 +272,6 @@
   {
     "package_path": "uvplatform.com/uvp-gb28181/app/gb28181",
     "file": "app/gb28181/bootstrap.go",
-    "function": "setupZLMSchedulerLog",
-    "receiver": "",
-    "method": "Info",
-    "message": "GB28181 ZLM 调度日志服务已启动(buffer=1000, retention=7d)",
-    "count": 1,
-    "reason": "Reviewed T12 historical startup/background site: static message and typed safe errors or primitive status fields; plan 4.3 permits legacy.log."
-  },
-  {
-    "package_path": "uvplatform.com/uvp-gb28181/app/gb28181",
-    "file": "app/gb28181/bootstrap.go",
     "function": "setupZLMSchedulerController",
     "receiver": "",
     "method": "Info",

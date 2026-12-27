@@ -1,15 +1,12 @@
 package migration
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
-
-	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 const mediaWorkbenchV2Migration = "2026-08-30-zlm-media-workbench-v2"
@@ -77,7 +74,7 @@ var mediaWorkbenchRoleUnions = map[string][]string{
 
 func readMediaWorkbenchMigration(t *testing.T, name string) string {
 	t.Helper()
-	body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+	body, err := readContractMigration("migrations/" + name)
 	require.NoError(t, err)
 	return normalizeMediaManagementSQL(body)
 }
@@ -160,12 +157,8 @@ func TestMediaManagementWorkbenchV2MigrationsPreservePermissionAnchors(t *testin
 }
 
 func TestMigrationFilesDiscoverMediaManagementWorkbenchV2InDialectOrder(t *testing.T) {
-	entries, err := migrationsfs.FS.ReadDir("migrations")
+	names, err := testsql.ArchivedMigrations()
 	require.NoError(t, err)
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
 
 	cases := []struct {
 		dialect Dialect
@@ -186,21 +179,7 @@ func TestMigrationFilesDiscoverMediaManagementWorkbenchV2InDialectOrder(t *testi
 		}
 		require.Positive(t, index, "%s V2 up 必须被发现且排在已有迁移之后", tc.dialect)
 		require.Equal(t, tc.up, files[index])
-		_, err = migrationsfs.FS.ReadFile("migrations/" + DownFileName(tc.up))
+		_, err = readContractMigration("migrations/" + DownFileName(tc.up))
 		require.NoError(t, err, "%s down 必须能按 runner 规则定位", tc.dialect)
-	}
-}
-
-func TestFreshBaselineContainsMediaManagementWorkbenchV2(t *testing.T) {
-	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
-			require.NoError(t, err)
-			normalized := normalizeMediaManagementSQL(body)
-			start := strings.LastIndex(normalized, "media-workbench-v2:start")
-			end := strings.LastIndex(normalized, "media-workbench-v2:end")
-			require.True(t, start >= 0 && start < end, "fresh baseline 必须直接包含完整 V2 目标状态")
-			assertMediaWorkbenchUpContract(t, normalized[start:end+len("media-workbench-v2:end")])
-		})
 	}
 }

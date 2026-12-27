@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
+import type { RecordingAvailability, RecordingFile, RecordingMetadataState } from "./api";
 
 const api = vi.hoisted(() => ({
   listRecordingFiles: vi.fn(),
@@ -38,7 +39,10 @@ import RecordingWorkspacePanel from "./RecordingWorkspacePanel.vue";
 const shellSource = readFileSync(resolve(process.cwd(), "src/views/gb28181/cloud-recordings/index.vue"), "utf8");
 const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/cloud-recordings/RecordingWorkspacePanel.vue"), "utf8");
 
-const file = (availability = "available", metadataState = "complete") => ({
+const file = (
+  availability: RecordingAvailability = "available",
+  metadataState: RecordingMetadataState = "complete"
+): RecordingFile => ({
   id: "9007199254740993",
   fileKey: "digest",
   channelId: "12",
@@ -377,7 +381,7 @@ describe("CloudRecordings", () => {
     expect(wrapper.find("[data-testid='reconciliation-success-icon']").exists()).toBe(true);
   });
 
-  it.each(["node_offline", "node_missing", "file_missing", "access_unavailable"])(
+  it.each<RecordingAvailability>(["node_offline", "node_missing", "file_missing", "access_unavailable"])(
     "hides access actions for %s",
     async availability => {
       api.listRecordingFiles.mockResolvedValue(pageResult([file(availability)]));

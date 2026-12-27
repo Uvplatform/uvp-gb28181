@@ -41,7 +41,7 @@ func GetAreaListInstance(contexts ...context.Context) AreaModelList {
 				zap.String("event", "models.area.load_failed"),
 				zap.String("phase", "open"),
 				zap.String("path", AREAPATH),
-				logging.Error(err))
+				logging.ErrorMetadata(err))
 			return
 		}
 		defer func() { _ = file.Close() }()
@@ -51,7 +51,7 @@ func GetAreaListInstance(contexts ...context.Context) AreaModelList {
 				zap.String("event", "models.area.load_failed"),
 				zap.String("phase", "decode"),
 				zap.String("path", AREAPATH),
-				logging.Error(err))
+				logging.ErrorMetadata(err))
 		}
 	})
 	return instance

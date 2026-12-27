@@ -37,7 +37,6 @@ vi.mock("@/api/service-upgrade", () => ({
   setServiceUpgradeAutoCheck: vi.fn()
 }));
 
-import { APP_VERSION } from "@/config/version";
 import { consumeUpgradeAutoCheck, requestUpgradeAutoCheck } from "@/hooks/useUpgradeNotice";
 import ServiceUpgradePage from "./index.vue";
 
@@ -94,7 +93,7 @@ describe("前往升级：真路由器下的落地自动检查", () => {
     api.getStatus.mockReset().mockResolvedValue({
       code: 0,
       data: {
-        current: { version: APP_VERSION, build_id: "current" },
+        current: { version: "1.1.0", build_id: "current" },
         deployment: "systemd",
         releaseSourceConfigured: true,
         capabilities: { onlineCheck: true, offlineImport: true, apply: true, rollback: true, updaterProtocol: 1 },

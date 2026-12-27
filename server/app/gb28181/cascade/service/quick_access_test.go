@@ -29,7 +29,7 @@ func TestQuickAccessResolveExchangesOnlyWithFixedEndpointAndTokenBody(t *testing
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		require.Equal(t, map[string]string{"token": quickToken}, body)
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"code":0,"data":`+quickPayload+`}`)
+		_, _ = fmt.Fprint(w, `{"code":0,"data":`+quickPayload+`}`)
 	}))
 	defer upstream.Close()
 	// An environment proxy must never receive this bearer token.
@@ -113,7 +113,7 @@ func TestQuickAccessClassifiesRemoteFailureWithoutReflectingSecrets(t *testing.T
 		{200, strings.Repeat("x", 65537), 502, "过大"},
 	} {
 		t.Run(fmt.Sprintf("%d-%s", tc.status, tc.text), func(t *testing.T) {
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); fmt.Fprint(w, tc.body) }))
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); _, _ = fmt.Fprint(w, tc.body) }))
 			defer upstream.Close()
 			value, failure := ResolveQuickAccess(context.Background(), upstream.URL+"/gb28181/qr#t="+quickToken)
 			require.Nil(t, value)
@@ -127,7 +127,9 @@ func TestQuickAccessClassifiesRemoteFailureWithoutReflectingSecrets(t *testing.T
 }
 
 func TestQuickAccessKeepsCertificateValidationAndHonorsCancellation(t *testing.T) {
-	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"code":0,"data":`+quickPayload+`}`) }))
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"code":0,"data":`+quickPayload+`}`)
+	}))
 	defer tlsServer.Close()
 	value, failure := ResolveQuickAccess(context.Background(), tlsServer.URL+"/gb28181/qr#t="+quickToken)
 	require.Nil(t, value)

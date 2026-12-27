@@ -131,6 +131,7 @@ function runUnderRoot(root, name) {
   const src = [
     'set -uo pipefail',
     'has_pgrep() { command -v pgrep >/dev/null 2>&1; }',
+    fn('is_updater_cli'),
     fn('proc_pids_under_root_by_name'),
     'proc_pids_under_root_by_name "$1" "$2"',
     '',
@@ -175,5 +176,18 @@ test('行为：不认安装根之外的同名进程（不误杀别人部署的�
     child.kill('SIGKILL');
     rmSync(root, { recursive: true, force: true });
     rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('行为：查看旧程序路径的命令不会被当成要停止的旧服务', { skip: skipNoProc }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'uvp-ctl-path-arg-'));
+  const stale = join(root, 'vendor', 'zlm', 'MediaServer');
+  const reader = spawn('/bin/bash', ['-c', 'read -r _', 'inspect', stale], { stdio: ['pipe', 'ignore', 'ignore'] });
+  try {
+    assert.ok(reader.pid);
+    assert.ok(!runUnderRoot(root, 'MediaServer').includes(String(reader.pid)));
+  } finally {
+    reader.kill('SIGKILL');
+    rmSync(root, { recursive: true, force: true });
   }
 });

@@ -518,7 +518,7 @@ const assignmentPagination = computed(() => ({
   showTotal: true,
   showJumper: true,
   showPageSize: true,
-  pageSizeOptions: [20, 50, 100]
+  pageSizeOptions: [10, 20, 50, 100]
 }));
 const assignedPagination = computed(() => ({
   current: assignedPaginationState.current,
@@ -527,7 +527,7 @@ const assignedPagination = computed(() => ({
   showTotal: true,
   showJumper: true,
   showPageSize: true,
-  pageSizeOptions: [20, 50, 100]
+  pageSizeOptions: [10, 20, 50, 100]
 }));
 /** 已分配通道的展示行：接口字段是 channelName/channelCode，表格里统一成 name/code。 */
 type AssignedRow = {

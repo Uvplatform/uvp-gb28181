@@ -42,7 +42,8 @@ test('Windows 助手不再把 resource 当持久目录：按条目快照/激活/
 test('resource 合并规则：uploads 下仅 seed 随包更新，其余用户数据保留', () => {
   assert.match(bundle, /if upload\.Name\(\) == "seed"/);
   // 枚举 resource/public 子项时必须跳过 uploads 整目录，改成只挑 seed
-  assert.match(bundle, /if childName != "uploads" \|\| !child\.IsDir\(\)/);
+  assert.match(bundle, /if !strings\.EqualFold\(childName, "uploads"\)/);
+  assert.match(bundle, /if !child\.IsDir\(\) \{\s+continue/);
   assert.match(bundle, /func SyncFromCandidate\(root, state string\)/);
   assert.match(bundle, /filepath\.Join\(state, "candidate"\)/);
   assert.match(bundle, /identity\.Version != current\.Version \|\| identity\.BuildID != current\.BuildID/);

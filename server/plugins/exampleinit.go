@@ -4,12 +4,13 @@ import (
 	"os"
 	"strings"
 
-	_ "uvplatform.com/uvp-gb28181/plugins/example/routes"
+	"uvplatform.com/uvp-gb28181/plugins/example/routes"
 	"uvplatform.com/uvp-gb28181/plugins/example/scheduler"
 )
 
-// 插件初始化时自动执行
-func init() {
+// Initialize registers plugin executors after the scheduler has been created.
+func Initialize() {
+	routes.Register()
 	// 纯运维入口不初始化 JobScheduler:
 	// 此时注册执行器会 nil panic,必须先短路
 	if maintenanceCommandRequested() {

@@ -1,42 +1,38 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-// TestDeviceConfigFamilyFreshInstallUsesTheMigrationBlock 新装库的快照必须含
+// TestDeviceConfigFamilyFreshInstallMatchesSchemaAndAPI 新装库的快照必须含
 // **同语义**的建表与权限块 —— 见 models/gb_device_config_ddl_test.go 里那段
 // runner 基线语义的说明（空版本表 ⇒ 全部迁移被标记已应用而不执行）。
 //
 // ⛔ 这里断言的是「同一批物件」而不是「逐字节相同」：快照里的建表语句按各方言惯例
 // 加了反引号 / NOW() / ON CONFLICT，与迁移文件不逐字一致，语义一致即可。
-func TestDeviceConfigFamilyFreshInstallUsesTheMigrationBlock(t *testing.T) {
+func TestDeviceConfigFamilyFreshInstallMatchesSchemaAndAPI(t *testing.T) {
 	for suffix, snapshot := range map[string]string{
 		"":            "uvp-gb28181.sql",
 		"-postgresql": "postgresql_converted.sql",
 		"-sqlserver":  "sqlserver_converted.sql",
 	} {
 		t.Run(snapshot, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database", snapshot))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database", snapshot))
 			require.NoError(t, err)
 			text := string(body)
 
-			require.Contains(t, text, "-- device-config-family:start", "%s 缺少建表块", snapshot)
-			require.Contains(t, text, "-- device-config-family:end", "%s 建表块未闭合", snapshot)
-			require.Contains(t, text, "-- device-config-family-permissions:start", "%s 缺少权限块", snapshot)
-			require.Contains(t, text, "-- device-config-family-permissions:end", "%s 权限块未闭合", snapshot)
-			require.Contains(t, text, "gb_device_config")
+			require.Contains(t, normalizeWorkRecordingPermissionSQL(text), "create table gb_device_config (")
 			require.Contains(t, text, deviceConfigFamilyAPIPath)
 
 			// 另三个方言的 up 文件也必须存在同名块，否则「快照与迁移同源」这句话就没有依据。
-			up, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations",
+			up, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations",
 				"2026-09-19-device-config-family"+suffix+".sql"))
 			require.NoError(t, err)
 			require.Contains(t, string(up), "gb_device_config")
@@ -104,7 +100,7 @@ func TestDeviceConfigFamilyPermissionMigrationIsScopedAndReversible(t *testing.T
 			}
 
 			path := filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-19-device-config-family"+suffix)
-			upBytes, err := os.ReadFile(path + ".sql")
+			upBytes, err := testsql.ReadFile(path + ".sql")
 			require.NoError(t, err)
 			sections := strings.Split(string(upBytes), "-- device-config-family-permissions:start")
 			require.Len(t, sections, 2, "up 迁移缺少权限段标记")
@@ -143,7 +139,7 @@ func TestDeviceConfigFamilyPermissionMigrationIsScopedAndReversible(t *testing.T
 				require.Equal(t, want, count, query)
 			}
 
-			downBytes, err := os.ReadFile(path + "-down.sql")
+			downBytes, err := testsql.ReadFile(path + "-down.sql")
 			require.NoError(t, err)
 			// 落库表的回收集在方言 DDL 里（sqlite 执行不了 SQL Server 那份），
 			// 所以按文本断言三份 down 都回收了它 —— 只断言 DML 会漏掉这个物件。

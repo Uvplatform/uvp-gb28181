@@ -187,7 +187,7 @@ func (p RuntimeIdentityProbe) fetch(ctx context.Context, client *http.Client, en
 	if err != nil {
 		return RuntimeIdentity{}, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return RuntimeIdentity{}, fmt.Errorf("readiness endpoint returned HTTP %d", response.StatusCode)
 	}

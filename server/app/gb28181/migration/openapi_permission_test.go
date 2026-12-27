@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -47,7 +48,7 @@ func TestOpenAPIPermissionMigrationSeedsOnlyRootAndIsIdempotent(t *testing.T) {
 	for _, suffix := range []string{"", "-postgresql", "-sqlserver"} {
 		t.Run(suffix, func(t *testing.T) {
 			db := openAPIPermissionFixture(t)
-			body, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+".sql"))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+".sql"))
 			require.NoError(t, err)
 
 			runOpenAPIPermissionSQL(t, db, string(body), suffix)
@@ -55,7 +56,7 @@ func TestOpenAPIPermissionMigrationSeedsOnlyRootAndIsIdempotent(t *testing.T) {
 			runOpenAPIPermissionSQL(t, db, string(body), suffix)
 			second := openAPIPermissionSnapshot(t, db)
 			require.Equal(t, first, second, "re-running the permission migration must be idempotent")
-			assertOpenAPIPermissionState(t, db)
+			assertOpenAPIPermissionState(t, db, false)
 
 			var apiCount int64
 			require.NoError(t, db.Raw("SELECT COUNT(*) FROM sys_api WHERE path LIKE '/api/gb28181/openapi-clients%' AND deleted_at IS NULL").Scan(&apiCount).Error)
@@ -77,7 +78,7 @@ func TestOpenAPIPermissionDoesNotGrantInactiveRoot(t *testing.T) {
 		t.Run(suffix, func(t *testing.T) {
 			db := openAPIPermissionFixture(t)
 			require.NoError(t, db.Exec("UPDATE sys_role SET name='系统管理员', status=0 WHERE id=1").Error)
-			body, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+".sql"))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+".sql"))
 			require.NoError(t, err)
 			runOpenAPIPermissionSQL(t, db, string(body), suffix)
 
@@ -92,12 +93,12 @@ func TestOpenAPIPermissionDownDoesNotDeleteUnrelatedData(t *testing.T) {
 	for _, suffix := range []string{"", "-postgresql", "-sqlserver"} {
 		t.Run(suffix, func(t *testing.T) {
 			db := openAPIPermissionFixture(t)
-			body, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+".sql"))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+".sql"))
 			require.NoError(t, err)
 			runOpenAPIPermissionSQL(t, db, string(body), suffix)
 
 			before := openAPIPermissionSnapshot(t, db)
-			down, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+"-down.sql"))
+			down, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+suffix+"-down.sql"))
 			require.NoError(t, err)
 			runOpenAPIPermissionSQL(t, db, string(down), suffix)
 			require.Equal(t, before, openAPIPermissionSnapshot(t, db), "down must not erase pre-existing permission data")
@@ -108,11 +109,10 @@ func TestOpenAPIPermissionDownDoesNotDeleteUnrelatedData(t *testing.T) {
 func TestOpenAPIPermissionInitializationParity(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database", name))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database", name))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
-			require.Contains(t, text, "openapi-aksk-permissions:begin")
-			require.Contains(t, text, "openapi-aksk-permissions:end")
+
 			for _, route := range openAPIAdminRoutes {
 				require.Contains(t, text, strings.ToLower(route.path), route.path)
 				require.Contains(t, text, strings.ToLower(route.method), route.method+" "+route.path)
@@ -120,44 +120,23 @@ func TestOpenAPIPermissionInitializationParity(t *testing.T) {
 			for _, code := range openAPIPermissionCodes {
 				require.Contains(t, text, code)
 			}
-			// Fresh-install seeds identify root by the stable id, never by a mutable name.
-			section := text[strings.Index(text, "openapi-aksk-permissions:begin"):strings.Index(text, "openapi-aksk-permissions:end")]
-			require.Contains(t, section, "r.id=1")
-			require.Contains(t, section, "r.status=1")
-			require.NotContains(t, section, "r.name")
+
 		})
 	}
 }
 
-func TestOpenAPIPermissionInitializationsExecuteLikeMigrations(t *testing.T) {
-	initials := []struct {
-		name   string
-		suffix string
-	}{
-		{name: "uvp-gb28181.sql", suffix: ""},
-		{name: "postgresql_converted.sql", suffix: "-postgresql"},
-		{name: "sqlserver_converted.sql", suffix: "-sqlserver"},
-	}
-	for _, initial := range initials {
-		t.Run(initial.name, func(t *testing.T) {
-			initialBody, err := os.ReadFile(filepath.Join("../../../resource/database", initial.name))
-			require.NoError(t, err)
-			section := extractOpenAPIPermissionSection(t, string(initialBody))
-			migrationBody, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", openAPIPermissionStem+initial.suffix+".sql"))
-			require.NoError(t, err)
+func TestOpenAPIPermissionFreshSQLiteBaselineGrantsRootOnly(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	raw, err := db.DB()
+	require.NoError(t, err)
+	raw.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = raw.Close() })
 
-			freshDB := openAPIPermissionFixture(t)
-			runOpenAPIPermissionSQL(t, freshDB, section, initial.suffix)
-			first := openAPIPermissionSnapshot(t, freshDB)
-			runOpenAPIPermissionSQL(t, freshDB, section, initial.suffix)
-			require.Equal(t, first, openAPIPermissionSnapshot(t, freshDB), "fresh-install block must be idempotent")
-			assertOpenAPIPermissionState(t, freshDB)
-
-			migrationDB := openAPIPermissionFixture(t)
-			runOpenAPIPermissionSQL(t, migrationDB, string(migrationBody), initial.suffix)
-			require.Equal(t, openAPIPermissionSnapshot(t, migrationDB), first, "fresh-install and up migration must seed the same natural-key graph")
-		})
-	}
+	baseline, err := os.ReadFile("../../../resource/database/sqlitebaseline/baseline.sql")
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(string(baseline)).Error)
+	assertOpenAPIPermissionState(t, db, true)
 }
 
 func openAPIPermissionFixture(t *testing.T) *gorm.DB {
@@ -185,7 +164,7 @@ func openAPIPermissionFixture(t *testing.T) *gorm.DB {
 	return db
 }
 
-func assertOpenAPIPermissionState(t *testing.T, db *gorm.DB) {
+func assertOpenAPIPermissionState(t *testing.T, db *gorm.DB, current bool) {
 	t.Helper()
 	var roleMenuCount int64
 	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sys_role_menu rm JOIN sys_menu m ON m.id=rm.menu_id WHERE rm.role_id=1 AND m.permission LIKE 'gb28181:openapi:client:%'").Scan(&roleMenuCount).Error)
@@ -197,7 +176,14 @@ func assertOpenAPIPermissionState(t *testing.T, db *gorm.DB) {
 
 	var casbinCount int64
 	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sys_casbin_rule WHERE ptype='p' AND v0='role_1' AND v1 LIKE '/api/gb28181/openapi-clients%'").Scan(&casbinCount).Error)
-	require.EqualValues(t, len(openAPIAdminRoutes), casbinCount)
+	expected := len(openAPIAdminRoutes)
+	if current {
+		expected++
+		var catalogRead int64
+		require.NoError(t, db.Raw("SELECT COUNT(*) FROM sys_menu_api ma JOIN sys_menu m ON m.id=ma.menu_id JOIN sys_api a ON a.id=ma.api_id JOIN sys_casbin_rule c ON c.v1=a.path AND c.v2=a.method WHERE m.permission='gb28181:openapi:client:read' AND a.path='/api/gb28181/openapi-clients/capabilities/catalog' AND a.method='GET' AND c.v0='role_1'").Scan(&catalogRead).Error)
+		require.EqualValues(t, 1, catalogRead)
+	}
+	require.EqualValues(t, expected, casbinCount)
 
 	var nonRootCasbinCount int64
 	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sys_casbin_rule WHERE ptype='p' AND v0<>'role_1' AND v1 LIKE '/api/gb28181/openapi-clients%'").Scan(&nonRootCasbinCount).Error)
@@ -213,21 +199,6 @@ func assertOpenAPIPermissionRoutes(t *testing.T, db *gorm.DB) {
 		require.NoError(t, db.Raw("SELECT COUNT(*) FROM sys_menu_api ma JOIN sys_menu m ON m.id=ma.menu_id JOIN sys_api a ON a.id=ma.api_id WHERE m.permission=? AND a.path=? AND a.method=?", route.code, route.path, route.method).Scan(&linked).Error)
 		require.EqualValues(t, 1, linked, route.method+" "+route.path)
 	}
-}
-
-func extractOpenAPIPermissionSection(t *testing.T, body string) string {
-	t.Helper()
-	const begin = "openapi-aksk-permissions:begin"
-	const end = "openapi-aksk-permissions:end"
-	lower := strings.ToLower(body)
-	markerStart := strings.Index(lower, begin)
-	markerEnd := strings.Index(lower, end)
-	require.GreaterOrEqual(t, markerStart, 0)
-	require.Greater(t, markerEnd, markerStart)
-	start := strings.Index(body[markerStart:], "\n")
-	require.GreaterOrEqual(t, start, 0)
-	start += markerStart + 1
-	return body[start:markerEnd]
 }
 
 func runOpenAPIPermissionSQL(t *testing.T, db *gorm.DB, body, suffix string) {

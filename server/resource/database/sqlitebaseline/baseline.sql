@@ -7619,6 +7619,7 @@ INSERT INTO "sys_menu" ("id", "parent_id", "path", "name", "redirect", "componen
 (140619, 140347, '', 'SysJobResultsClear', NULL, '', '一键清理', 0, 0, 0, 0, 0, '', 0, '', '', 1, 3, 0, 'system:sysjobresults:clear', '2026-11-04 18:55:00.000000', '2026-11-04 18:55:00.000000', NULL, 1),
 (140620, 140509, '', '', NULL, '', '批量下载图像', 0, 0, 0, 1, 0, '', 0, '', '', 1, 3, 0, 'gb28181:snapshot:download', '2026-11-04 19:14:43.000000', '2026-11-04 19:14:43.000000', NULL, 1),
 (140621, 140509, '', '', NULL, '', '删除图像', 0, 0, 0, 1, 0, '', 0, '', '', 2, 3, 0, 'gb28181:snapshot:delete', '2026-11-04 19:14:43.000000', '2026-11-04 19:14:43.000000', NULL, 1),
+(140622, 140358, '', '', NULL, '', '管理通道视频分享', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:video-share:manage', '2026-11-18 15:10:18.000000', '2026-11-18 15:10:18.000000', NULL, 1),
 (140700, 0, '/recording-center', 'RecordingCenter', '/recording-center/device', '', '录像中心', 0, 0, 0, 1, 0, '', 0, '', 'lucide:Video', 40, 1, 0, '', '2026-11-21 12:00:00.000000', '2026-11-21 12:00:00.000000', NULL, 1),
 (140701, 140700, '/recording-center/device', 'recording-center-device', '', 'gb28181/device-record-playback/index', '设备录像', 0, 0, 0, 0, 0, '', 0, '', 'lucide:History', 10, 2, 0, '', '2026-11-21 12:00:00.000000', '2026-11-21 12:00:00.000000', NULL, 1);
 INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
@@ -8374,6 +8375,7 @@ INSERT INTO "sys_role_menu" ("role_id", "menu_id") VALUES
 (1, 140619),
 (1, 140620),
 (1, 140621),
+(1, 140622),
 (1, 140700),
 (1, 140701),
 (3, 1),

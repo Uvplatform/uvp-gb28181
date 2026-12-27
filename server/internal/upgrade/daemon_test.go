@@ -147,16 +147,16 @@ func daemonTask(t *testing.T, store *TaskStore) TaskRecord {
 	return record
 }
 
-func failedDaemonTask(t *testing.T, store *TaskStore) TaskRecord {
+func recoveryDaemonTask(t *testing.T, store *TaskStore) TaskRecord {
 	t.Helper()
 	record := daemonTask(t, store)
 	if err := store.MarkPhase(record.TaskID, PhaseStopping); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkPhase(record.TaskID, PhaseFailed); err != nil {
+	if err := store.MarkPhase(record.TaskID, PhaseRecoveryRequired); err != nil {
 		t.Fatal(err)
 	}
-	record.Phase = PhaseFailed
+	record.Phase = PhaseRecoveryRequired
 	// A daemon rollback request is only safe after a durable service-switch
 	// boundary. This fixture models a failure while stopping the old service;
 	// preparation failures are intentionally rejected by the rollback gate.
@@ -238,7 +238,7 @@ func readUnixResponse(t *testing.T, socket string, request ProtocolRequest) Prot
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestUnixServerRejectsApplyWithoutAdapter(t *testing.T) {
 	}
 	socket := filepath.Join(os.TempDir(), "uvp-updater-test.sock")
 	_ = os.Remove(socket)
-	defer os.Remove(socket)
+	defer func() { _ = os.Remove(socket) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	server := &UnixServer{SocketPath: socket, Store: store}
@@ -348,7 +348,7 @@ func TestUnixServerRejectsUnknownProtocolFields(t *testing.T) {
 	}
 	socket := filepath.Join(os.TempDir(), "uvp-updater-test.sock")
 	_ = os.Remove(socket)
-	defer os.Remove(socket)
+	defer func() { _ = os.Remove(socket) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	server := &UnixServer{SocketPath: socket, Store: store}
@@ -640,12 +640,12 @@ func TestUnixServerRollbackAcknowledgesBeforeLongExecutionAndIsIdempotent(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := failedDaemonTask(t, store)
+	record := recoveryDaemonTask(t, store)
 	executor := &daemonRollbackExecutor{store: store, started: make(chan struct{}, 1), release: make(chan struct{}), markSuccess: true}
 	server := &UnixServer{SocketPath: daemonSocketPath(), Store: store, Executor: executor}
 	cancel, done := startUnixServer(t, server)
 	first := readUnixResponse(t, server.SocketPath, rollbackRequest(record))
-	if !first.OK || first.Task == nil || first.Task.Phase != PhaseFailed {
+	if !first.OK || first.Task == nil || first.Task.Phase != PhaseRecoveryRequired {
 		t.Fatalf("rollback response = %#v", first)
 	}
 	select {
@@ -654,7 +654,7 @@ func TestUnixServerRollbackAcknowledgesBeforeLongExecutionAndIsIdempotent(t *tes
 		t.Fatal("background rollback did not start")
 	}
 	second := readUnixResponse(t, server.SocketPath, rollbackRequest(record))
-	if !second.OK || second.Task == nil || second.Task.Phase != PhaseFailed {
+	if !second.OK || second.Task == nil || second.Task.Phase != PhaseRecoveryRequired {
 		t.Fatalf("retry rollback response = %#v", second)
 	}
 	if got := executor.calls.Load(); got != 1 {
@@ -739,9 +739,12 @@ func TestUnixServerRollbackPersistsBackgroundFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := failedDaemonTask(t, store)
+	record := recoveryDaemonTask(t, store)
 	gate, err := OpenGateStore(filepath.Join(root, "state", "gate.json"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.Save(GateState{Mode: GateRecovery, TaskID: record.TaskID, Reason: "interrupted"}); err != nil {
 		t.Fatal(err)
 	}
 	executor := &daemonRollbackExecutor{store: store, started: make(chan struct{}, 1), err: errors.New("restore unavailable")}
@@ -815,5 +818,19 @@ func TestUnixServerShutdownWaitsForApplyWorker(t *testing.T) {
 	}
 	if updated.Phase != PhaseSucceeded {
 		t.Fatalf("shutdown task phase = %s", updated.Phase)
+	}
+}
+
+func TestWriteFailureOnlyAcceptsAnExplicitRejection(t *testing.T) {
+	writeErr := errors.New("connection closed during write")
+	refusal, err := readUpdaterReply(strings.NewReader(`{"protocol":1,"ok":false,"error":"not authorized"}`), writeErr)
+	if err != nil || refusal.OK || refusal.Error != "not authorized" {
+		t.Fatalf("rejection was lost: %#v, %v", refusal, err)
+	}
+	for _, input := range []string{"", "{", `{"protocol":1,"ok":true}`, `{"protocol":1,"ok":false}`, `{"protocol":2,"ok":false,"error":"unsupported"}`} {
+		r, err := readUpdaterReply(strings.NewReader(input), writeErr)
+		if r.OK || !errors.Is(err, writeErr) {
+			t.Fatalf("acknowledged failed write for %q: %#v, %v", input, r, err)
+		}
 	}
 }

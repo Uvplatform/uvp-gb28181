@@ -42,7 +42,7 @@ func Clean(ctx context.Context, db *gorm.DB, kind Kind, cutoff time.Time, batchS
 		return 0, err
 	}
 
-	if db.Dialector.Name() == "sqlite" {
+	if db.Name() == "sqlite" {
 		batchSize = min(batchSize, 100)
 	}
 	cutoff = cutoff.UTC()
@@ -279,7 +279,7 @@ func cleanPlayback(ctx context.Context, db *gorm.DB, cutoff time.Time, batchSize
 var sqliteCleanupGate = make(chan struct{}, 1)
 
 func cleanupBatch(ctx context.Context, db *gorm.DB, run func(*gorm.DB) error) error {
-	if db.Dialector.Name() != "sqlite" {
+	if db.Name() != "sqlite" {
 		return db.WithContext(ctx).Transaction(run)
 	}
 	select {

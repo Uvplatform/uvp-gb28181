@@ -187,11 +187,12 @@ func planCascadePTZQueryResponses(profile protocol.Profile, query cascadePTZQuer
 		}
 		base.SumNum = &total
 		ids := make([]int, 0, count)
-		if query.CmdType == manscdp.CmdPresetQuery {
+		switch query.CmdType {
+		case manscdp.CmdPresetQuery:
 			for id := range presets {
 				ids = append(ids, id)
 			}
-		} else if query.CmdType == manscdp.CmdCruiseTrackListQuery {
+		case manscdp.CmdCruiseTrackListQuery:
 			for id := range tracks {
 				ids = append(ids, id)
 			}

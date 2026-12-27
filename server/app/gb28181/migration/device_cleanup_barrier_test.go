@@ -3,16 +3,14 @@ package migration
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
-
-	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 const deviceCleanupBarrierBase = "2026-09-06-device-cleanup-barrier"
@@ -30,7 +28,7 @@ var deviceCleanupBarrierMigrationFiles = []struct {
 func TestDeviceCleanupBarrierMigrationFiles(t *testing.T) {
 	for _, target := range deviceCleanupBarrierMigrationFiles {
 		t.Run(target.up, func(t *testing.T) {
-			up, err := migrationsfs.FS.ReadFile("migrations/" + target.up)
+			up, err := readContractMigration("migrations/" + target.up)
 			require.NoError(t, err)
 			normalized := normalizeDeviceCleanupSQL(string(up))
 
@@ -62,7 +60,7 @@ func TestDeviceCleanupBarrierMigrationFiles(t *testing.T) {
 		})
 
 		t.Run(target.down, func(t *testing.T) {
-			down, err := migrationsfs.FS.ReadFile("migrations/" + target.down)
+			down, err := readContractMigration("migrations/" + target.down)
 			require.NoError(t, err)
 			normalized := normalizeDeviceCleanupSQL(string(down))
 			require.Contains(t, normalized, "select 1")
@@ -87,9 +85,9 @@ func TestDeviceCleanupBarrierFreshBaselinesContainBarrier(t *testing.T) {
 		"sqlserver_converted.sql",
 	} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
 			require.NoError(t, err)
-			normalized := normalizeDeviceCleanupSQL(string(body))
+			normalized := strings.ReplaceAll(normalizeDeviceCleanupSQL(string(body)), `"`, "")
 			require.Contains(t, normalized, "cleanup_completed_epoch")
 			require.Contains(t, normalized, "default 1")
 			require.Contains(t, normalized, "cleanup_completed_epoch > 0")
@@ -185,7 +183,7 @@ func normalizeDeviceCleanupSQL(sql string) string {
 
 func TestDeviceCleanupBarrierNoDownMutation(t *testing.T) {
 	for _, target := range deviceCleanupBarrierMigrationFiles {
-		down, err := migrationsfs.FS.ReadFile("migrations/" + target.down)
+		down, err := readContractMigration("migrations/" + target.down)
 		require.NoError(t, err)
 		code := normalizeDeviceCleanupSQL(string(down))
 		require.Equal(t, "select 1;", strings.TrimSpace(code), fmt.Sprintf("%s down 只允许 forward-only no-op", target.down))

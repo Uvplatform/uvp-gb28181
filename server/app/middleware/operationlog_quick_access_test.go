@@ -23,7 +23,7 @@ func TestQuickAccessAuditExcludesLinkEvenBeforePermissionRejection(t *testing.T)
 	conn, err := db.DB()
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	require.NoError(t, db.AutoMigrate(&models.SysOperationLog{}))
 	oldDB, oldConfig, oldLog := app.GormDbMysql, app.ConfigYml, app.ZapLog
 	app.GormDbMysql, app.ConfigYml, app.ZapLog = db, loggingAuditConfig{}, zap.NewNop()

@@ -223,7 +223,8 @@ func TestWaitForNormalGateDelaysBusinessRuntimeUntilAdmission(t *testing.T) {
 }
 
 func TestBusinessRuntimeStarterRunsEffectsOnlyOnce(t *testing.T) {
-	ctx := context.WithValue(context.Background(), "runtime", "candidate-admitted")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	var mu sync.Mutex
 	events := make([]string, 0, 5)
 	mark := func(name string) {

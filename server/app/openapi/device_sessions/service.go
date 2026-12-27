@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+
 	"net/url"
 	"os"
 	"path/filepath"
@@ -564,15 +564,4 @@ func mapCommandError(err error) error {
 		}
 	}
 	return ErrUnavailable
-}
-
-func readBounded(reader io.Reader, max int64) ([]byte, error) {
-	if reader == nil || max <= 0 {
-		return nil, ErrInvalidRequest
-	}
-	payload, err := io.ReadAll(io.LimitReader(reader, max+1))
-	if err != nil || int64(len(payload)) > max {
-		return nil, ErrInvalidRequest
-	}
-	return payload, nil
 }

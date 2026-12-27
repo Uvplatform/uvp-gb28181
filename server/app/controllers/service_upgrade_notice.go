@@ -47,6 +47,10 @@ type ignoredUpdateFile struct {
 // Notice reports the background check result without contacting the release
 // source itself. Probing happens in the helper every few hours.
 func (c *ServiceUpgradeController) Notice(ctx *gin.Context) {
+	if c.manualImageUpgrade() {
+		c.Success(ctx, upgradeNotice{CurrentVersion: c.liveVersion()})
+		return
+	}
 	state, checkEnabled := c.noticeState(ctx.Request.Context())
 	notice := upgradeNotice{CheckEnabled: checkEnabled, AutoCheck: c.readAutoCheck()}
 	if state != nil {

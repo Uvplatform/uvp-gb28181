@@ -263,8 +263,8 @@ func (dc *DeviceMgmtController) recordDeviceSnapshot(c *gin.Context, registry *d
 		return 0, lookup.Error
 	}
 	if device.ID == 0 {
-		zap.S().Warnw("抓拍图登记时找不到所属设备，该图的设备归属留空",
-			zap.String("channel_code", session.ChannelCode), zap.String("device_code", session.DeviceCode))
+		app.Log(c.Request.Context()).Warn("抓拍图登记时找不到所属设备，该图的设备归属留空",
+			zap.String("event", "gb28181.snapshot.owner_missing"), zap.String("channel_code", session.ChannelCode), zap.String("device_code", session.DeviceCode))
 	} else {
 		row.DeviceID = device.ID
 	}
@@ -597,8 +597,8 @@ func (dc *DeviceMgmtController) DeleteSnapshots(c *gin.Context) {
 	// 此时宁可留孤儿文件（可人工清理）也不能开这个口子。
 	fileFailed := 0
 	if registry == nil {
-		zap.S().Warnw("抓拍存储未装配，本次只删除库行，文件保留待人工清理",
-			zap.Int("rows", len(rows)))
+		app.Log(c.Request.Context()).Warn("抓拍存储未装配，本次只删除库行，文件保留待人工清理",
+			zap.String("event", "gb28181.snapshot.delete_storage_unavailable"), zap.Int("rows", len(rows)))
 		fileFailed = len(rows)
 	} else {
 		for i := range rows {
@@ -606,16 +606,16 @@ func (dc *DeviceMgmtController) DeleteSnapshots(c *gin.Context) {
 			if err != nil {
 				// ⛔ 路径非法（库里数据被篡改）⇒ **跳过这个文件**，
 				// 但库行照删：否则一条坏数据就能让整个批量删不掉。
-				zap.S().Errorw("快照相对路径非法，跳过文件删除",
-					zap.Uint("id", rows[i].ID), zap.String("rel_path", rows[i].RelPath))
+				app.Log(c.Request.Context()).Error("快照相对路径非法，跳过文件删除",
+					zap.String("event", "gb28181.snapshot.delete_path_invalid"), zap.Uint("id", rows[i].ID), zap.String("rel_path", rows[i].RelPath))
 				fileFailed++
 				continue
 			}
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				// ⛔ 文件不存在（os.IsNotExist）不算失败：库行与磁盘不一致是可预期
 				// 的运营状态（手工清过目录），此时仍应把库行删掉，让列表归位。
-				zap.S().Errorw("抓拍图文件删除失败",
-					zap.Uint("id", rows[i].ID), zap.Error(err))
+				app.Log(c.Request.Context()).Error("抓拍图文件删除失败",
+					zap.String("event", "gb28181.snapshot.delete_file_failed"), zap.Uint("id", rows[i].ID), zap.Error(err))
 				fileFailed++
 			}
 		}
@@ -782,8 +782,8 @@ func (dc *DeviceMgmtController) ListSnapshots(c *gin.Context) {
 		list = append(list, view)
 	}
 	if len(unattributed) > 0 {
-		zap.S().Warnw("图像库有抓拍行关联不到通道/设备（页面会显示「未知设备」）",
-			zap.Int("page", page), zap.Strings("samples", unattributed))
+		app.Log(c.Request.Context()).Warn("图像库有抓拍行关联不到通道/设备（页面会显示「未知设备」）",
+			zap.String("event", "gb28181.snapshot.list_owner_missing"), zap.Int("page", page), zap.Strings("samples", unattributed))
 	}
 	dc.Success(c, gin.H{"list": list, "total": total, "page": page, "pageSize": pageSize})
 }

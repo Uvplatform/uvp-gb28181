@@ -56,7 +56,7 @@ func TestHLSRelayCompletesSegmentWithNormalHTTPEOF(t *testing.T) {
 	client.Timeout = 3 * time.Second
 	response, err := client.Get(downstream.URL)
 	require.NoError(t, err)
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.Contains(t, response.TransferEncoding, "chunked")
 	body, err := io.ReadAll(response.Body)
@@ -89,7 +89,7 @@ func TestHLSRelayPreservesTruncatedUpstreamFailure(t *testing.T) {
 	client.Timeout = 3 * time.Second
 	response, err := client.Get(downstream.URL)
 	require.NoError(t, err)
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.Contains(t, response.TransferEncoding, "chunked")
 	body, err := io.ReadAll(response.Body)

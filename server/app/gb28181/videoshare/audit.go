@@ -30,7 +30,8 @@ func WithAuditTraceID(ctx context.Context, traceID string) context.Context {
 	}
 	valid := len(traceID) > 0 && len(traceID) <= 64
 	for _, r := range traceID {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+		allowed := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.'
+		if !allowed {
 			valid = false
 		}
 	}

@@ -1,7 +1,7 @@
 [
   {
     "file": "app/gb28181/zlm/heartbeat/watcher.go",
-    "sha256": "5e9c58364e304864dee40f46a39993637605446edce23e12cbf882c692f9bdfa",
+    "sha256": "a81aeda219d25c1afbf776df99fdfe48bb52e06c7523b84595e6b5da437945b4",
     "reason": "Reviewed T11 fallback: bounded RepeatKey uses constants from watcher/poller call sites; typed errors use SafeCore.",
     "calls": [
       {
@@ -50,7 +50,7 @@
   },
   {
     "file": "app/utils/schedulerhelper/scheduler.go",
-    "sha256": "9852bfe92aade2513b3621bc49c34f9ce4f6559923f23674d4606dfdfe97747e",
+    "sha256": "f10106289c8d1124c2346513d1d2abadee9b27613276b532f18480bc327766e8",
     "reason": "Reviewed T10/T12 JobLogger interface: production gets the shared ZapJobLogger, whose compatibility methods omit format arguments and retain typed errors. File output is explicit standalone opt-in; no implicit file fallback.",
     "calls": [
       {
@@ -141,7 +141,7 @@
   },
   {
     "file": "app/utils/schedulerhelper/zap_logger.go",
-    "sha256": "784eeffcabe8e6d7e168320e7e00fafe9d5bcc8c7ced785239d517ad1d4b3607",
+    "sha256": "d970b1593fbefafc508e35dea8c424ea4654ec4efe924240cf8bd3e98c5509e1",
     "reason": "Reviewed T10 adapter: private emit receives static event/message selections from adapter methods; arbitrary legacy formats are omitted, errors summarized, shared logger ownership retained.",
     "calls": [
       {
@@ -204,7 +204,7 @@
   },
   {
     "file": "app/utils/gormhelper/log.go",
-    "sha256": "c0aca2070335be9605ee5edacf5ee4431e18bd99f16602b24130510cfa839448",
+    "sha256": "5c633b9b302d0f774039fa6b0a977e87a56f3955d4bb7970839d47953b1e8317",
     "reason": "Reviewed adapter: GORM logger.Interface bridge. The Info/Warn/Error callbacks emit a placeholder db.diagnostic line and were re-graded to DEBUG by C03 (GORM passes a message we deliberately drop via text_omitted, so the line carries no event semantics); Trace still guards through Check/Write so the level travels as data (db.query / db.query_failed / db.slow_query).",
     "calls": [
       {
@@ -233,6 +233,272 @@
         "receiver": "*FileJobLogger",
         "method": "Printf",
         "kind": "stdlib_log",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "app/gb28181/cascade_catalog_handler.go",
+    "sha256": "3a79ea6c27da418cd08e38f1c733e6285ed79ef3ed3cd6b2db411dbe85bf3a48",
+    "reason": "SIP rejection logs use a fixed event. The local rejection closure takes typed fields from its fixed call sites to preserve platform and request-target diagnostics.",
+    "calls": [
+      {
+        "function": "newCascadeMessageHandler",
+        "receiver": "",
+        "method": "Warn",
+        "kind": "unresolved_logger",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "app/gb28181/cascade_recording.go",
+    "sha256": "816a0687bc262a7d6bd2279554fa08a0e54ca35d2a20d4d44e5f60d443916739",
+    "reason": "SIP recording-query rejections forward typed platform, channel and filter fields from fixed branches of the local handler.",
+    "calls": [
+      {
+        "function": "newCascadeRecordInfoHandler",
+        "receiver": "",
+        "method": "Warn",
+        "kind": "unresolved_logger",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "app/gb28181/cascade_recording_playback.go",
+    "sha256": "8fb4329a05caf4ca0e90732242fe1b670ecab1aeb3044bd398daed19816997a9",
+    "reason": "Playback rejection forwards typed status, platform revision and request metadata. The invalid-message branch records the body length.",
+    "calls": [
+      {
+        "function": "playbackInfo",
+        "receiver": "*cascadeVideoRuntime",
+        "method": "Warn",
+        "kind": "unresolved_logger",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "cmd/migrate-firmware-repo/main.go",
+    "sha256": "6af96a5bf6752c6017f836b788ecc5aff970fccff3838b2c93d4e517e8fcc4b8",
+    "reason": "One-shot operator migration prints progress and follow-up commands. Fatal errors terminate the command.",
+    "calls": [
+      {
+        "function": "main",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 7
+      },
+      {
+        "function": "main",
+        "receiver": "",
+        "method": "Fatalf",
+        "kind": "stdlib_log",
+        "count": 3
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/configget.go",
+    "sha256": "e3f327083933473caae56199195f6a6e2f25a1fcd61e883aa8eb9df86e01b189",
+    "reason": "The installer consumes this one-line config value on stdout as subprocess data.",
+    "calls": [
+      {
+        "function": "runConfigGet",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/configset.go",
+    "sha256": "b88a92d9eb606d8aa46fd05e465ca9f187d7f975508806ad2fc143b0c5874fd1",
+    "reason": "The installer prints the result of its requested configuration write for the operator.",
+    "calls": [
+      {
+        "function": "runConfigSet",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 2
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/dbinit.go",
+    "sha256": "33e246b27c36ce0e3396b0a23bea851b47d4780bdbcdcb62ea54778aeced626a",
+    "reason": "The installer consumes a statement digest from stdout and uses stderr to report failure to clean up a partial database.",
+    "calls": [
+      {
+        "function": "initDatabase",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      },
+      {
+        "function": "runDBInit",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/httpsrepair.go",
+    "sha256": "ae396e4750ac7a8125eb305c4253a6fdc84d872697f5165b668578aa4e0cd6dc",
+    "reason": "The boot script consumes the repair result from stdout to decide whether service startup can proceed.",
+    "calls": [
+      {
+        "function": "runHTTPSRepairPort",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 3
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/httpsstate.go",
+    "sha256": "90efa6de109f3fc7db98cff142851b241d9c7938568088bcb8ce06c5871d2789",
+    "reason": "The boot script reads the enabled flag and port from stdout as a two-field subprocess response.",
+    "calls": [
+      {
+        "function": "runHTTPSState",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 2
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/main.go",
+    "sha256": "1176cd288a43cc1820a3f1edf1fd3a551deba5412cdb58b12390384223b19e86",
+    "reason": "Installation and CLI usage, errors and progress are written to the caller streams as command output.",
+    "calls": [
+      {
+        "function": "main",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 2
+      },
+      {
+        "function": "note",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      },
+      {
+        "function": "success",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      },
+      {
+        "function": "usage",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      },
+      {
+        "function": "warn",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/portsync.go",
+    "sha256": "c356b0575fa14765c6018150cc97206886b6a2bb1470af8cd51f7d38c9fb212e",
+    "reason": "The installer routes the optional-key diagnostic to the operator-visible stderr stream.",
+    "calls": [
+      {
+        "function": "syncZLMIni",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-setup/redischeck.go",
+    "sha256": "e172705b0b64aadb9a82a513da4f50fcc55f0e39ab30a0b0a4a926c4ead1c893",
+    "reason": "The startup script consumes the Redis readiness result from stdout.",
+    "calls": [
+      {
+        "function": "runRedisCheck",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "file": "cmd/uvp-updater/main.go",
+    "sha256": "ac31e69f24af6112b00ec5356d9a9f094d8f92c913f776f6cfe58fc462f6e567",
+    "reason": "The privileged helper serves operator commands, writes JSON and usage to the caller, and reports service startup and recovery failures to the service manager.",
+    "calls": [
+      {
+        "function": "buildServeRuntime",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      },
+      {
+        "function": "fatalRegistration",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 1
+      },
+      {
+        "function": "main",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 2
+      },
+      {
+        "function": "runCLI",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 4
+      },
+      {
+        "function": "runServe",
+        "receiver": "",
+        "method": "",
+        "kind": "stdout_bypass",
+        "count": 2
+      }
+    ]
+  },
+  {
+    "file": "internal/upgrade/progress.go",
+    "sha256": "b9b5c7f0c4453dd68f423210a4183c9970cc253e4dc396d29fe41a7f53da29dc",
+    "reason": "The updater reports an unavailable progress index once per interruption to its service manager. The diagnostic is static and carries no task data.",
+    "calls": [
+      {
+        "function": "Run",
+        "receiver": "*ProgressPublisher",
+        "method": "",
+        "kind": "stdout_bypass",
         "count": 1
       }
     ]

@@ -533,7 +533,7 @@ func (e *dbExecutor) ExecSQL(sqlText string) error {
 			}
 			return nil
 		}
-		if conn.Dialector.Name() == string(DialectSQLite) {
+		if conn.Name() == string(DialectSQLite) {
 			return conn.Transaction(execute)
 		}
 		return execute(conn)

@@ -162,7 +162,7 @@ func TestBatchStatusPropagatesDatabaseFailureAndCancellation(t *testing.T) {
 	failure := errors.New("share status database unavailable")
 	require.NoError(t, service.db.Callback().Query().Before("gorm:query").Register("batch_share_failure", func(query *gorm.DB) {
 		if query.Statement.Table == "gb_channel_video_share" {
-			query.AddError(failure)
+			_ = query.AddError(failure)
 		}
 	}))
 	states, err := service.BatchStatus(context.Background(), ids, 7)

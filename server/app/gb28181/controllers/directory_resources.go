@@ -11,28 +11,45 @@ import (
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 )
 
+// 设备模式下，目录和地图都按所属设备的名称、编码和在线状态匹配。
+func filterDirectoryDevices(c *gin.Context, devices *gorm.DB) *gorm.DB {
+	if keyword := strings.TrimSpace(c.Query("q")); keyword != "" {
+		devices = devices.Where("name LIKE ? OR device_id LIKE ?", "%"+keyword+"%", "%"+keyword+"%")
+	}
+	switch c.Query("status") {
+	case "online":
+		devices = devices.Where("status = ?", gbmodels.DeviceStatusOnline)
+	case "offline":
+		devices = devices.Where("status = ?", gbmodels.DeviceStatusOffline)
+	}
+	return devices
+}
+
 func filterDirectoryResources(c *gin.Context, db *gorm.DB, tree []gbdirectory.DirectoryNodeVO) ([]gbdirectory.DirectoryNodeVO, error) {
 	keyword := strings.TrimSpace(c.Query("q"))
 	status := c.Query("status")
-	if keyword == "" && status == "" {
+	locatedOnly := c.Query("locatedOnly") == "1"
+	if keyword == "" && status == "" && !locatedOnly {
 		return tree, nil
 	}
 	devices := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(ownerDeptScope(c))
 	channels := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(ownerDeptScope(c))
-	if c.Query("assetKind") == "channel" {
+	if locatedOnly {
+		channels = channels.Where(mapLocatedCondition)
+	}
+	byChannel := c.Query("assetKind") == "channel"
+	if byChannel {
 		channels = filterDirectoryChannels(c, channels)
-		devices = devices.Where("device_id IN (?)", channels.Session(&gorm.Session{}).Select("device_id"))
 	} else {
-		if keyword != "" {
-			devices = devices.Where("name LIKE ? OR device_id LIKE ?", "%"+keyword+"%", "%"+keyword+"%")
-		}
-		if status == "online" {
-			devices = devices.Where("status = ?", gbmodels.DeviceStatusOnline)
-		}
-		if status == "offline" {
-			devices = devices.Where("status = ?", gbmodels.DeviceStatusOffline)
-		}
-		channels = channels.Where("device_id IN (?)", devices.Session(&gorm.Session{}).Select("device_id"))
+		devices = filterDirectoryDevices(c, devices)
+	}
+	// 设备叶子和通道叶子分别求交集，保留它们在原目录里的父子关系。
+	if byChannel || locatedOnly {
+		devices = devices.Where("device_id IN (?)", channels.Session(&gorm.Session{}).Select("device_id"))
+	}
+	if !byChannel && (keyword != "" || status != "") {
+		matchingDevices := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(ownerDeptScope(c))
+		channels = channels.Where("device_id IN (?)", filterDirectoryDevices(c, matchingDevices).Select("device_id"))
 	}
 	var deviceIDs []uint
 	if err := devices.Pluck("id", &deviceIDs).Error; err != nil {

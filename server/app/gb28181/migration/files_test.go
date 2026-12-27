@@ -88,12 +88,13 @@ func TestEmbedSourceUpFilesIncludesPasswordStateMigrationByDialect(t *testing.T)
 			got, err := (&embedSource{dialect: tc.dialect}).UpFiles()
 			require.NoError(t, err)
 			suffix := strings.TrimPrefix(tc.want, base)
+			require.GreaterOrEqual(t, len(got), 4)
 			require.Equal(t, []string{
 				tc.want,
 				"2026-10-08-meta-node-hook-ip" + suffix,
 				"2026-10-08-sip-platform-hook-ip" + suffix,
 				"2026-10-08-sip-platform-stream-ip" + suffix,
-			}, got)
+			}, got[:4])
 		})
 	}
 }

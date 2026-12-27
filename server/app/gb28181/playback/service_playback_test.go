@@ -523,7 +523,7 @@ func TestPlaybackDownloadPreservesRecordingSelector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Stop(context.Background(), created.Session.ID, "test finished")
+	defer func() { _ = service.Stop(context.Background(), created.Session.ID, "test finished") }()
 	if created.Session.RecordingURI != request.RecordingURI || !strings.Contains(invite.last.SDP, "u="+request.RecordingURI+"\r\n") || !strings.Contains(invite.last.SDP, "a=downloadspeed:3\r\n") {
 		t.Fatalf("session=%+v SDP=%q", created.Session, invite.last.SDP)
 	}

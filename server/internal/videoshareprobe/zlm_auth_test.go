@@ -66,7 +66,7 @@ func TestPackagedZLMSignerOrigin(t *testing.T) {
 				if err != nil {
 					t.Fatalf("probe media request failed (allowed=%t)", allowed)
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				header := make([]byte, 3)
 				_, readErr := io.ReadFull(resp.Body, header)
 				isFLV := resp.StatusCode == 200 && readErr == nil && string(header) == "FLV"

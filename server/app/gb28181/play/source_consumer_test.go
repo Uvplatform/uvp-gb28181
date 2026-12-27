@@ -176,7 +176,7 @@ func TestSourceConsumerAuthorizationFailureReleasesOnlyOwnLease(t *testing.T) {
 	s, c, registry, stops := sourceConsumerFixture(t, func(context.Context, Request) (*Result, error) { return consumerResult(), nil })
 	require.True(t, c.Restore(Request{DeviceID: "device", ChannelID: "channel"}, consumerResult()))
 	other := registry.Acquire("stream", 7, "recording:existing")
-	defer other.Release()
+	defer func() { _ = other.Release() }()
 	withPlayAuthorization(t, true, false)
 	s.tokenIssuer = &consumerFailingBindIssuer{}
 	result, lease, err := s.StartAuthorizedWithSourceLease(context.Background(), consumerRequest(), registry, "share:auth-denied")

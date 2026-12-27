@@ -27,7 +27,7 @@ const OPTIONS_STANDARD = "[10,20,50,100]";
 const PAGE_SIZE_OPTIONS_ALLOWLIST: Record<string, string> = {
   "plugins/example/views/examplelist.vue": "插件示例，明确未纳入 2026-09-29 统一范围",
   "views/gb28181/snapshot-library/snapshotLibraryState.ts": "图库按张浏览，后端把 pageSize 硬截到 200，档位上限需 ≥ 常用浏览密度",
-  "views/gb28181/device-mgmt/index.vue": "设备列表卡片视图沿用 12/24/48 例外"
+  "views/gb28181/device-mgmt/index.vue": "设备列表卡片视图按卡片网格每行 3 张使用 9/12/24/48"
 };
 
 /** 允许不挂 `uvp-pagination-bar` 的文件。 */
@@ -36,7 +36,7 @@ const PAGINATION_BAR_ALLOWLIST: Record<string, string> = {
 };
 
 /** 分页条必须落在带边框卡片**之外**的文件（卡片内会让分页器四周有边框）。 */
-const PAGINATION_OUTSIDE_CARD: Array<{ file: string; cardClass: string; barClass: string }> = [
+const PAGINATION_OUTSIDE_CARD: Array<{ file: string; cardClass: string; barClass: string; closingTag?: string }> = [
   { file: "views/gb28181/playback-log/index.vue", cardClass: "playback-log-table-panel", barClass: "playback-log-pagination" },
   {
     file: "views/gb28181/zlm/workbench/monitoring/StreamPanel.vue",
@@ -55,7 +55,8 @@ const PAGINATION_OUTSIDE_CARD: Array<{ file: string; cardClass: string; barClass
   },
   {
     file: "views/gb28181/zlm/workbench/ingress/ProxyPanel.vue",
-    cardClass: "data-panel",
+    cardClass: "uvp-data-table",
+    closingTag: "</a-table>",
     barClass: "ingress-pagination"
   }
 ];
@@ -166,7 +167,9 @@ describe("分页统一：全局样式落点", () => {
 
 describe("分页统一：页面不得重复声明分页尺寸", () => {
   it("没有任何 .vue 在样式里覆盖 .arco-pagination-*", () => {
-    const offenders = vueFiles.filter(file => read(file).includes("arco-pagination"));
+    const offenders = vueFiles.filter(file =>
+      [...read(file).matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].some(match => /\.arco-pagination\b/.test(match[1]))
+    );
     expect(offenders).toEqual([]);
   });
 });
@@ -221,7 +224,7 @@ describe("分页统一：独立 <a-pagination>", () => {
     expect(filesWithStandalonePager.length).toBeGreaterThanOrEqual(10);
   });
 
-  it("除 ZLM 控制台与插件示例外，都必须挂 uvp-pagination-bar", () => {
+  it("除插件示例外，独立分页都必须挂 uvp-pagination-bar", () => {
     const offenders = filesWithStandalonePager
       .filter(file => !(file in PAGINATION_BAR_ALLOWLIST))
       .filter(file => !read(file).includes("uvp-pagination-bar"));
@@ -230,16 +233,19 @@ describe("分页统一：独立 <a-pagination>", () => {
 });
 
 describe("分页统一：分页条必须在带边框卡片之外", () => {
-  it.each(PAGINATION_OUTSIDE_CARD)("$file 的 $barClass 落在 $cardClass 之后（不在卡片内）", ({ file, cardClass, barClass }) => {
-    const source = read(file);
-    const cardStart = source.indexOf(`class="${cardClass}"`);
-    expect(cardStart, `${file} 定位不到 ${cardClass}`).toBeGreaterThanOrEqual(0);
-    const cardEnd = source.indexOf("</section>", cardStart);
-    expect(cardEnd, `${file} 定位不到 ${cardClass} 的收尾`).toBeGreaterThan(cardStart);
-    const barStart = source.indexOf(`${barClass} uvp-pagination-bar`);
-    expect(barStart, `${file} 的 ${barClass} 没挂 uvp-pagination-bar`).toBeGreaterThanOrEqual(0);
-    expect(barStart, `${file} 的分页条仍在 ${cardClass} 卡片内`).toBeGreaterThan(cardEnd);
-  });
+  it.each(PAGINATION_OUTSIDE_CARD)(
+    "$file 的 $barClass 落在 $cardClass 之后（不在卡片内）",
+    ({ file, cardClass, barClass, closingTag = "</section>" }) => {
+      const source = read(file);
+      const cardStart = source.indexOf(`class="${cardClass}"`);
+      expect(cardStart, `${file} 定位不到 ${cardClass}`).toBeGreaterThanOrEqual(0);
+      const cardEnd = source.indexOf(closingTag, cardStart);
+      expect(cardEnd, `${file} 定位不到 ${cardClass} 的收尾`).toBeGreaterThan(cardStart);
+      const barStart = source.indexOf(`${barClass} uvp-pagination-bar`);
+      expect(barStart, `${file} 的 ${barClass} 没挂 uvp-pagination-bar`).toBeGreaterThanOrEqual(0);
+      expect(barStart, `${file} 的分页条仍在 ${cardClass} 卡片内`).toBeGreaterThan(cardEnd);
+    }
+  );
 
   it("分页条样式不再自带 border-top 分隔线", () => {
     const offenders: string[] = [];
@@ -299,7 +305,7 @@ describe("分页统一：pageSizeOptions 口径", () => {
     expect(read("views/gb28181/snapshot-library/snapshotLibraryState.ts")).toContain(
       "SNAPSHOT_LIBRARY_PAGE_SIZE_OPTIONS = [10, 20, 40, 80, 120, 200]"
     );
-    expect(read("views/gb28181/device-mgmt/index.vue")).toContain('page-size-options="[12, 24, 48]"');
+    expect(read("views/gb28181/device-mgmt/index.vue")).toContain('page-size-options="[9, 12, 24, 48]"');
     expect(existsSync(resolve(SRC, "plugins/example/views/examplelist.vue"))).toBe(true);
   });
 });

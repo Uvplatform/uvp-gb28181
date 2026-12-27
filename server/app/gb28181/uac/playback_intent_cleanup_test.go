@@ -271,9 +271,13 @@ func TestPlaybackIntentCleanupActualTCP(t *testing.T) {
 	defer cancel()
 	op, err := u.beginPlaybackIntentOperation(ctx, store, barrier, id, 2, strings.Repeat("b", 32), in)
 	require.NoError(t, err)
-	defer func() {
-		_ = op.CloseLocal(context.Background()) // result asserted by the test; cleanup may intentionally report unknown
-	}()
+	t.Cleanup(func() {
+		// The final observation reader can write SQLite facts after CloseLocal.
+		// Join it before the fixture releases its authority and temporary DB.
+		shutdownCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		require.NoError(t, u.ShutdownPlaybackIntents(shutdownCtx))
+	})
 	require.NoError(t, peer.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second)))
 	conn, err := peer.Accept()
 	require.NoError(t, err)

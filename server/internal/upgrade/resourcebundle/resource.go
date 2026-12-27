@@ -1,6 +1,6 @@
 // Package resourcebundle 划分绿色包安装目录 resource/ 里「程序自带产物」与「客户数据」：
 // 升级或自愈时只替换程序条目（网页、IP 库、数据库基线、内置证书），
-// 永远保留 resource/public/uploads 下客户上传的数据（内置 seed/ 仍随包更新）。
+// 保留通道快照和 resource/public/uploads 下客户上传的数据（内置 seed/ 仍随包更新）。
 //
 // 单独成包（只依赖标准库）的原因：升级助手（internal/upgrade）与首次运行辅助
 // uvp-setup 都要用它，而 uvp-setup 由控制脚本在每次启动时调用，不能把 upgrade 包
@@ -26,7 +26,7 @@ const ResourceDirName = "resource"
 // resource 不存在时返回空。
 //
 // 规则：
-//   - resource/public 下除 uploads 外的条目全部纳入（前端产物）；
+//   - resource/public 下除 uploads 和 gb-channel-snapshot 外的条目全部纳入（前端产物）；
 //   - resource/public/uploads 只纳入 seed（内置头像种子），其余是用户数据；
 //   - resource 下其它条目（cert、ipdb、baseline 等）全部纳入。
 func Entries(dir string) ([]string, error) {
@@ -41,9 +41,12 @@ func Entries(dir string) ([]string, error) {
 	var entries []string
 	for _, item := range items {
 		name := item.Name()
-		if name != "public" || !item.IsDir() {
+		if !strings.EqualFold(name, "public") {
 			entries = append(entries, filepath.Join(ResourceDirName, name))
 			continue
+		}
+		if !item.IsDir() {
+			return nil, errors.New("resource/public must be a directory")
 		}
 		publicItems, err := os.ReadDir(filepath.Join(resourceDir, name))
 		if err != nil {
@@ -51,8 +54,15 @@ func Entries(dir string) ([]string, error) {
 		}
 		for _, child := range publicItems {
 			childName := child.Name()
-			if childName != "uploads" || !child.IsDir() {
+			// 老版本安装包可能夹带构建机的运行时文件，Windows 文件名还可能大小写不同。
+			if strings.EqualFold(childName, "gb-channel-snapshot") {
+				continue
+			}
+			if !strings.EqualFold(childName, "uploads") {
 				entries = append(entries, filepath.Join(ResourceDirName, name, childName))
+				continue
+			}
+			if !child.IsDir() {
 				continue
 			}
 			uploadsItems, err := os.ReadDir(filepath.Join(resourceDir, name, childName))
@@ -196,7 +206,7 @@ func copyFile(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	info, err := in.Stat()
 	if err != nil {
 		return err

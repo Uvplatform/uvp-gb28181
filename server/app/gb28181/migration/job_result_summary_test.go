@@ -51,7 +51,7 @@ func TestFullDatabaseSchemasIncludeJobResultSummary(t *testing.T) {
 		file string
 		want string
 	}{
-		{"../../../resource/database/uvp-gb28181.sql", "`summary` text COLLATE utf8mb4_unicode_ci NULL"},
+		{"../../../resource/database/uvp-gb28181.sql", "`summary` text NULL"},
 		{"../../../resource/database/postgresql_converted.sql", `"summary" TEXT`},
 		{"../../../resource/database/sqlserver_converted.sql", "[summary] NVARCHAR(MAX)"},
 	}

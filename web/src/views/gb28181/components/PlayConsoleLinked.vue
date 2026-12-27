@@ -2148,8 +2148,8 @@ watch([protocolCompatibility, protocol], () => {
 });
 /* monitorVideoTrack 曾在 stream tab 展示"视频帧数",tab 删除后失去引用;
  * monitorAudioTrack 探针概览卡音频栏"声道"仍在使用,保留。 */
-const monitorAudioTrack = computed(() => monitorSnapshot.value?.tracks.find(track => track.kind === "audio"));
-const totalReaderCount = computed(() => monitorSnapshot.value?.network.totalReaderCount ?? 0);
+const monitorAudioTrack = computed(() => monitorSnapshot.value?.tracks?.find(track => track.kind === "audio"));
+const totalReaderCount = computed(() => monitorSnapshot.value?.network?.totalReaderCount ?? 0);
 
 function formatBytes(value: number | undefined, suffix = "") {
   if (value == null || value < 0) return "—";
@@ -2158,8 +2158,8 @@ function formatBytes(value: number | undefined, suffix = "") {
   return `${(value / (1024 * 1024)).toFixed(2)} MB${suffix}`;
 }
 
-const monitorBytesSpeedText = computed(() => formatBytes(monitorSnapshot.value?.network.bytesSpeed, "/s"));
-const monitorTotalBytesText = computed(() => formatBytes(monitorSnapshot.value?.network.totalBytes));
+const monitorBytesSpeedText = computed(() => formatBytes(monitorSnapshot.value?.network?.bytesSpeed, "/s"));
+const monitorTotalBytesText = computed(() => formatBytes(monitorSnapshot.value?.network?.totalBytes));
 
 type ProbeState = "idle" | "sampling" | "complete";
 const probeDurations = [

@@ -18,7 +18,7 @@ func TestVideoShareManagementRoutesAreProtected(t *testing.T) {
 	require.True(t, routes["GET /api/gb28181/channel-shares/:id"])
 	require.True(t, routes["PUT /api/gb28181/channel-shares/:id"])
 	require.True(t, routes["POST /api/gb28181/channel-shares/:id/link"])
- require.True(t, routes["POST /api/gb28181/channel-shares/:id/regenerate"])
+	require.True(t, routes["POST /api/gb28181/channel-shares/:id/regenerate"])
 }
 
 func TestVideoShareResolveRouteIsRegisteredOnPublicGroup(t *testing.T) {

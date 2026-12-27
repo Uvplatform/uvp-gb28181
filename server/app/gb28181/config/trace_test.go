@@ -1,7 +1,6 @@
 package config
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -30,7 +29,7 @@ func TestLoadFromReadsTraceConfig(t *testing.T) {
 
 func TestExampleConfigKeepsTraceDisabled(t *testing.T) {
 	v := viper.New()
-	v.SetConfigFile(filepath.Join(serverConfigDir(), "config.example.yml"))
+	v.SetConfigFile("../../../config/config.example.yml")
 	require.NoError(t, v.ReadInConfig())
 
 	cfg := LoadFrom(v)

@@ -124,7 +124,7 @@ func (w *WorkflowExecutor) refreshStandaloneControl(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	gate, err := w.Gate.Load()
 	if err != nil || gate.Mode != GateNormal {
 		return err

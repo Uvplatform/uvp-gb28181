@@ -17,7 +17,7 @@ type transactionAdapter struct {
 }
 
 func (a *transactionAdapter) LoadPolicy(m model.Model) error {
-	return a.Adapter.LoadPolicyCtx(a.ctx, m)
+	return a.LoadPolicyCtx(a.ctx, m)
 }
 
 // NewTransactionalHelper loads a private policy model from the caller's active

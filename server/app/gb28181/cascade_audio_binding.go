@@ -171,7 +171,7 @@ func cascadeAudioCalleeMatches(value string, candidates ...string) bool {
 //
 // 国标写法是「发送者=本级平台编码，接收者=被广播通道编码」，但实测厂商各有取舍：
 // 有的把发送者写成设备编码，有的把接收者写成平台编码。这里放宽成
-//「发送者与接收者分别取自 {本级平台编码, 设备编码, 通道编码}，且两者不同」，
+// 「发送者与接收者分别取自 {本级平台编码, 设备编码, 通道编码}，且两者不同」，
 // 既不认任意值，也不再绑定单一写法。
 func cascadeAudioSubjectMatches(subject cascadeMediaSourceIdentity, b cascadeBroadcastBinding) bool {
 	senderOK := cascadeAudioCalleeMatches(subject.SenderID, b.LocalSourceID, b.DeviceCode, b.ChannelCode)

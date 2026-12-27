@@ -6,8 +6,9 @@ describe("login architecture diagram", () => {
   it("explains signal control, direct media delivery and optional cache accessibly", () => {
     const wrapper = mount(LoginArchitecture);
     const svg = wrapper.get('svg[role="img"]');
-    const labels = svg
-      .attributes("aria-labelledby")
+    const labelledBy = svg.attributes("aria-labelledby");
+    if (!labelledBy) throw new Error("The diagram must have an accessible name");
+    const labels = labelledBy
       .split(" ")
       .map(id => wrapper.get(`#${id}`).text())
       .join(" ");
@@ -23,7 +24,9 @@ describe("login architecture diagram", () => {
     const references = wrapper.findAll("use, mpath");
     expect(references.length).toBeGreaterThan(0);
     for (const reference of references) {
-      expect(wrapper.find(reference.attributes("href")).exists()).toBe(true);
+      const href = reference.attributes("href");
+      if (!href) throw new Error("The SVG reference must specify an href");
+      expect(wrapper.find(href).exists()).toBe(true);
     }
     expect(wrapper.get("image").attributes("href")).toContain("uvp-mark.png");
   });
@@ -37,6 +40,7 @@ describe("login architecture diagram", () => {
       const motion = particle.get("animateMotion");
       expect(motion.attributes("repeatCount")).toBe("indefinite");
       const route = motion.get("mpath").attributes("href");
+      if (!route) throw new Error("The SVG motion path must specify an href");
       const direction = motion.attributes("keyPoints") === "1;0" ? "reverse" : "forward";
       const seen = directions.get(route) ?? new Set<string>();
       seen.add(direction);
@@ -47,6 +51,7 @@ describe("login architecture diagram", () => {
     }
     for (const particle of particles) {
       const route = particle.get("mpath").attributes("href");
+      if (!route) throw new Error("The SVG motion path must specify an href");
       expect(directions.get(route)?.size).toBe(particle.classes().includes("media") ? 1 : 2);
     }
   });

@@ -967,7 +967,7 @@ func createSQLiteValue(t *testing.T, path, value string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS values_table (value TEXT); DELETE FROM values_table; INSERT INTO values_table(value) VALUES (?)", value); err != nil {
 		t.Fatal(err)
 	}
@@ -979,7 +979,7 @@ func readSQLiteValue(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var value string
 	if err := db.QueryRow("SELECT value FROM values_table LIMIT 1").Scan(&value); err != nil {
 		t.Fatal(err)

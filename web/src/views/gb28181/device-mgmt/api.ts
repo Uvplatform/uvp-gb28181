@@ -507,6 +507,7 @@ export const listCatalogRoots = () =>
   http.request<BaseResult<{ list: CatalogNode[]; total: number }>>("get", baseUrlApi("gb28181/device-mgmt/catalog/tree"));
 
 export interface DirectoryResourceFilter {
+  locatedOnly?: 1;
   assetKind?: AssetKind;
   q?: string;
   status?: OnlineStatus;
@@ -651,6 +652,8 @@ export const getChannelTimeline = (id: number) =>
   );
 
 export interface MapQuery extends DirectoryQuery {
+  assetKind?: AssetKind;
+  deviceType?: DeviceType;
   deviceId?: string;
   limit?: number;
   zoom?: number;
@@ -675,53 +678,34 @@ export const listMapClusters = (params: MapQuery & { zoom: number }) =>
     { params }
   );
 
-/** 轨迹点。`speed`/`direction`/`altitude` 只有设备报了才有，缺省表示"该次上报没带"。 */
-/** 可定位通道树里的一个通道。只会出现在**有坐标**的通道上。 */
-export interface MapTreeChannel {
-  id: number;
-  channelId: string;
-  /** 所属设备国标编码：点位卡片上的「播放视频」要用 (设备编码, 通道编码)。 */
-  deviceId: string;
-  name: string;
-  /** 展示名与列表页同口径：alias 优先，前端 displayName 统一兜底。 */
-  alias: string;
-  status: number;
-  longitude: number;
-  latitude: number;
-  positionSource: string;
-}
+export type MapDirectoryChannel = Pick<
+  ChannelVO,
+  "id" | "channelId" | "deviceId" | "name" | "alias" | "status" | "longitude" | "latitude" | "positionSource"
+>;
 
-export interface MapTreeDevice {
-  deviceId: string;
-  name: string;
-  alias: string;
-  online: boolean;
-  channels: MapTreeChannel[];
-}
-
-export interface MapChannelTreeResult {
-  devices: MapTreeDevice[];
-  /** 实际返回的通道数（truncated 时就是上限值）。 */
-  total: number;
-  /** 命中数超过后端上限：⛔ 必须显式提示，静默截断等于"有台设备永远找不到"。 */
-  truncated: boolean;
-  /**
-   * 同一筛选范围内**没有坐标**的通道数（后端仍返回，接口契约保留）。
-   * ⛔ 左栏已不再展示「另有 N 个通道未设置位置」那条提示（2026-12-11 老板要求去掉），
-   *    前端不要再用它拼文案；要判"有没有点位"看 devices 即可。
-   */
-  noCoordCount: number;
-}
-
-/**
- * 地图视角左栏的通道树。
- * ⛔ 后端**不吃视野框**：树是全局索引，不能跟着拖动地图变化。
- */
-export const getMapChannelTree = (params: MapQuery = {}) =>
-  http.request<BaseResult<MapChannelTreeResult>>("get", baseUrlApi("gb28181/device-mgmt/map/channel-tree"), {
-    params
+export const listMapBranch = (
+  params: DirectoryResourceFilter & DirectoryQuery & { deviceId?: string; page: number; focusId?: number }
+) =>
+  http.request<BaseResult<PageResult<MapDirectoryChannel>>>("get", baseUrlApi("gb28181/device-mgmt/map/channel-tree"), {
+    params: { ...params, branch: 1 }
   });
 
+export const findMapChannelParent = (channelParentId: number, filters?: DirectoryResourceFilter) =>
+  http.request<BaseResult<{ key: string }>>("get", baseUrlApi("gb28181/device-mgmt/directory/tree"), {
+    params: { ...filters, view: "administrative", channelParentId }
+  });
+
+export interface MapLocationStats {
+  total: number;
+  located: number;
+  /** 未定位通道数，沿用原接口的 count 字段。 */
+  count: number;
+}
+
+export const getMapLocationStats = (params: MapQuery = {}) =>
+  http.request<BaseResult<MapLocationStats>>("get", baseUrlApi("gb28181/device-mgmt/map/no-coord-count"), { params });
+
+/** 轨迹点。速度、方向、高度只有设备上报时才有。 */
 export interface MapTrajectoryPoint {
   eventTime: string;
   longitude: number;

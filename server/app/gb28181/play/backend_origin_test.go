@@ -32,7 +32,7 @@ func TestBackendOriginResolvesAfterMediaSelectionAndBindsObservedIP(t *testing.T
 		return "203.0.113.42", nil
 	})
 	require.NoError(t, err)
-	defer lease.Release()
+	defer func() { _ = lease.Release() }()
 	require.Equal(t, 1, calls)
 	u, err := url.Parse(valueOrEmpty(result.URLs.HTTPFLV))
 	require.NoError(t, err)

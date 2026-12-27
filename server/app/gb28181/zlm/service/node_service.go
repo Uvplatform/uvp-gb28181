@@ -352,18 +352,6 @@ func (s *NodeService) toDTO(n *node.Node) *NodeDTO {
 	}
 }
 
-// effectiveHookIP 返回该节点实际会被下发的 Hook 回调主机：节点覆盖优先，
-// 留空则用平台默认（引导页配的那个）。与 adapter.ApplyConfigForNode 里
-// 「firstNonEmpty(node.HookIP, tuning.HookIP)」是同一套口径。
-func (s *NodeService) effectiveHookIP(n *node.Node) string {
-	if host := strings.TrimSpace(n.HookIP); host != "" {
-		return host
-	}
-	s.tuningMu.RLock()
-	defer s.tuningMu.RUnlock()
-	return strings.TrimSpace(s.tuning.HookIP)
-}
-
 func cloneTags(tags map[string]string) map[string]string {
 	if tags == nil {
 		return nil

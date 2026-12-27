@@ -141,7 +141,7 @@ onBeforeUnmount(cancelTest);
           </a-radio-group>
         </a-form-item>
         <a-form-item v-if="manual" label="上传地址" extra="填写设备可访问的协议、域名或 IP、端口。">
-          <a-input v-model="address" :disabled="disabled" placeholder="http://capture.example.com:51065" />
+          <a-input allow-clear v-model="address" :disabled="disabled" placeholder="http://capture.example.com:51065" />
         </a-form-item>
         <a-form-item v-else label="自动识别结果">
           <span>{{ automaticAddress || automaticError || "未配置" }}</span>

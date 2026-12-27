@@ -164,9 +164,12 @@ describe("DirectoryPanel", () => {
     expect(wrapper.emitted("select")![0][0]).toEqual(group);
     expect(wrapper.text()).toContain("下级平台");
     const leaf = wrapper.get('[data-node-key="business:catalog:3"]');
-    expect(leaf.find(".channel-node-icon").exists()).toBe(true);
+    expect(leaf.get(".channel-node-icon").classes()).toContain("lucide-camera");
     expect(leaf.find(".node-count").exists()).toBe(false);
-    expect(leaf.get(".channel-status").text()).toBe("离线");
+    expect(leaf.get(".channel-node-icon").attributes("aria-label")).toBe("离线");
+    expect(leaf.get(".channel-node-icon").classes()).not.toContain("online");
+    expect(leaf.element.parentElement?.getAttribute("data-tooltip")).toContain("离线");
+    expect(leaf.find(".lucide-circle").exists()).toBe(false);
     await (wrapper.vm as any).sync();
     await flushPromises();
     expect(wrapper.emitted("select")).toHaveLength(1);
@@ -237,6 +240,25 @@ describe("DirectoryPanel", () => {
     wrapper.unmount();
   });
 
+  it.each([
+    ["ipc", "lucide-cctv"],
+    ["nvr", "lucide-hard-drive"],
+    ["platform", "lucide-network"],
+    [undefined, "lucide-cctv"]
+  ])("设备类型 %s 使用与多屏播放一致的状态图标", async (deviceType, icon) => {
+    const state = createDirectoryState("department");
+    state.expandedKeys.department = ["department:dept:10"];
+    const tree = structuredClone(departmentTree);
+    Object.assign(tree[0].children[0].device, { deviceType });
+    listDirectoryTree.mockResolvedValueOnce({ code: 0, data: { list: tree } });
+    const wrapper = mountPanel(state);
+    await flushPromises();
+    const row = wrapper.get('[data-node-key="device:31"]');
+    expect(row.get(".device-node-icon").classes()).toEqual(expect.arrayContaining([icon, "online"]));
+    expect(row.find(".lucide-circle").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("merges background deltas without changing selection or expansion", async () => {
     const state = createDirectoryState();
     state.expandedKeys.administrative = ["administrative:area:370000", "administrative:area:370100"];
@@ -260,7 +282,7 @@ describe("DirectoryPanel", () => {
 
     expect(listDirectoryTree).toHaveBeenLastCalledWith("administrative", expect.objectContaining({ since: "v1", sync: 1 }));
     const deviceRow = wrapper.get('[data-node-key="device:31"]');
-    // 设备行的右侧是「通道在线数/通道总数」，设备自身的在线/离线只由行首圆点 + aria-label 表达。
+    // 设备行的右侧是「通道在线数/通道总数」，设备自身的在线/离线只由行首图标 + aria-label 表达。
     expect(deviceRow.get(".device-node-count").text()).toBe("1/2");
     expect(deviceRow.get(".device-node-count").attributes("aria-label")).toContain("设备离线");
     expect(deviceRow.get(".device-node-icon").classes()).not.toContain("online");

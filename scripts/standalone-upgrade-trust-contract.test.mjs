@@ -28,11 +28,12 @@ test('standalone updater registration reads trusted keys from the generated appl
   assert.match(updater, /registration\.TrustedKeys\s*=\s*registrationTrustedKeys\(config\.Get\("upgrade\.trusted_keys"\)\)/);
 });
 
-test('Compose installation forwards public keys and explains when the config has no offline-upgrade key', async () => {
+test('Compose installation retains public key configuration and directs users to manual image updates', async () => {
   const installer = await source('deploy/compose/install.sh');
 
   assert.match(installer, /--upgrade-trusted-keys "\$\{UVP_UPGRADE_TRUSTED_KEYS:-\}"/);
   assert.match(installer, /UVP_UPGRADE_TRUSTED_KEYS/);
-  assert.match(installer, /离线升级不可用/);
+  assert.match(installer, /手动更新镜像并重建容器，平台页面不支持在线或离线升级/);
+  assert.doesNotMatch(installer, /配置 trusted_keys 后重新注册|页面内升级靠它/);
   assert.doesNotMatch(installer, /upgrade\.release_source\s*=/);
 });

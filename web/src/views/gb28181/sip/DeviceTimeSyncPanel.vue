@@ -137,7 +137,7 @@ const metrics = computed(() => [
               :validate-status="serverError ? 'error' : undefined"
               :help="serverError"
             >
-              <a-input v-model="serverModel" class="time-sync-input" :disabled="disabled" aria-label="校时服务器">
+              <a-input allow-clear v-model="serverModel" class="time-sync-input" :disabled="disabled" aria-label="校时服务器">
                 <template #prefix>
                   <Globe :size="14" />
                 </template>

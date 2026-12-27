@@ -125,17 +125,17 @@ func usage() {
 const indent = "              "
 
 func note(format string, a ...any) {
-	fmt.Fprintf(os.Stdout, indent+"· "+format+"\n", a...)
+	_, _ = fmt.Fprintf(os.Stdout, indent+"· "+format+"\n", a...)
 }
 
 func success(format string, a ...any) {
-	fmt.Fprintf(os.Stdout, indent+"✓ "+format+"\n", a...)
+	_, _ = fmt.Fprintf(os.Stdout, indent+"✓ "+format+"\n", a...)
 }
 
 // warn 与 note/success 同宽：一行"结论正确但需要人注意"的提示（例如"Redis 没连上，
 // 锁定键请手工清"）。⛔ 它**不**改变退出码 —— 只在真失败时由 main 返回 error。
 func warn(format string, a ...any) {
-	fmt.Fprintf(os.Stdout, indent+"! "+format+"\n", a...)
+	_, _ = fmt.Fprintf(os.Stdout, indent+"! "+format+"\n", a...)
 }
 
 // resolvePath 把相对路径按当前工作目录补全，并确保父目录存在。

@@ -27,7 +27,7 @@ func TestCoreCatalogSeedFitsRemoteRoundTripBudget(t *testing.T) {
 		select {
 		case <-time.After(5 * time.Millisecond):
 		case <-tx.Statement.Context.Done():
-			tx.AddError(tx.Statement.Context.Err())
+			_ = tx.AddError(tx.Statement.Context.Err())
 		}
 	}
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:remote_query_delay", func(tx *gorm.DB) { queries++; delay(tx) }))

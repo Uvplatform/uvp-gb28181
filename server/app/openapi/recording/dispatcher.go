@@ -1050,8 +1050,6 @@ func manscdpType(value string) manscdp.RecordInfoQueryType {
 	return manscdp.RecordInfoQueryType(strings.TrimSpace(value))
 }
 
-func mapTargetError(err error) error { return err }
-
 func executeTargetRequest(invocation catalogruntime.Invocation) (Request, error) {
 	request, ok := invocation.Value.(adapters.Request)
 	if !ok {

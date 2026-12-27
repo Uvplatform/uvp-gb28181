@@ -98,7 +98,7 @@ func TestSQLiteDiscoveryReaderTimeoutDoesNotFallBack(t *testing.T) {
 	require.NoError(t, err)
 	conn, err := reader.Conn(t.Context())
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	blocked, _ := DiscoveryDB(ctx, db)
@@ -115,7 +115,7 @@ func TestSQLiteDiscoveryUnboundAndMySQLStayOnOriginalPool(t *testing.T) {
 	require.NoError(t, err)
 	raw, err := mem.DB()
 	require.NoError(t, err)
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	mysqlDB, err := gorm.Open(mysql.New(mysql.Config{Conn: raw, SkipInitializeWithVersion: true}), &gorm.Config{DryRun: true})
 	require.NoError(t, err)
 	for _, db := range []*gorm.DB{mem, mysqlDB} {

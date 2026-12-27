@@ -394,7 +394,14 @@ const {
           <span>Pan 水平角(°)</span>
           <div class="axis-ctrl">
             <a-slider v-model="precisePan" :min="0" :max="360" :step="0.1" :show-tooltip="false" aria-label="Pan 水平角" />
-            <a-input v-model.number="precisePan" type="text" inputmode="decimal" class="axis-num" aria-label="Pan 水平角" />
+            <a-input
+              allow-clear
+              v-model.number="precisePan"
+              type="text"
+              inputmode="decimal"
+              class="axis-num"
+              aria-label="Pan 水平角"
+            />
           </div>
         </label>
       </div>
@@ -403,7 +410,14 @@ const {
           <span>Tilt 俯仰角(°)</span>
           <div class="axis-ctrl">
             <a-slider v-model="preciseTilt" :min="-90" :max="90" :step="0.1" :show-tooltip="false" aria-label="Tilt 俯仰角" />
-            <a-input v-model.number="preciseTilt" type="text" inputmode="decimal" class="axis-num" aria-label="Tilt 俯仰角" />
+            <a-input
+              allow-clear
+              v-model.number="preciseTilt"
+              type="text"
+              inputmode="decimal"
+              class="axis-num"
+              aria-label="Tilt 俯仰角"
+            />
           </div>
         </label>
       </div>
@@ -412,7 +426,14 @@ const {
           <span>Zoom 变倍(x)</span>
           <div class="axis-ctrl">
             <a-slider v-model="preciseZoom" :min="1" :max="32" :step="0.1" :show-tooltip="false" aria-label="Zoom 变倍" />
-            <a-input v-model.number="preciseZoom" type="text" inputmode="decimal" class="axis-num" aria-label="Zoom 变倍" />
+            <a-input
+              allow-clear
+              v-model.number="preciseZoom"
+              type="text"
+              inputmode="decimal"
+              class="axis-num"
+              aria-label="Zoom 变倍"
+            />
           </div>
         </label>
       </div>

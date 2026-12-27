@@ -246,6 +246,10 @@ const api = vi.hoisted(() => {
 
 const userState = vi.hoisted(() => ({ account: { permissions: ["*:*:*"] as string[] } }));
 
+vi.mock("@arco-design/web-vue", async importOriginal => {
+  const arco = await importOriginal<typeof import("@arco-design/web-vue")>();
+  return { ...arco, Message: { ...arco.Message, error: vi.fn(), info: vi.fn(), success: vi.fn(), warning: vi.fn() } };
+});
 vi.mock("@/api/gb28181", () => api);
 vi.mock("@/store/modules/user", () => ({ useUserStoreHook: () => userState }));
 vi.mock("./PlayWindow.vue", () => ({
@@ -2171,6 +2175,13 @@ describe("PlayConsoleLinked 双区联动", () => {
   });
 
   it("「画面设置」侧栏直接嵌入设备配置工作区，并随通道切换上下文", async () => {
+    api.getChannelVideoParams.mockResolvedValue(
+      videoParamsResponse({
+        list: [videoParamRow({ id: 1, streamNumber: 0 })],
+        freshness: "fresh",
+        reconcile: { state: "read_ok" }
+      })
+    );
     vi.useFakeTimers();
     const wrapper = mount(PlayConsoleLinked, {
       props: { visible: true, channel }
@@ -2200,6 +2211,13 @@ describe("PlayConsoleLinked 双区联动", () => {
   });
 
   it("侧栏与详情条按 tab 分工，云台/探针/视频参数各司其职", async () => {
+    api.getChannelVideoParams.mockResolvedValue(
+      videoParamsResponse({
+        list: [videoParamRow({ id: 1, streamNumber: 0 })],
+        freshness: "fresh",
+        reconcile: { state: "read_ok" }
+      })
+    );
     vi.useFakeTimers();
     const wrapper = mount(PlayConsoleLinked, {
       props: { visible: true, channel }
@@ -6482,6 +6500,13 @@ describe("PlayConsoleLinked 双区联动", () => {
   });
 
   it("左侧工作区保留既有模块，并按任务隔离配置分组", async () => {
+    api.getChannelVideoParams.mockResolvedValue(
+      videoParamsResponse({
+        list: [videoParamRow({ id: 1, streamNumber: 0 })],
+        freshness: "fresh",
+        reconcile: { state: "read_ok" }
+      })
+    );
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
 

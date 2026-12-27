@@ -16,7 +16,7 @@ func TestCascadeSubscriptionSnapshotLifecycle(t *testing.T) {
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 20)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.Equal(t, "inactive", m.Subscriptions(p).Catalog.State)
 	// Exercise readers while NOTIFY and renewal update the session concurrently.
 	stop := make(chan struct{})
@@ -93,7 +93,7 @@ func TestCascadeSubscriptionSnapshotLifecycle(t *testing.T) {
 func TestCascadeSubscriptionSnapshotFiltersExpiredAndMultipleDialogs(t *testing.T) {
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	m := newCascadeCatalogSubscriptions(store, nil, time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	now := time.Now()
 	for key, expiry := range map[string]time.Time{"one": now.Add(time.Minute), "two": now.Add(time.Hour), "expired": now.Add(-time.Second)} {
 		m.sessions[key] = &cascadeCatalogSubscription{key: key, platform: p, target: p.LocalDeviceID,
@@ -163,7 +163,7 @@ func TestCascadeSubscriptionSnapshotShowsPendingAndFailedNotify(t *testing.T) {
 		}
 	}}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, p.LocalDeviceID)).StatusCode)
 	awaitCascadeStatusResponse(t, tr.requests)
 	pending := m.Subscriptions(p).Catalog

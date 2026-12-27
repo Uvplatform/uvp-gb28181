@@ -119,6 +119,8 @@ func TestBuildBusinessTreeIncludesOnlyBusinessContainersAndCatalogChannels(t *te
 	require.Len(t, tree[0].Children[0].Children, 1, "只展示虚拟目录下关联的通道")
 	require.Equal(t, "channel", tree[0].Children[0].Children[0].Type)
 	require.Equal(t, channelNode.Code, tree[0].Children[0].Children[0].Code)
+	require.Equal(t, fmt.Sprint(channels[0].ID), tree[0].Children[0].Children[0].Meta["channelRowId"])
+	require.Equal(t, "false", tree[0].Children[0].Children[0].Meta["located"])
 }
 
 func TestBuildBusinessTreeOmitsOrphanVirtualOrgAndStaleChannelCatalog(t *testing.T) {

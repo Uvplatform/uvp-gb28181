@@ -71,7 +71,7 @@ func (s *Service) RelayHTTPFLV(requestCtx context.Context, w http.ResponseWriter
 		writeRelayError(w, err)
 		return
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		http.Error(w, "video share media unavailable", http.StatusBadGateway)
 		return

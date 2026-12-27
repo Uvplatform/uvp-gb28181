@@ -265,9 +265,11 @@ const savedCascadeSettings = reactive(createCascadeSettingsDraft());
 const cascadeChanged = computed(() => JSON.stringify(draft.cascade) !== JSON.stringify(savedCascadeSettings));
 const cascadeErrors = computed(() => validateCascadeSettings(draft.cascade));
 const cascadeValid = computed(() => Object.keys(cascadeErrors.value).length === 0);
-const videoShareTTLSeconds = computed(() =>
-  resolveVideoShareTTLSeconds(draft.videoShare.ttlChoice, draft.videoShare.customMinutes)
-);
+const videoShareMinutesField = ref<InstanceType<typeof SNumberField>>();
+const videoShareTTLSeconds = computed(() => {
+  if (draft.videoShare.ttlChoice === "custom" && videoShareMinutesField.value?.error) return undefined;
+  return resolveVideoShareTTLSeconds(draft.videoShare.ttlChoice, draft.videoShare.customMinutes);
+});
 const videoShareConfigValid = computed(() => videoShareTTLSeconds.value !== undefined);
 const videoShareConfigChanged = computed(
   () =>
@@ -1530,12 +1532,13 @@ onUnmounted(() => {
                     <a-option value="3600">1 小时</a-option>
                     <a-option value="custom">自定义</a-option>
                   </a-select>
-                  <a-input-number
+                  <s-number-field
+                    ref="videoShareMinutesField"
                     v-if="draft.videoShare.ttlChoice === 'custom'"
                     v-model="draft.videoShare.customMinutes"
                     :min="1"
                     :max="153722867"
-                    :precision="0"
+                    required
                     :disabled="!configReady || aggregateSaving"
                     aria-label="自定义分享有效期（分钟）"
                   />

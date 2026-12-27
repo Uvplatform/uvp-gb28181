@@ -258,7 +258,7 @@ func (s *businessGroupResourceStoreFake) ReplaceBusinessGroupWithShares(ctx cont
 	if s.shareErr != nil {
 		return s.shareErr
 	}
-	return s.managementStoreFake.ReplaceBusinessGroup(ctx, platformID, revision, nodes, bindings)
+	return s.ReplaceBusinessGroup(ctx, platformID, revision, nodes, bindings)
 }
 
 func (s *businessGroupResourceStoreFake) ReplaceBusinessGroupWithResourceChanges(ctx context.Context, platformID, revision uint64, nodes []repository.BusinessNodeInput, bindings []repository.BusinessBindingInput, _ []uint64, _ repository.BusinessGroupResourceChanges, _ repository.BusinessGroupSourceAuthorizer) error {
@@ -266,7 +266,7 @@ func (s *businessGroupResourceStoreFake) ReplaceBusinessGroupWithResourceChanges
 	if s.resourceErr != nil {
 		return s.resourceErr
 	}
-	return s.managementStoreFake.ReplaceBusinessGroup(ctx, platformID, revision, nodes, bindings)
+	return s.ReplaceBusinessGroup(ctx, platformID, revision, nodes, bindings)
 }
 
 func TestManagementBusinessGroupMetadataReloadsAfterCommit(t *testing.T) {

@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +33,7 @@ func TestAlarmChannelBaselineMergedIntoGbChannel(t *testing.T) {
 	for _, schema := range schemas {
 		schema := schema
 		t.Run(schema.name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, schema.path))
+			body, err := testsql.ReadFile(filepath.Join(root, schema.path))
 			require.NoError(t, err)
 			text := normalizeAlarmDDL(string(body))
 			require.NotContains(t, text, "gb_alarm_resource", "告警资源表应已并入 gb_channel")
@@ -55,7 +55,7 @@ func normalizeAlarmDDL(body string) string {
 
 func mustReadAlarmDDL(t *testing.T, root, path string) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(root, path))
+	body, err := testsql.ReadFile(filepath.Join(root, path))
 	require.NoError(t, err)
 	return normalizeAlarmDDL(string(body))
 }

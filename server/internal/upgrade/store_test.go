@@ -11,7 +11,7 @@ func TestTaskStoreIdempotencyAndActiveTaskConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	first, err := store.Submit(TaskRequest{IdempotencyKey: "request-1", Actor: "admin-1", TargetDigest: "digest-a"})
 	if err != nil {
 		t.Fatal(err)
@@ -49,12 +49,12 @@ func TestTaskStoreSerializesIndependentProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer left.Close()
+	defer func() { _ = left.Close() }()
 	right, err := OpenTaskStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer right.Close()
+	defer func() { _ = right.Close() }()
 	var wg sync.WaitGroup
 	results := make(chan TaskRecord, 2)
 	errs := make(chan error, 2)

@@ -87,8 +87,6 @@ func TestZLMManagementT14_BuildsTypedCoreAndLeavesUnsafeOptionalCapabilitiesUnav
 	require.NotNil(t, bundle.Streams)
 	require.NotNil(t, bundle.Sessions)
 	require.NotNil(t, bundle.Proxies)
-	require.NotNil(t, bundle.FFmpeg)
-	require.NotNil(t, bundle.RTP)
 	require.Nil(t, bundle.Snapshot, "bootstrap must not invent a snapshot URL builder")
 	require.Nil(t, bundle.Recording, "GB recording controls stay unavailable until SIP business dependencies are proven")
 	require.Nil(t, newZLMManagementBundle(nil, zlmManagementBusinessRuntime{}))

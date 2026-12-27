@@ -646,7 +646,6 @@ func (s *Service) preauthorizeClient(ctx context.Context, id int64, expectedRowV
 	return s.authorizeClient(ctx, actorID, action, row.OwnerDeptID)
 }
 
-
 func (s *Service) supportedScopes(ctx context.Context) (map[string]struct{}, error) {
 	if s == nil || s.db == nil {
 		return nil, ErrDependencyUnavailable

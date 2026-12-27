@@ -172,7 +172,7 @@ func (m *Manager) apply(ctx context.Context, req Request) (result Result) {
 	if err != nil {
 		return fail(err)
 	}
-	if req.Settings.Enabled && (!old.Enabled || old.Port != req.Port) {
+	if req.Enabled && (!old.Enabled || old.Port != req.Port) {
 		if err := m.checkPort(req.Port); err != nil {
 			return fail(err)
 		}
@@ -261,18 +261,18 @@ func (m *Manager) apply(ctx context.Context, req Request) (result Result) {
 		return rollback(err)
 	}
 	if err = m.nginxCommand(ctx, "-t"); err != nil {
-		return rollback(fmt.Errorf("Nginx 配置校验失败: %w", err))
+		return rollback(fmt.Errorf("校验 Nginx 配置失败: %w", err))
 	}
 	reloadAttempted = true
 	if err = m.nginxCommand(ctx, "-s", "reload"); err != nil {
-		return rollback(fmt.Errorf("Nginx 重载失败: %w", err))
+		return rollback(fmt.Errorf("重载 Nginx 失败: %w", err))
 	}
 	port := req.Port
 	if !req.Enabled {
 		port = m.httpPort()
 	}
 	if err = m.nginxProbe(ctx, port, info.Fingerprint, req.Enabled); err != nil {
-		return rollback(fmt.Errorf("Nginx 新入口未生效: %w", err))
+		return rollback(fmt.Errorf("新的 Nginx 入口未生效: %w", err))
 	}
 	if err = writeJSON(m.settingsPath(), req.Settings); err != nil {
 		return rollback(fmt.Errorf("保存 HTTPS 配置失败: %w", err))
@@ -318,5 +318,5 @@ func (m *Manager) apply(ctx context.Context, req Request) (result Result) {
 		result.ZLM = "recovery_required"
 		cause = fmt.Errorf("%w；恢复 ZLM 失败: %v", cause, restoreErr)
 	}
-	return fail(fmt.Errorf("Nginx 已生效，ZLM 证书同步失败: %w", cause))
+	return fail(fmt.Errorf("已更新 Nginx，ZLM 证书同步失败: %w", cause))
 }

@@ -63,7 +63,7 @@ func TestCascadeSubscriptionRegisteredOnSIPServer(t *testing.T) {
 	})
 	ua, err := sipgo.NewUA()
 	require.NoError(t, err)
-	defer ua.Close()
+	defer func() { _ = ua.Close() }()
 	client, err := sipgo.NewClient(ua, sipgo.WithClientHostname("127.0.0.1"))
 	require.NoError(t, err)
 	time.Sleep(30 * time.Millisecond)

@@ -1,12 +1,12 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 )
 
 func TestLoginLogMigrationContract(t *testing.T) {
@@ -17,7 +17,7 @@ func TestLoginLogMigrationContract(t *testing.T) {
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, name))
+			body, err := testsql.ReadFile(filepath.Join(root, name))
 			require.NoError(t, err)
 			text := strings.ToLower(strings.ReplaceAll(string(body), "`", ""))
 			require.Contains(t, text, "sys_login_logs")
@@ -36,7 +36,7 @@ func TestLoginLogFreshInstallSnapshots(t *testing.T) {
 	root := filepath.Join("..", "..", "resource", "database")
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, name))
+			body, err := testsql.ReadFile(filepath.Join(root, name))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			for _, token := range []string{"sys_login_logs", "failure_reason", "/system/login-log", "system/login-log/index", "system:login-log:list", "/api/sysloginlog/list", "/api/sysloginlog/:id"} {

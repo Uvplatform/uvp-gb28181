@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +19,7 @@ func TestZLMNodeAdminStateMigrationForEveryDatabase(t *testing.T) {
 		{"2026-09-18-zlm-node-enabled-postgresql.sql", "2026-09-18-zlm-node-enabled-postgresql-down.sql", "if not exists"},
 		{"2026-09-18-zlm-node-enabled-sqlserver.sql", "2026-09-18-zlm-node-enabled-sqlserver-down.sql", "col_length"},
 	} {
-		upBody, err := os.ReadFile(filepath.Join(migrations, pair.up))
+		upBody, err := testsql.ReadFile(filepath.Join(migrations, pair.up))
 		require.NoError(t, err)
 		up := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(upBody)))
 		for _, token := range []string{
@@ -30,7 +30,7 @@ func TestZLMNodeAdminStateMigrationForEveryDatabase(t *testing.T) {
 			require.Containsf(t, up, token, "%s missing %s", pair.up, token)
 		}
 
-		downBody, err := os.ReadFile(filepath.Join(migrations, pair.down))
+		downBody, err := testsql.ReadFile(filepath.Join(migrations, pair.down))
 		require.NoError(t, err)
 		down := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(downBody)))
 		for _, token := range []string{"enabled", "maintenance", "deleted_at", "sys_menu_api", "sys_casbin_rule"} {
@@ -47,7 +47,7 @@ func TestZLMNodeAdminStatePresentInSchemas(t *testing.T) {
 		"postgresql_converted.sql",
 		"sqlserver_converted.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, "resource", "database", file))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource", "database", file))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		require.Containsf(t, text, "enabled", "%s missing enabled", file)

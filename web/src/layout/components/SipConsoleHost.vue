@@ -231,14 +231,14 @@ function configure() {
         <div class="console-toolbar">
           <div class="view-switch" aria-label="日志视图">
             <a-button
-              size="mini"
+              size="small"
               :type="mode === 'summary' ? 'primary' : 'text'"
               :aria-pressed="mode === 'summary'"
               @click="mode = 'summary'"
               ><List :size="13" />时序摘要</a-button
             >
             <a-button
-              size="mini"
+              size="small"
               :type="mode === 'terminal' ? 'primary' : 'text'"
               :aria-pressed="mode === 'terminal'"
               @click="mode = 'terminal'"
@@ -246,14 +246,14 @@ function configure() {
             >
           </div>
           <span class="toolbar-spacer" />
-          <a-button class="console-action console-action--pause" size="mini" :disabled="unavailable" @click="feed.togglePause()"
+          <a-button class="console-action console-action--pause" size="small" :disabled="unavailable" @click="feed.togglePause()"
             ><Play v-if="paused" :size="13" /><Pause v-else :size="13" />{{
               paused ? `恢复${pending ? ` (${pending})` : ""}` : "暂停显示"
             }}</a-button
           >
           <a-button
             class="console-action console-action--clear"
-            size="mini"
+            size="small"
             aria-label="清空窗口日志"
             title="仅清空当前窗口"
             @click="feed.clear()"
@@ -262,7 +262,7 @@ function configure() {
           <a-button
             v-if="canExport"
             class="console-action console-action--download"
-            size="mini"
+            size="small"
             aria-label="下载窗口日志"
             title="下载当前缓冲的脱敏日志"
             :disabled="!displayMessages.length"
@@ -337,7 +337,7 @@ function configure() {
               @select="choose"
               @follow="follow = $event"
             />
-            <a-button v-if="!follow" class="follow-button" size="mini" @click="follow = true"
+            <a-button v-if="!follow" class="follow-button" size="small" @click="follow = true"
               ><ArrowDown :size="12" />回到底部</a-button
             >
           </div>

@@ -93,7 +93,7 @@ func Render(base string, s Settings) (string, error) {
 		return "", err
 	}
 	if end > hs {
-		return "", errors.New("Nginx 模板分段顺序不正确")
+		return "", errors.New("检测到 Nginx 模板分段顺序不正确")
 	}
 	portMatch := httpListen.FindStringSubmatch(httpBlock)
 	if len(portMatch) != 2 {
@@ -136,7 +136,7 @@ func AtomicWrite(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	name := f.Name()
-	defer os.Remove(name)
+	defer func() { _ = os.Remove(name) }()
 	if err = f.Chmod(mode); err == nil {
 		_, err = f.Write(data)
 	}
@@ -240,8 +240,9 @@ func ReadSettingsFile(path string) (s Settings, exists bool, err error) {
 // WriteSettingsFile 把落盘的 HTTPS 状态原子写回（0600）。
 //
 // ⛔ 供 `uvp-setup https-repair-port` 做**端口重排后的存量迁移**用：
-//   写成 shell 里的 sed 会在 JSON 被格式化/换行后静默改错字段，
-//   而这里与 ReadSettingsFile 共用同一份结构体定义，字段名不可能漂移。
+//
+//	写成 shell 里的 sed 会在 JSON 被格式化/换行后静默改错字段，
+//	而这里与 ReadSettingsFile 共用同一份结构体定义，字段名不可能漂移。
 func WriteSettingsFile(path string, s Settings) error {
 	if s.Port < 1 || s.Port > 65535 {
 		return fmt.Errorf("无效的 HTTPS 端口: %d", s.Port)

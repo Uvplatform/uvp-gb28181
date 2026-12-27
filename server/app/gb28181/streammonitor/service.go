@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"uvplatform.com/uvp-gb28181/app/utils/logging"
 
 	"go.uber.org/zap"
 
@@ -134,7 +135,7 @@ func (s *Service) read(ctx context.Context, appName, streamID string, mediaNode 
 			zap.Int64("node_id", mediaNode.ID),
 			zap.String("endpoint", mediaNode.HTTPEndpoint()),
 			zap.Int("api_port", mediaNode.APIPort),
-			zap.Error(err))
+			logging.ErrorMetadata(err))
 		return nil, fmt.Errorf("%w: %v", ErrNodeUnavailable, err)
 	}
 	if len(list) == 0 {

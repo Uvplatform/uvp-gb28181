@@ -140,7 +140,6 @@ func (s *packetSocket) setPeer(offer sdp.CascadeAudioOffer) error {
 					select {
 					case <-s.ctx.Done():
 						timer.Stop()
-						err = s.ctx.Err()
 					case <-timer.C:
 					}
 				}
@@ -157,7 +156,7 @@ func (s *packetSocket) setPeer(offer sdp.CascadeAudioOffer) error {
 				}
 			}
 		} else {
-			defer s.listener.Close()
+			defer func() { _ = s.listener.Close() }()
 			for {
 				conn, err = s.listener.Accept()
 				if err != nil {

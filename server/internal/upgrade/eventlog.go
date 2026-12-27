@@ -65,16 +65,16 @@ func (l *FileEventLog) Append(ctx context.Context, event UpgradeEvent) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	// A crash may occur after append/fsync but before the task acknowledges
 	// its outcome. Deduplicate by durable task identity during that retry.
-	if event.TaskID != "" && isTerminalPhase(TaskPhase(event.Event)) {
+	if event.TaskID != "" && (isTerminalPhase(TaskPhase(event.Event)) || event.Event == "cancelled") {
 		file, err := os.Open(l.path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		if err == nil {
-			defer file.Close()
+			defer func() { _ = file.Close() }()
 			scanner := bufio.NewScanner(file)
 			for scanner.Scan() {
 				var previous UpgradeEvent
@@ -94,7 +94,7 @@ func (l *FileEventLog) Append(ctx context.Context, event UpgradeEvent) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if _, err := file.Write(append(data, '\n')); err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func (l *FileEventLog) Recent(limit int) ([]UpgradeEvent, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	all := make([]UpgradeEvent, 0, limit)
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {

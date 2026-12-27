@@ -60,6 +60,67 @@
         />
       </div>
     </div>
+    <section v-if="backup" class="backup-info" aria-label="备份详情" :data-stage="backup.stage">
+      <div class="backup-heading">
+        <strong>{{ backupLabel[backup.stage] }}</strong>
+        <span v-if="backup.stage !== 'planned'"
+          >{{ backup.stage === "complete" || backup.stage === "failed" ? "耗时" : "已用" }}
+          {{ backupTime(backup.elapsed_ms) }}</span
+        >
+      </div>
+      <template v-if="backup.stage === 'planned'">
+        <p>
+          {{ databasePlan(backup) }} · 其他 {{ backup.planned_files }} 个文件，共 {{ formatBytes(backup.planned_file_bytes) }}
+        </p>
+        <p class="backup-caption">确认后停写并备份。默认录像和截图留在原目录，需另行保护。</p>
+      </template>
+      <template v-else>
+        <p v-if="backup.stage === 'database'">
+          {{
+            backup.method === "compact"
+              ? "生成紧凑快照"
+              : backup.method === "dump"
+                ? "导出数据库"
+                : backup.method === "pages"
+                  ? "按页复制"
+                  : "准备数据库"
+          }}
+          · 已写入 {{ formatBytes(backup.database_bytes) }}
+          <template v-if="pagePercent(backup) !== undefined">
+            / {{ formatBytes(backup.planned_database_bytes!) }} · {{ pagePercent(backup) }}%</template
+          >
+        </p>
+        <p v-else>
+          {{ backup.files }} 个文件 · {{ formatBytes(backup.file_bytes) }}
+          <template v-if="backup.database_bytes">
+            · 数据库 {{ formatBytes(backup.database_bytes) }}（{{ backupTime(backup.database_ms) }}）</template
+          >
+        </p>
+        <div
+          v-if="pagePercent(backup) !== undefined"
+          role="progressbar"
+          aria-label="SQLite 快照复制进度"
+          :aria-valuenow="pagePercent(backup)"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <a-progress :percent="(pagePercent(backup) || 0) / 100" :show-text="false" aria-hidden="true" />
+        </div>
+        <p v-if="backup.stage === 'complete' && backup.dialect === 'sqlite'" class="backup-caption">
+          {{ backup.method === "pages" ? "分页备份" : "紧凑备份" }}已写入。还原前会再次校验数据库。
+        </p>
+        <p v-if="backup.stage === 'failed'" class="backup-caption">已写入的数据不代表备份可用，请查看任务诊断。</p>
+      </template>
+      <details v-if="fileGroups.length" class="backup-parts">
+        <summary>{{ backup.stage === "planned" ? "查看预计备份的文件" : "查看文件明细与耗时" }}</summary>
+        <div v-for="g in fileGroups" :key="g.name">
+          <span>{{ g.name }}</span>
+          <span
+            >{{ g.count }} 个 · {{ g.size }}<template v-if="g.duration"> · {{ g.duration }}</template></span
+          >
+        </div>
+      </details>
+    </section>
     <ol class="progress-steps" aria-label="处理步骤">
       <li
         v-for="(step, index) in steps"
@@ -107,10 +168,13 @@ export interface ProgressDisplay {
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import type { UpgradeBackup } from "@/api/service-upgrade";
+import { backupParts, backupTime, databasePlan, formatBytes, pagePercent } from "./backup";
 import AProgress from "@arco-design/web-vue/es/progress/progress";
 
 const props = defineProps<
   ProgressDisplay & {
+    backup?: UpgradeBackup;
     reconnecting?: boolean;
     upload?: UploadTransfer;
     showUploadBar?: boolean;
@@ -134,10 +198,14 @@ const transferPercent = computed(() => {
   const loaded = Number.isFinite(downloaded) && downloaded > 0 ? downloaded : 0;
   return Math.min(100, Math.max(0, Math.floor((loaded / total) * 100)));
 });
-const formatBytes = (bytes: number) => {
-  if (!Number.isFinite(bytes) || bytes < 0) return "未知";
-  const unit = bytes >= 1024 * 1024 ? 1024 * 1024 : bytes >= 1024 ? 1024 : 1;
-  return `${Number((bytes / unit).toFixed(1))} ${unit === 1 ? "B" : unit === 1024 ? "KiB" : "MiB"}`;
+const fileGroups = computed(() => backupParts(props.backup));
+const backupLabel: Record<UpgradeBackup["stage"], string> = {
+  planned: "备份预估",
+  files: "备份配置与数据",
+  database: "备份数据库",
+  program: "备份旧版程序",
+  complete: "备份写入完成",
+  failed: "备份未完成"
 };
 const sizeText = computed(() =>
   props.upload?.total && percentage.value !== undefined
@@ -160,6 +228,56 @@ const stepState = (index: number) => {
 </script>
 
 <style scoped lang="scss">
+.backup-info {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  margin: 14px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+  background: var(--color-fill-1);
+  border-radius: 8px;
+  p {
+    margin: 0;
+  }
+  .backup-heading {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    justify-content: space-between;
+    color: var(--color-text-1);
+  }
+  .backup-parts {
+    min-width: 0;
+    summary {
+      width: fit-content;
+      color: rgb(var(--primary-6));
+      cursor: pointer;
+    }
+    div {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 12px;
+      justify-content: space-between;
+      padding: 4px 0;
+      border-bottom: 1px solid var(--color-border-2);
+    }
+    div:last-child {
+      border: none;
+    }
+  }
+  .backup-caption {
+    font-size: 12px;
+    color: var(--color-text-3);
+  }
+  &[data-stage="failed"] strong {
+    color: rgb(var(--danger-6));
+  }
+}
+
 .upgrade-progress {
   min-width: 0;
   padding: 20px 24px;

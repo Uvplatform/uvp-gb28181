@@ -64,7 +64,7 @@ func (s *ImportStore) Submit(token string) (ImportRecord, error) {
 	if err != nil {
 		return ImportRecord{}, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	records, err := s.load()
 	if err != nil {
 		return ImportRecord{}, err
@@ -110,7 +110,7 @@ func (s *ImportStore) List() ([]ImportRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	return s.load()
 }
 
@@ -125,7 +125,7 @@ func (s *ImportStore) Update(importID string, update func(*ImportRecord) error) 
 	if err != nil {
 		return ImportRecord{}, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	records, err := s.load()
 	if err != nil {
 		return ImportRecord{}, err

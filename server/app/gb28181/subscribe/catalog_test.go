@@ -21,7 +21,8 @@ func newCatalogProcessorDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}, &authoritytx.Gate{}, &gbmodels.GbChannelVideoShare{}))
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}, &authoritytx.Gate{}, &gbmodels.GbChannelVideoShare{},
+		&gbmodels.GbRecordingRetiredChannelRetention{}, &gbmodels.GbRecordingPlan{}, &gbmodels.GbRecordingPlanBinding{}, &gbmodels.GbRecordingPlanChannelState{}))
 	require.NoError(t, db.Create(&authoritytx.Gate{ID: 1}).Error)
 	return db
 }

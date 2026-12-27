@@ -235,9 +235,10 @@ func creatorIDsForTargets(tx *gorm.DB, targets []ApplyTarget) ([]uint, error) {
 	userIDs := make(map[uint]struct{})
 	departmentIDs := make([]uint, 0)
 	for _, target := range targets {
-		if target.Type == gbmodels.GrantTargetTypeUser {
+		switch target.Type {
+		case gbmodels.GrantTargetTypeUser:
 			userIDs[target.ID] = struct{}{}
-		} else if target.Type == gbmodels.GrantTargetTypeDept {
+		case gbmodels.GrantTargetTypeDept:
 			departmentIDs = append(departmentIDs, target.ID)
 		}
 	}

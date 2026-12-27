@@ -97,7 +97,7 @@ func TestSQLiteBackupUsesConsistentSnapshotAndIntegrityCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer backup.Close()
+	defer func() { _ = backup.Close() }()
 	var value string
 	if err := backup.QueryRow("SELECT value FROM items WHERE id = 1").Scan(&value); err != nil {
 		t.Fatal(err)
@@ -158,12 +158,19 @@ func TestSQLiteRestoreReplacesTargetAndRemovesStaleWALFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restored.Close()
+	defer func() { _ = restored.Close() }()
 	var value string
 	if err := restored.QueryRow("SELECT value FROM items WHERE id = 1").Scan(&value); err != nil {
 		t.Fatal(err)
 	}
 	if value != "source" {
 		t.Fatalf("restored value = %q, want source", value)
+	}
+}
+
+func TestEmptyMigrationPlanUsesEmptyLists(t *testing.T) {
+	plan := BuildMigrationPlan("sqlite", nil, nil, nil)
+	if !plan.CanApply || plan.Applied == nil || plan.Pending == nil || plan.Destructive == nil || plan.Unknown == nil {
+		t.Fatalf("empty result must serialize as arrays: %#v", plan)
 	}
 }

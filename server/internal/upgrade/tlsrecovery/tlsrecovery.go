@@ -68,7 +68,7 @@ func RestoreFromBackup(root, state string) (bool, error) {
 	liveCrt, crtErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(NginxCertPath)))
 	liveKey, keyErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(NginxKeyPath)))
 	livePresent := crtErr == nil && keyErr == nil
-	if livePresent && !(bytes.Equal(liveCrt, bundledCrt) && bytes.Equal(liveKey, bundledKey)) {
+	if livePresent && (!bytes.Equal(liveCrt, bundledCrt) || !bytes.Equal(liveKey, bundledKey)) {
 		// 现有证书不是包内自签证书：尊重现场（客户上传或之前已恢复的）。
 		return false, nil
 	}

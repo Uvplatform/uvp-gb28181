@@ -113,7 +113,8 @@ func (d *logDirectory) stat(name string) (logStat, error) {
 
 // safeHandle 复核「这个句柄指向的确实是普通文件、且不是硬链接/reparse point」。
 // ⛔ writer.go 的安全不变量都建立在「身份只能有一个名字」上，NumberOfLinks==1 是
-//   Windows 上唯一能廉价拿到的等价判据。
+//
+//	Windows 上唯一能廉价拿到的等价判据。
 func safeHandle(h windows.Handle) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {

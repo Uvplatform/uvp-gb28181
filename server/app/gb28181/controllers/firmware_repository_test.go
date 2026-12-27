@@ -5,9 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"gorm.io/gorm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/firmware"
 	"uvplatform.com/uvp-gb28181/app/global/app"
-	"gorm.io/gorm"
 )
 
 // TC4.1: 上传固件成功
@@ -42,4 +42,3 @@ func TestFirmwareRepositoryController_Instantiation(t *testing.T) {
 	assert.Equal(t, "/tmp", controller.uploadBasePath)
 	assert.Equal(t, int64(2*1024*1024*1024), controller.maxFileSize)
 }
-

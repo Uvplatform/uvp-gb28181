@@ -1,11 +1,11 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +19,7 @@ func TestFixedAddressPlaybackPermissionMigrations(t *testing.T) {
 		"2026-08-10-fixed-address-playback-permissions-postgresql.sql",
 		"2026-08-10-fixed-address-playback-permissions-sqlserver.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "/api/gb28181/sip/service-config/fixed-address-playback")

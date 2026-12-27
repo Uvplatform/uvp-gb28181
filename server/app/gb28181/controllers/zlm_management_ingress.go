@@ -296,4 +296,3 @@ func (controller *ZLMManagementController) deleteProxy(c *gin.Context, pull bool
 	}
 	writeManagementSuccess(c, result)
 }
-

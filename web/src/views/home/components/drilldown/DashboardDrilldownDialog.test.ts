@@ -258,6 +258,7 @@ describe("DashboardDrilldownDialog", () => {
                   reasonMessage: "INVITE 超时",
                   reused: false,
                   nodeId: 0,
+                  nodeName: "",
                   streamId: "",
                   stale: false,
                   startedAt: "2026-09-05T09:01:00+08:00",
@@ -275,6 +276,7 @@ describe("DashboardDrilldownDialog", () => {
                   reasonMessage: "",
                   reused: false,
                   nodeId: 0,
+                  nodeName: "",
                   streamId: "",
                   stale: true,
                   startedAt: "2026-09-05T09:02:00+08:00",
@@ -303,7 +305,7 @@ describe("DashboardDrilldownDialog", () => {
     expect(wrapper.text()).not.toContain("结果分布");
     expect(wrapper.findAll(".play-ledger-table tbody tr")).toHaveLength(3);
     expect(wrapper.find(".ledger-empty").exists()).toBe(false);
-    expect(wrapper.get(".play-ledger-scroll").exists()).toBe(true);
+    expect(wrapper.find(".play-ledger-scroll").exists()).toBe(true);
     const tones = wrapper.findAll(".ledger-outcome").map(node => node.attributes("data-tone"));
     expect(tones).toEqual(["success", "danger", "warning"]);
     const sizeButton = wrapper.get(".page-size-stub");

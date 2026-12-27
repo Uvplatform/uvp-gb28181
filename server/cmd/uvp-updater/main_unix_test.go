@@ -66,7 +66,7 @@ func TestBuildServeRuntimeWiresRegisteredPreflightAndScheduler(t *testing.T) {
 		t.Fatal(err)
 	}
 	assembly, err := buildServeRuntime(serveOptions{
-		SocketPath:       shortSocketPath(),
+		SocketPath:       shortSocketPath(t),
 		RegistrationPath: registrationPath,
 	})
 	if err != nil {

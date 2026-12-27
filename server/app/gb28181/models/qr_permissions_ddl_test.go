@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +27,7 @@ var qrMigrationDialects = map[string]string{
 func readQRMigration(t *testing.T, filename string) string {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "resource", "database", "gb28181", "migrations", filename)
-	data, err := os.ReadFile(path)
+	data, err := testsql.ReadFile(path)
 	require.NoError(t, err, "迁移文件必须存在: %s", filename)
 	return string(data)
 }

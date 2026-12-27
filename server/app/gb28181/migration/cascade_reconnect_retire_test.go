@@ -3,7 +3,6 @@ package migration
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -131,22 +130,17 @@ func assertCascadeReconnectRetireCounts(t *testing.T, db *gorm.DB) {
 	}
 }
 
-// 三个快照文件必须带上退役语句，否则"快照库"与"迁移库"结果不一致：
-// 前者仍留着指向已删除端点的孤儿权限，后者已清掉。
-func TestCascadeReconnectRetireSnapshotsCarryTheCleanup(t *testing.T) {
+// 新建数据库不应种下已经退役的路由和菜单。
+func TestCascadeReconnectRetireSnapshotsExcludeRetiredPermissions(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join("../../../resource/database", name))
 			require.NoError(t, err)
-			normalized := normalizeWorkRecordingPermissionSQL(string(body))
-			require.Contains(t, normalized, "delete from sys_casbin_rule where v1='"+cascadeReconnectAPIPath+"' and v2='post'")
-			require.Contains(t, normalized, "update sys_menu set deleted_at")
-			require.Contains(t, normalized, "update sys_api set deleted_at")
-			// 快照里的种子仍会写入 reconnect 记录，因此退役语句必须排在种子之后。
-			seedIndex := strings.Index(normalized, "insert into sys_casbin_rule")
-			cleanupIndex := strings.Index(normalized, "delete from sys_casbin_rule where v1='"+cascadeReconnectAPIPath+"'")
-			require.GreaterOrEqual(t, seedIndex, 0)
-			require.Greater(t, cleanupIndex, seedIndex)
+			text := normalizeWorkRecordingPermissionSQL(string(body))
+			require.Contains(t, text, "insert into sys_api")
+			require.Contains(t, text, "insert into sys_casbin_rule")
+			require.NotContains(t, text, "'"+cascadeReconnectAPIPath+"'")
+			require.NotContains(t, text, "'gb28181:cascade:reconnect'")
 		})
 	}
 }

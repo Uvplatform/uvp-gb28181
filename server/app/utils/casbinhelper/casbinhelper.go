@@ -189,6 +189,10 @@ func (s *CasbinHelper) CasbinMiddleware() gin.HandlerFunc {
 		path := c.Request.URL.Path
 		route := c.FullPath()
 		method := c.Request.Method
+		// Resource snapshots follow the existing read-only server status policy.
+		if path == "/api/system/resources" && method == http.MethodGet {
+			path = "/api/system/upgrade/status"
+		}
 		// Quick access consumes the same credentials as creating a cascade; reuse
 		// the existing manage policy so installed roles need no new grants.
 		if path == "/api/gb28181/cascade/quick-access/resolve" && method == http.MethodPost {

@@ -1409,11 +1409,7 @@ func (s *Service) Stop(ctx context.Context, streamID, deviceID, channelID string
 			//      停播口回 200,但必须留痕,否则线上 BYE 481/400 彻底看不见。
 			// ⛔ 以前这里不带 error 字段,20:28 那次只留下一句"停播清理失败",
 			//    到底是哪一步失败全靠翻 SIP 抓包(P-021 排查代价即此)。
-			message := "停播清理失败"
-			if IsMediaStopCompleted(err) {
-				message = "停播已完成，收尾告警"
-			}
-			logger.Warn(message, append(fields, zap.String("event", "gb28181.play.stop_failed"), zap.String("stage", "cleanup"), zap.String("outcome", "failed"), zap.String("reason_code", "cleanup_failed"), logging.Error(err))...)
+			logger.Warn("停播清理失败", append(fields, zap.Bool("media_stopped", IsMediaStopCompleted(err)), zap.String("event", "gb28181.play.stop_failed"), zap.String("stage", "cleanup"), zap.String("outcome", "failed"), zap.String("reason_code", "cleanup_failed"), logging.Error(err))...)
 			return
 		}
 		s.recordStreamLifecycle(ctx, streamID, nodeID, LifecycleEvent{

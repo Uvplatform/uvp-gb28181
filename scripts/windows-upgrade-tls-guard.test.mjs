@@ -43,7 +43,7 @@ test('启动兜底：从升级备份恢复被旧助手删掉的客户证书', ()
   assert.match(tlsRecovery, /filepath\.Join\(state, "backups"\)/, '必须从 updater-state/backups 找快照');
   assert.match(tlsRecovery, /"vendor", "nginx", "conf", "uvp\.crt"/);
   assert.match(tlsRecovery, /"vendor", "nginx", "conf", "uvp\.key"/);
-  assert.match(tlsRecovery, /bytes\.Equal\(liveCrt, bundledCrt\) && bytes\.Equal\(liveKey, bundledKey\)/, '只有现场是包内自签（或缺失）时才恢复，已有客户证书不覆盖');
+  assert.match(tlsRecovery, /if livePresent && \(!bytes\.Equal\(liveCrt, bundledCrt\) \|\| !bytes\.Equal\(liveKey, bundledKey\)\) \{[^}]+return false, nil/, '只有现场是包内自签（或缺失）时才恢复，已有客户证书不覆盖');
   assert.match(tlsRecovery, /tls\.X509KeyPair\(crt, key\)/, '备份证书必须与私钥配对才采用');
   assert.match(tlsRecovery, /RestoreFromBackup\(root, state string\) \(bool, error\)/);
   assert.match(restoreTLS, /tlsrecovery\.RestoreFromBackup\(absRoot, absState\)/);

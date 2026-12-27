@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +52,7 @@ func TestManagedResourceFreshSchemasHaveEquivalentPortableTable(t *testing.T) {
 	files := []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, name))
+			body, err := testsql.ReadFile(filepath.Join(root, name))
 			require.NoError(t, err)
 			section := managedResourceTableSection(string(body))
 			for _, token := range []string{
@@ -72,7 +72,7 @@ func TestManagedResourceFreshSchemasHaveEquivalentPortableTable(t *testing.T) {
 
 func normalizeManagedResourceDDL(t *testing.T, path string) string {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := testsql.ReadFile(path)
 	require.NoError(t, err, path)
 	return strings.Join(strings.Fields(strings.ToLower(strings.NewReplacer("`", "", "[", "", "]", "", "\"", "", "\r", " ", "\n", " ", "\t", " ").Replace(string(body)))), " ")
 }

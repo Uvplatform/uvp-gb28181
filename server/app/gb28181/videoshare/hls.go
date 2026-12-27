@@ -86,7 +86,7 @@ func (s *Service) RelayHLS(requestCtx context.Context, w http.ResponseWriter, to
 		writeRelayError(w, err)
 		return
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		http.Error(w, "video share media unavailable", http.StatusBadGateway)
 		return

@@ -445,7 +445,7 @@ func TestHLSRelayStopsAnInFlightSegmentAfterShareIsRevoked(t *testing.T) {
 	}))
 	defer upstream.Close()
 	service, viewer := relayViewerWithHLS(t, upstream.URL+"/rtp/stream-1/hls.m3u8")
-	service.mapHLSResource(viewer.Token, "/rtp/stream-1/segment.ts")
+	_, _ = service.mapHLSResource(viewer.Token, "/rtp/stream-1/segment.ts")
 	resourceID := ""
 	service.viewerSession(viewer.Token).resourceMu.Lock()
 	for id := range service.viewerSession(viewer.Token).resources {

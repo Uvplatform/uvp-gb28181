@@ -46,37 +46,6 @@
         </template>
       </a-tab-pane>
     </a-tabs>
-    <div class="tabs_setting">
-      <a-space>
-        <!-- 录像缓存任务入口：角标 = 正在缓存到服务器的任务数。
-             放在全屏/主题切换旁边，和"系统级操作"这一排保持一致。 -->
-        <RecordCacheTaskCenter />
-        <a-tooltip :content="$t(`system.${fullScreen ? 'full-screen' : 'exit-full-screen'}`)" position="bottom" mini>
-          <button
-            id="system-tabs-fullscreen"
-            class="tabs-action"
-            type="button"
-            :aria-label="$t(`system.${fullScreen ? 'full-screen' : 'exit-full-screen'}`)"
-            @click="onFullScreen"
-          >
-            <icon-fullscreen v-if="fullScreen" :size="18" />
-            <icon-fullscreen-exit v-else :size="18" />
-          </button>
-        </a-tooltip>
-        <a-tooltip :content="darkMode ? '明亮' : '暗色'" position="bottom" mini>
-          <button
-            id="system-tabs-theme"
-            class="tabs-action"
-            type="button"
-            :aria-label="darkMode ? '明亮' : '暗色'"
-            @click="toggleThemeMode"
-          >
-            <icon-sun-fill v-if="!darkMode" :size="18" />
-            <icon-moon-fill v-else :size="18" />
-          </button>
-        </a-tooltip>
-      </a-space>
-    </div>
   </div>
 </template>
 
@@ -86,14 +55,11 @@ import { nextTick } from "vue";
 import { useRouter } from "vue-router";
 import { useRouteConfigStore } from "@/store/modules/route-config";
 import { useThemeConfig } from "@/store/modules/theme-config";
-import { useHeaderDisplayActions } from "../Header/useHeaderDisplayActions";
 import MenuItemIcon from "@/layout/components/Menu/menu-item-icon.vue";
-import RecordCacheTaskCenter from "@/layout/components/Header/components/RecordCacheTaskCenter.vue";
 const router = useRouter();
 const routerStore = useRouteConfigStore();
 const themeStore = useThemeConfig();
 const { tabsList, currentRoute } = storeToRefs(routerStore);
-const { darkMode, toggleThemeMode, fullScreen, onFullScreen } = useHeaderDisplayActions();
 
 // 点击标签页，如果标签页存在，则跳转
 const onTabs = (key: string) => {
@@ -155,29 +121,6 @@ const closeOther = (type: "other" | "all", path: string) => {
   min-width: 0;
   height: 40px;
   overflow: hidden;
-  .tabs_setting {
-    flex: 0 0 auto;
-    margin: 0 0 0 $margin;
-    .tabs-action {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      padding: 0;
-      color: $color-text-2;
-      appearance: none;
-      cursor: pointer;
-      background: transparent;
-      border: 0;
-      border-radius: 6px;
-
-      &:hover {
-        color: rgb(var(--primary-6));
-        background: var(--color-primary-light-1);
-      }
-    }
-  }
 }
 .tabs :deep(.arco-tabs) {
   flex: 1;

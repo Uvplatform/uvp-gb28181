@@ -37,12 +37,13 @@
             <a-input v-model="form.description" allow-clear placeholder="说明适用区域或业务场景" :max-length="120" />
           </a-form-item>
           <a-form-item label="录像保存天数（天）">
-            <a-input-number
+            <s-number-field
+              ref="retentionDaysField"
               v-model="form.retentionDays"
               class="retention-days-input"
               :min="0"
               :max="365"
-              :precision="0"
+              :integer="true"
               placeholder="0 表示沿用全局默认"
             />
           </a-form-item>
@@ -110,7 +111,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, watch } from "vue";
+import SNumberField from "@/components/s-number-field/index.vue";
+import { computed, reactive, watch, ref } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { CalendarClock, Clock3, Save } from "@lucide/vue";
 import WeeklyScheduleGrid from "./WeeklyScheduleGrid.vue";
@@ -142,6 +144,7 @@ const emptyPlan = (): RecordingSchedule => ({
   days: dayNames.map(name => ({ name, enabled: false, periods: [] }))
 });
 const clone = (value: RecordingSchedule) => JSON.parse(JSON.stringify(value)) as RecordingSchedule;
+const retentionDaysField = ref<InstanceType<typeof SNumberField>>();
 const form = reactive<RecordingSchedule>(emptyPlan());
 const weekSlots = reactive<boolean[][]>(dayNames.map(() => Array.from({ length: SLOTS_PER_DAY }, () => false)));
 
@@ -188,7 +191,7 @@ function save() {
     return;
   }
   const retentionDays = Number(form.retentionDays ?? 0);
-  if (!Number.isInteger(retentionDays) || retentionDays < 0 || retentionDays > 365) {
+  if (retentionDaysField.value?.error || !Number.isInteger(retentionDays) || retentionDays < 0 || retentionDays > 365) {
     Message.warning("录像保存天数需为 0-365 的整数");
     return;
   }

@@ -1,10 +1,10 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -13,7 +13,7 @@ func TestOpenAPICoreSchemaMigrations(t *testing.T) {
 	const stem = "2026-09-05-openapi-aksk-schema"
 	for _, suffix := range []string{"", "-postgresql", "-sqlserver"} {
 		t.Run(suffix, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", stem+suffix+".sql"))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", stem+suffix+".sql"))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			require.Contains(t, sql, "-- openapi-aksk-media:begin")
@@ -38,7 +38,7 @@ func TestOpenAPICoreSchemaMigrations(t *testing.T) {
 			require.NotContains(t, sql, "secret_plaintext")
 			require.NotContains(t, sql, "insert into sys_openapi_client")
 			require.NotContains(t, sql, "update sys_department")
-			down, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", stem+suffix+"-down.sql"))
+			down, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", stem+suffix+"-down.sql"))
 			require.NoError(t, err)
 			downSQL := strings.ToLower(string(down))
 			require.NotContains(t, downSQL, "drop database")
@@ -53,11 +53,9 @@ func TestOpenAPICoreSchemaMigrations(t *testing.T) {
 func TestOpenAPICoreInitializationParity(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database", name))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database", name))
 			require.NoError(t, err)
 			lower := strings.ToLower(string(body))
-			require.Contains(t, lower, "-- openapi-aksk-media:begin")
-			require.Contains(t, lower, "-- openapi-aksk-media:end")
 			for _, table := range []string{"sys_openapi_client", "sys_openapi_client_scope", "sys_openapi_nonce", "sys_openapi_audit", "gb_openapi_play_grant", "gb_openapi_viewer", "fk_openapi_viewer_grant"} {
 				require.Contains(t, lower, table)
 			}
@@ -68,7 +66,7 @@ func TestOpenAPICoreInitializationParity(t *testing.T) {
 func TestOpenAPIDownStatementsRespectRunnerBoundaries(t *testing.T) {
 	const dir = "../../../resource/database/gb28181/migrations"
 
-	mysqlDown, err := os.ReadFile(filepath.Join(dir, "2026-09-05-openapi-aksk-schema-down.sql"))
+	mysqlDown, err := testsql.ReadFile(filepath.Join(dir, "2026-09-05-openapi-aksk-schema-down.sql"))
 	require.NoError(t, err)
 	prepareCount, executeCount, deallocateCount := 0, 0, 0
 	for _, statement := range splitStatements(string(mysqlDown)) {
@@ -88,7 +86,7 @@ func TestOpenAPIDownStatementsRespectRunnerBoundaries(t *testing.T) {
 	require.Equal(t, prepareCount, executeCount)
 	require.Equal(t, prepareCount, deallocateCount)
 
-	sqlServerDown, err := os.ReadFile(filepath.Join(dir, "2026-09-05-openapi-aksk-schema-sqlserver-down.sql"))
+	sqlServerDown, err := testsql.ReadFile(filepath.Join(dir, "2026-09-05-openapi-aksk-schema-sqlserver-down.sql"))
 	require.NoError(t, err)
 	statements := splitStatements(string(sqlServerDown))
 	require.NotEmpty(t, statements)

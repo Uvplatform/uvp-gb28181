@@ -277,7 +277,7 @@ func (s *GateStore) Save(state GateState) error {
 		return err
 	}
 	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
+	defer func() { _ = os.Remove(tmpPath) }()
 	fileMode := s.fileMode
 	if fileMode == 0 {
 		fileMode = 0600

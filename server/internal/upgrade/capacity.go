@@ -38,33 +38,11 @@ func RegisteredCapacityPreflight(layout RegisteredLayout, deployment string, run
 		if err != nil {
 			return fmt.Errorf("package preflight: %w", err)
 		}
-		var backup uint64
-		for _, name := range []string{"config", "data"} {
-			exclude := ""
-			if name == "data" && deployment == "standalone" {
-				exclude = filepath.Join(layout.Root, name, "zlm-recordings")
-			}
-			size, err := treeStorageSize(ctx, filepath.Join(layout.Root, name), exclude)
-			if err != nil {
-				return err
-			}
-			backup += size
+		plan, err := estimateBackup(ctx, layout, deployment)
+		if err != nil {
+			return err
 		}
-		// A Compose installation may keep SQLite outside its registered root
-		// (for example in a host volume). Its snapshot is written into updater
-		// state, so budget that additional file there. When it is under root,
-		// the config/data tree budget already covers the source bytes and the
-		// snapshot replaces the excluded source in the same budget.
-		if layout.SQLiteDatabase != "" && !isWithin(layout.Root, layout.SQLiteDatabase) {
-			info, err := os.Stat(layout.SQLiteDatabase)
-			if err != nil {
-				return fmt.Errorf("stat registered sqlite database: %w", err)
-			}
-			if !info.Mode().IsRegular() {
-				return errors.New("registered sqlite database is not a regular file")
-			}
-			backup += allocatedStorage(uint64(info.Size()))
-		}
+		backup := plan.reserved
 		if len(registeredBackup) > 1 {
 			return errors.New("multiple external backup registrations")
 		}
@@ -87,7 +65,7 @@ func RegisteredCapacityPreflight(layout RegisteredLayout, deployment string, run
 		if deployment == "compose" {
 			output, ok := runner.(CommandOutputRunner)
 			if !ok {
-				return errors.New("Docker storage probe is unavailable")
+				return errors.New("cannot probe Docker storage")
 			}
 			data, err := output.Output(ctx, "docker", "info", "--format", "{{.DockerRootDir}}")
 			if err != nil {
@@ -95,12 +73,18 @@ func RegisteredCapacityPreflight(layout RegisteredLayout, deployment string, run
 			}
 			root := strings.TrimSpace(string(data))
 			if !filepath.IsAbs(root) {
-				return errors.New("Docker storage root must be an absolute local path")
+				return errors.New("storage root for Docker must be an absolute local path")
 			}
 			// Saved layers, imported layers and writable layer need separate room.
 			required = append(required, spaceRequirement{root, 3*expanded + capacityReserve})
 		}
-		return checkCapacity(required, probeFilesystemCapacity)
+		if err = checkCapacity(required, probeFilesystemCapacity); err != nil {
+			return err
+		}
+		if deployment == "standalone" || deployment == "systemd" {
+			recordBackupPlan(ctx, task, plan)
+		}
+		return nil
 	}
 }
 
@@ -138,34 +122,74 @@ func checkCapacity(required []spaceRequirement, probe func(string) (filesystemCa
 	return nil
 }
 
-func treeStorageSize(ctx context.Context, root, exclude string) (uint64, error) {
-	var total uint64
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if errors.Is(err, os.ErrNotExist) && path == root {
-			return nil
+type backupPlan struct {
+	backupFootprint
+	config, data, program backupFootprint
+	sqliteBytes           uint64
+}
+
+func estimateBackup(ctx context.Context, layout RegisteredLayout, deployment string) (backupPlan, error) {
+	var plan backupPlan
+	if deployment == "compose" {
+		// Compose files and host volumes have a different layout. Keep the
+		// existing conservative directory budget without excluding any media.
+		for _, name := range []string{"config", "data"} {
+			size, err := visitBackupTree(ctx, filepath.Join(layout.Root, name), layout.SQLiteDatabase, false, nil)
+			if err != nil {
+				return plan, err
+			}
+			if err = plan.add(size); err != nil {
+				return plan, err
+			}
 		}
+	} else {
+		core, err := standaloneBackupFiles(ctx, layout, layout.SQLiteDatabase, "", nil)
 		if err != nil {
-			return err
+			return plan, err
 		}
-		if path == exclude && info.IsDir() {
-			return filepath.SkipDir
+		plan = core
+		if deployment == "standalone" {
+			programs, err := programBackupSize(ctx, layout)
+			if err != nil {
+				return plan, err
+			}
+			plan.program = programs
+			if err = plan.add(programs); err != nil {
+				return plan, err
+			}
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+	}
+	// Count the registered DB once, including a custom DB in a media
+	// directory. A WAL may contain pages that have not reached the main file.
+	if layout.SQLiteDatabase != "" {
+		for _, suffix := range []string{"", "-wal"} {
+			info, err := os.Lstat(layout.SQLiteDatabase + suffix)
+			if suffix != "" && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return plan, fmt.Errorf("stat registered sqlite database: %w", err)
+			}
+			if !info.Mode().IsRegular() {
+				return plan, errors.New("registered sqlite database or WAL is not a regular file")
+			}
+			size := uint64(info.Size())
+			if err = plan.add(backupFootprint{reserved: allocatedStorage(size)}); err != nil {
+				return plan, err
+			}
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("backup source contains a symlink: %s", path)
+		// Reserve the main file plus WAL conservatively, but never display
+		// that sum as the expected snapshot size. WAL frames can be repeats.
+		if deployment != "compose" {
+			if stats, err := inspectSQLite(ctx, layout.SQLiteDatabase); err == nil {
+				plan.sqliteBytes = stats.logicalBytes()
+				if !stats.usePages() {
+					plan.sqliteBytes -= stats.reusableBytes()
+				}
+			}
 		}
-		if info.Mode().IsRegular() {
-			total += allocatedStorage(uint64(info.Size())) + capacityBlockSize
-		} else if info.IsDir() {
-			total += capacityBlockSize
-		} else {
-			return fmt.Errorf("unsupported backup source: %s", path)
-		}
-		return nil
-	})
-	return total, err
+	}
+	return plan, ctx.Err()
 }
 
 func inspectPackage(ctx context.Context, path string) (uint64, error) {
@@ -173,7 +197,7 @@ func inspectPackage(ctx context.Context, path string) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	seen := map[string]bool{}
 	directories := map[string]bool{}
 	var expanded, storage uint64

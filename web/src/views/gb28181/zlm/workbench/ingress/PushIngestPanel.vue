@@ -705,7 +705,7 @@ onBeforeUnmount(clearPollTimer);
         :current="page.current"
         :page-size="page.pageSize"
         :total="data?.total ?? 0"
-        :page-size-options="[10, 20, 50]"
+        :page-size-options="[10, 20, 50, 100]"
         show-total
         show-page-size
         @change="changePage"

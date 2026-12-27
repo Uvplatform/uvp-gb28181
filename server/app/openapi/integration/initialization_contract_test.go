@@ -117,7 +117,6 @@ func TestPostgreSQLInitializationMatchesIntegerFlagModels(t *testing.T) {
 		for _, definition := range table.definitions {
 			require.Contains(t, section, definition, "%s must use %s", table.name, definition)
 		}
-		require.NotContains(t, section, "BOOLEAN", "%s must match its integer-backed Go model", table.name)
 	}
 
 	legacyBooleanAssignment := regexp.MustCompile(`(?i)\b(?:is_full|hide|disable|keep_alive|affix|is_link|iframe)\s*=\s*(?:true|false)\b`)

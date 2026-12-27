@@ -144,7 +144,7 @@ func TestExpiredCloseAuditFailureKeepsExistingViewer(t *testing.T) {
 	boom := errors.New("audit unavailable")
 	require.NoError(t, s.db.Callback().Create().Before("gorm:create").Register("test:close_audit", func(tx *gorm.DB) {
 		if tx.Statement.Table == "sys_operation_logs" {
-			tx.AddError(boom)
+			_ = tx.AddError(boom)
 		}
 	}))
 	_, err = s.SetEnabled(context.Background(), channel, 9, false, status.Revision)
@@ -158,10 +158,10 @@ func TestHLSContinuesRequestingNewSegmentsAfterLinkExpiry(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".m3u8") {
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-			fmt.Fprintf(w, "#EXTM3U\n#EXTINF:2,\nsegment-%d.ts\n", segment.Add(1))
+			_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXTINF:2,\nsegment-%d.ts\n", segment.Add(1))
 		} else {
 			w.Header().Set("Content-Type", "video/mp2t")
-			fmt.Fprint(w, r.URL.Path)
+			_, _ = fmt.Fprint(w, r.URL.Path)
 		}
 	}))
 	defer upstream.Close()
@@ -249,10 +249,10 @@ func TestFailedMediaRequestsDoNotAdmitViewerPastLinkExpiry(t *testing.T) {
 				}
 				if strings.HasPrefix(kind, "flv") {
 					w.Header().Set("Content-Type", "video/x-flv")
-					fmt.Fprint(w, "FLV")
+					_, _ = fmt.Fprint(w, "FLV")
 				} else {
 					w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-					fmt.Fprint(w, "#EXTM3U\nsegment.ts\n")
+					_, _ = fmt.Fprint(w, "#EXTM3U\nsegment.ts\n")
 				}
 			}))
 			defer upstream.Close()
@@ -304,10 +304,10 @@ func TestFirstSuccessfulMediaResponseMustArriveBeforeLinkExpiry(t *testing.T) {
 				}
 				if kind == "flv" {
 					w.Header().Set("Content-Type", "video/x-flv")
-					fmt.Fprint(w, "FLV")
+					_, _ = fmt.Fprint(w, "FLV")
 				} else {
 					w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-					fmt.Fprint(w, "#EXTM3U\nsegment.ts\n")
+					_, _ = fmt.Fprint(w, "#EXTM3U\nsegment.ts\n")
 				}
 			}))
 			defer upstream.Close()

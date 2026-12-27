@@ -193,7 +193,7 @@ func setPixel(img *image.NRGBA, x, y int, c color.RGBA) {
 	if !(image.Point{X: x, Y: y}).In(img.Bounds()) {
 		return
 	}
-	img.SetNRGBA(x, y, color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A})
+	img.SetNRGBA(x, y, color.NRGBA(c))
 }
 
 type pngItem struct {

@@ -272,7 +272,7 @@ func parseCascadeAdvancedControl(profile protocol.Profile, body []byte) (cascade
 		return cascadeAdvancedControlCommand{}, fmt.Errorf("2016 RecordCmd does not support StreamNumber")
 	}
 	if wire.Info != nil && action != "alarm_reset" {
-		return cascadeAdvancedControlCommand{}, fmt.Errorf("Info is only valid for AlarmCmd")
+		return cascadeAdvancedControlCommand{}, fmt.Errorf("the Info field is only valid for AlarmCmd")
 	}
 	if profile.Version != protocol.Version2022 && wire.Info != nil && (strings.TrimSpace(wire.Info.AlarmMethod) != "" || strings.TrimSpace(wire.Info.AlarmType) != "") {
 		return cascadeAdvancedControlCommand{}, fmt.Errorf("2016 AlarmCmd does not support Info selectors")

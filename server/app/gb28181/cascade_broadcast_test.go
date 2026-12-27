@@ -129,8 +129,10 @@ func TestCascadeBroadcastDeviceResponseRoutesToOriginalUpstream(t *testing.T) {
 
 // 真机（大华，2026-10-24 抓包）在 Broadcast 应答里回的是**通道编码**、且不带
 // TargetID：
-//   <Response><CmdType>Broadcast</CmdType><SN>3</SN>
-//   <DeviceID>37010301021320000006</DeviceID><Result>OK</Result></Response>
+//
+//	<Response><CmdType>Broadcast</CmdType><SN>3</SN>
+//	<DeviceID>37010301021320000006</DeviceID><Result>OK</Result></Response>
+//
 // 这种应答必须能匹配上会话并把结果原样转给上级；只认父设备编码会让上级永远
 // 等不到广播结果。
 func TestCascadeBroadcastAcceptsDeviceResponseEchoingChannelCode(t *testing.T) {

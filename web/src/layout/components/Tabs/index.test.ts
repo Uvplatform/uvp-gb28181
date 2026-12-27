@@ -5,39 +5,20 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(resolve(process.cwd(), "src/layout/components/Tabs/index.vue"), "utf8");
 
 describe("workspace tabs", () => {
-  it("exposes display actions in desktop tabs and directly in the mobile header", () => {
-    const headerRightSource = readFileSync(
-      resolve(process.cwd(), "src/layout/components/Header/components/header-right/index.vue"),
-      "utf8"
-    );
-    const fullscreenIndex = source.indexOf('id="system-tabs-fullscreen"');
-    const themeIndex = source.indexOf('id="system-tabs-theme"');
-    const refreshIndex = source.indexOf('id="system-tabs-refresh"');
-    const settingIndex = source.indexOf('id="system-tabs-setting"');
-
-    expect(refreshIndex).toBe(-1);
-    expect(settingIndex).toBe(-1);
-    expect(fullscreenIndex).toBeGreaterThan(-1);
+  it("leaves the display actions in the persistent header even when tabs are disabled", () => {
+    const right = readFileSync(resolve(process.cwd(), "src/layout/components/Header/components/header-right/index.vue"), "utf8");
     expect(source).toContain('trigger="contextMenu"');
-    expect(themeIndex).toBeGreaterThan(fullscreenIndex);
-    // 「录像缓存任务」入口要挂在系统风格切换这一排（用户 2026-10-05 的要求），
-    // 而且是**排在前面** —— 它是常驻入口，不是全屏/主题那种纯显示开关。
-    const recordCacheIndex = source.indexOf("<RecordCacheTaskCenter />");
-    expect(recordCacheIndex).toBeGreaterThan(-1);
-    expect(recordCacheIndex).toBeLessThan(fullscreenIndex);
-    expect(source).toContain('@click="onFullScreen"');
-    expect(source).toContain('@click="toggleThemeMode"');
-    expect(source).toContain("darkMode ? '明亮' : '暗色'");
-    expect(source).not.toContain("切换至夜间蓝灰");
-    expect(source).not.toContain("切换至明亮模式");
+    expect(source).not.toContain("<RecordCacheTaskCenter");
+    expect(right).toContain("<RecordCacheTaskCenter");
+    expect(right.indexOf("<RecordCacheTaskCenter")).toBeLessThan(right.indexOf("system-tabs-fullscreen"));
+    expect(right).toContain("system-header-fullscreen");
+    expect(right).toContain("system-tabs-theme");
+    expect(right).toContain("system-header-theme");
+    expect(right).toContain('@click="onFullScreen"');
+    expect(right).toContain('@click="toggleThemeMode"');
+    expect(right).toContain('@click="onSystemSetting"');
     const actions = readFileSync(resolve(process.cwd(), "src/layout/components/Header/useHeaderDisplayActions.ts"), "utf8");
     expect(actions).toContain('document.addEventListener("fullscreenchange", syncFullScreen)');
-    expect(headerRightSource).toContain('<div v-if="isMobile" class="header-display-actions">');
-    // 移动端也要有同一个入口，紧挨着全屏/主题切换（尺寸换成 40×40 那一档）。
-    expect(headerRightSource).toContain('<RecordCacheTaskCenter variant="header" />');
-    expect(headerRightSource).toContain('@click="onFullScreen"');
-    expect(headerRightSource).toContain('@click="toggleThemeMode"');
-    expect(headerRightSource).toContain('@click="onSystemSetting"');
   });
 
   it("renders each opened route icon before its localized title", () => {

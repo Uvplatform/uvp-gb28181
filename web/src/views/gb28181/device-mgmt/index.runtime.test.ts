@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
-import { Modal } from "@arco-design/web-vue";
+import { Message, Modal } from "@arco-design/web-vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as maplibreMock from "maplibre-gl";
 import { getDictItemsByDictCodeAPI } from "@/api/dictionary";
@@ -62,6 +62,9 @@ const api = vi.hoisted(() => ({
   listDeviceStatusEvents: vi.fn(),
   listMapClusters: vi.fn(),
   listMapMarkers: vi.fn(),
+  getMapLocationStats: vi.fn(),
+  listMapBranch: vi.fn(),
+  findMapChannelParent: vi.fn(),
   getMapCenter: vi.fn(),
   saveMapCenter: vi.fn(),
   listDeviceSubscriptions: vi.fn(),
@@ -519,45 +522,6 @@ function mountPage(options: { teleport?: boolean; workspace?: boolean; directory
         },
         ...(options.directory ? { DirectoryPanel: false } : {}),
         SubscriptionDialog: true,
-        // 地图视角左栏换成可定位通道树：桩要能广播 locate / focus，
-        // 否则"点击定位"整条链路在 index 层没有覆盖（组件自身有独立用例）。
-        MapChannelTree: {
-          name: "MapChannelTree",
-          props: ["selectedChannelId", "status", "keyword"],
-          emits: ["locate", "focus", "update:keyword"],
-          setup(_props: any, { emit }: { emit: (event: string, ...args: any[]) => void }) {
-            const patrolChannel = {
-              id: 3539,
-              channelId: "34020000001320000010",
-              deviceId: "34020000002000000001",
-              name: "巡逻通道",
-              alias: "",
-              status: 1,
-              longitude: 117.05,
-              latitude: 36.685,
-              positionSource: "mobile"
-            };
-            return {
-              refresh: vi.fn(),
-              locateFirst: () => emit("locate", patrolChannel),
-              focusDevice: () =>
-                emit("focus", {
-                  deviceId: "34020000002000000001",
-                  name: "巡逻一组",
-                  alias: "",
-                  online: true,
-                  channels: [
-                    patrolChannel,
-                    { ...patrolChannel, id: 3540, channelId: "34020000001320000011", longitude: 117.12, latitude: 36.71 }
-                  ]
-                })
-            };
-          },
-          template: `<section>
-            <button data-testid="map-tree-locate" @click="locateFirst">定位通道</button>
-            <button data-testid="map-tree-focus" @click="focusDevice">定位设备</button>
-          </section>`
-        },
         CustomGroupEditor: true,
         AddToGroupDialog: true,
         "s-layout-search": passthroughStub,
@@ -594,7 +558,10 @@ function mountPage(options: { teleport?: boolean; workspace?: boolean; directory
         "a-dropdown": { template: "<div><slot /><slot name='content' /></div>" },
         "a-spin": passthroughStub,
         "a-empty": passthroughStub,
-        "a-switch": passthroughStub,
+        "a-switch": {
+          props: ["modelValue"],
+          template: `<button :aria-checked="String(modelValue)" @click="$emit('update:modelValue', !modelValue)"></button>`
+        },
         "a-slider": passthroughStub,
         "a-timeline": passthroughStub,
         "a-timeline-item": passthroughStub,
@@ -641,6 +608,9 @@ describe("device-mgmt round-2 修复回归", () => {
     api.listChannels.mockReset().mockResolvedValue(okList());
     api.updateChannelStreamIdentification.mockReset();
     api.listMapMarkers.mockReset().mockResolvedValue(okList());
+    api.listMapBranch.mockReset().mockResolvedValue(okList());
+    api.findMapChannelParent.mockReset().mockResolvedValue({ code: 0, data: { key: "" } });
+    api.getMapLocationStats.mockReset().mockResolvedValue({ code: 0, data: { total: 128, located: 96, count: 32 } });
     api.listMapClusters.mockReset().mockResolvedValue({ code: 0, message: "", data: { clusters: [] } });
     // 默认"平台还没设过中心"：进地图时不挪镜头，仍按数据包围盒走（与既有用例的假设一致）
     api.getMapCenter.mockReset().mockResolvedValue({ code: 0, message: "", data: { center: null } });
@@ -952,6 +922,266 @@ describe("device-mgmt round-2 修复回归", () => {
       api.listDirectoryTree.mockImplementation((view: string) =>
         Promise.resolve(okList(2, view === "administrative" ? [{ ...parent, children: [catalog] }, ordinary] : []))
       );
+    });
+
+    const east = { ...coordinatedChannel, deviceId: device.deviceId, id: 61, name: "东门", alias: "东门入口" };
+    const west = { ...east, id: 62, name: "西门", alias: "", channelId: "34020000001320000062", longitude: 0, latitude: 0 };
+    const branch = (list: unknown[], page = 1, total = list.length) => ({ code: 0, data: { list, page, pageSize: 50, total } });
+    const eastRow = '[data-map-channel-id="61"]';
+    const westRow = '[data-map-channel-id="62"]';
+    const deviceArrow = '[data-node-key="device:31"] .twist-button';
+
+    it("只在地图按需展开设备，点通道时精确定位，切回列表收起通道层", async () => {
+      api.listMapBranch.mockResolvedValue(branch([east, { ...west, status: 0 }]));
+      api.listMapMarkers.mockResolvedValue(okList(1, [east]));
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      expect(wrapper.get(deviceArrow).attributes("disabled")).toBeDefined();
+      await wrapper.get('[aria-label="地图视图"]').trigger("click");
+      await flushPromises();
+      expect(api.listMapBranch).not.toHaveBeenCalled();
+      await wrapper.get(row("device:31")).trigger("click");
+      await flushPromises();
+      expect(api.listMapBranch).toHaveBeenCalledTimes(1);
+      expect(api.listMapBranch).toHaveBeenCalledWith(expect.objectContaining({ deviceId: device.deviceId, page: 1 }));
+      const parent = wrapper.get<HTMLElement>('[data-node-key="device:31"]');
+      const branchEl = wrapper.get<HTMLElement>(".map-branch");
+      expect(parseFloat(branchEl.element.style.marginLeft) - parseFloat(parent.element.style.paddingLeft)).toBe(14);
+      expect(Number(wrapper.get(eastRow).attributes("aria-level"))).toBe(Number(parent.attributes("aria-level")) + 1);
+      expect(wrapper.get(eastRow).text()).toContain("东门入口");
+      expect(wrapper.get(westRow).text()).toContain("未定位");
+      expect(wrapper.get(eastRow).get(".channel-node-icon").classes()).toContain("online");
+      expect(wrapper.get(westRow).get(".channel-node-icon").classes()).not.toContain("online");
+      expect(wrapper.get(eastRow).find('[aria-label="已定位"]').exists()).toBe(true);
+      await wrapper.get(eastRow).trigger("click");
+      await flushPromises();
+      expect(wrapper.get(eastRow).attributes("aria-selected")).toBe("true");
+      expect(mapInstances[0].flyToCalls.at(-1)).toMatchObject({ center: [east.longitude, east.latitude], zoom: 22 });
+      expect(markerInstances[0].element.classList.contains("is-channel-match")).toBe(true);
+      expect(popupInstances.at(-1).content.textContent).toContain("东门入口");
+      await wrapper.get(westRow).trigger("click");
+      await flushPromises();
+      expect(Message.info).toHaveBeenCalledWith("该通道暂无定位信息");
+      expect(wrapper.findComponent({ name: "ChannelLocationPicker" }).props("visible")).toBe(false);
+      await wrapper.get('[aria-label="列表视图"]').trigger("click");
+      expect(wrapper.find(eastRow).exists()).toBe(false);
+      expect(wrapper.get(deviceArrow).attributes("disabled")).toBeDefined();
+      wrapper.unmount();
+    });
+
+    it("从已选设备的列表进入地图时展开通道，手动折叠后同步不强制展开", async () => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "list");
+      api.listMapBranch.mockResolvedValue(branch([east, west]));
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(row("device:31")).trigger("click");
+      await flushPromises();
+      expect(api.listMapBranch).not.toHaveBeenCalled();
+      await wrapper.get('[aria-label="地图视图"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get(eastRow).text()).toContain("东门入口");
+      await wrapper.get(deviceArrow).trigger("click");
+      await vi.advanceTimersByTimeAsync(10500);
+      await flushPromises();
+      expect(api.listMapBranch).toHaveBeenCalledTimes(1);
+      expect(wrapper.find(westRow).exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("翻页失败保留原列表，点击重试仍请求目标页", async () => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+      api.listMapBranch
+        .mockResolvedValueOnce(branch([east], 1, 51))
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce(branch([west], 2, 51));
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(deviceArrow).trigger("click");
+      await flushPromises();
+      await wrapper.get(".branch-pages button:last-child").trigger("click");
+      await flushPromises();
+      expect(wrapper.find(eastRow).exists()).toBe(true);
+      await wrapper.get(".branch-retry").trigger("click");
+      await flushPromises();
+      expect(api.listMapBranch.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2 });
+      expect(wrapper.get(".branch-pages").text()).toContain("2 / 2");
+      expect(wrapper.find(westRow).exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it("有权限时点未定位通道直接设置位置，保存后重载目录和点位", async () => {
+      user.account.permissions = ["*:*:*"];
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+      api.listMapBranch
+        .mockResolvedValueOnce(branch([east, west]))
+        .mockResolvedValue(branch([east, { ...west, longitude: 116, latitude: 35 }]));
+      api.updateChannel.mockResolvedValue({ code: 0 });
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(deviceArrow).trigger("click");
+      await flushPromises();
+      await wrapper.get(westRow).trigger("click");
+      const picker = wrapper.findComponent({ name: "ChannelLocationPicker" });
+      expect(picker.props()).toMatchObject({ visible: true, channelName: "西门" });
+      picker.vm.$emit("confirm", { longitude: 116, latitude: 35 });
+      await flushPromises();
+      expect(api.updateChannel).toHaveBeenCalledWith(62, { longitude: 116, latitude: 35 });
+      expect(wrapper.get(westRow).text()).not.toContain("未定位");
+      expect(mapInstances[0].flyToCalls.at(-1).center).toEqual([116, 35]);
+      expect(api.getMapLocationStats).toHaveBeenCalledTimes(2);
+      wrapper.unmount();
+    });
+
+    it("点地图反向展开折叠设备，直达通道所在页，不改变地图的查询范围", async () => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+      api.listMapMarkers.mockResolvedValue(okList(1, [east]));
+      api.listMapBranch.mockResolvedValueOnce(branch([east], 2, 51)).mockResolvedValue(branch([west], 1, 51));
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(`[data-node-key="${ordinary.key}"] .twist-button`).trigger("click");
+      expect(wrapper.find(deviceArrow).exists()).toBe(false);
+      await wrapper.get('[data-testid="catalog-collapse-toggle"]').trigger("click");
+      mapInstances[0].zoomValue = 16;
+      mapInstances[0].onCbs.moveend();
+      await flushPromises();
+      markerInstances[0].element.click();
+      await flushPromises();
+      expect(wrapper.get('[data-testid="catalog-collapse-toggle"]').attributes("aria-expanded")).toBe("true");
+      expect(api.listMapBranch).toHaveBeenCalledWith(expect.objectContaining({ deviceId: device.deviceId, focusId: 61 }));
+      expect(wrapper.get(eastRow).attributes("aria-selected")).toBe("true");
+      expect(wrapper.get(".branch-pages").text()).toContain("2 / 2");
+      expect(api.listMapMarkers.mock.calls.at(-1)?.[0]).not.toHaveProperty("deviceId");
+      await wrapper.get(".branch-pages button").trigger("click");
+      await flushPromises();
+      expect(api.listMapBranch.mock.calls.at(-1)?.[0]).toMatchObject({ page: 1 });
+      expect(wrapper.find(westRow).exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it("下级区划反向定位只请求直属通道，不展开整个平台", async () => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+      const child = { ...east, deviceId: "下级设备" };
+      api.listMapMarkers.mockResolvedValue(okList(1, [child]));
+      api.listMapBranch.mockResolvedValue(branch([child]));
+      api.findMapChannelParent.mockResolvedValue({ code: 0, data: { key: catalog.key } });
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      mapInstances[0].zoomValue = 16;
+      mapInstances[0].onCbs.moveend();
+      await flushPromises();
+      markerInstances[0].element.click();
+      await flushPromises();
+      expect(api.listMapBranch).toHaveBeenCalledTimes(1);
+      expect(api.listMapBranch.mock.calls[0][0]).toMatchObject({
+        directoryView: "administrative",
+        directoryKey: catalog.meta.directKey,
+        focusId: 61
+      });
+      expect(wrapper.get(eastRow).attributes("aria-selected")).toBe("true");
+      wrapper.unmount();
+    });
+
+    it("业务分组复用原有叶子，按关联通道主键定位", async () => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.directory-view", "business");
+      const leaf = {
+        ...area,
+        key: "business:catalog:931",
+        type: "channel",
+        name: "东门",
+        meta: { channelRowId: "61", located: "true" }
+      };
+      api.listDirectoryTree.mockResolvedValueOnce(
+        okList(1, [{ ...area, key: "business:catalog:5", type: "biz_group", children: [leaf] }])
+      );
+      api.getChannel.mockResolvedValueOnce({ code: 0, data: east });
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(row(leaf.key)).trigger("click");
+      await flushPromises();
+      expect(api.getChannel).toHaveBeenCalledWith(61);
+      expect(api.listMapBranch).not.toHaveBeenCalled();
+      expect(api.listMapMarkers.mock.calls.at(-1)?.[0]).toMatchObject({ directoryKey: "business:catalog:5" });
+      expect(wrapper.get(eastRow).attributes("aria-selected")).toBe("true");
+      expect(popupInstances.at(-1).content.textContent).toContain("东门入口");
+      wrapper.unmount();
+    });
+
+    it("目录折叠后丢弃旧通道请求，失败的分支可以重试", async () => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+      const late = deferred<any>();
+      api.listMapBranch
+        .mockReturnValueOnce(late.promise)
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValue(branch([west]));
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(deviceArrow).trigger("click");
+      await wrapper.get(deviceArrow).trigger("click");
+      await wrapper.get(deviceArrow).trigger("click");
+      await flushPromises();
+      await wrapper.get(".branch-retry").trigger("click");
+      await flushPromises();
+      late.resolve(branch([east]));
+      await flushPromises();
+      expect(wrapper.find(eastRow).exists()).toBe(false);
+      expect(wrapper.find(westRow).exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it("列表、地图、卡片复用同一棵目录，保留搜索、选中、折叠和滚动位置", async () => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "list");
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get('[aria-label="搜索设备名称或通道名称或编码"]').setValue("园区");
+      await vi.advanceTimersByTimeAsync(350);
+      await flushPromises();
+      await wrapper.get(row(ordinary.key)).trigger("click");
+      await wrapper.get(`[data-node-key="${parent.key}"] .twist-button`).trigger("click");
+      await wrapper.get('[data-testid="directory-search"]').setValue("江苏");
+      const tree = wrapper.get(".directory-tree").element;
+      tree.scrollTop = 75;
+      const calls = api.listDirectoryTree.mock.calls.length;
+      for (const mode of ["地图", "卡片", "列表"]) {
+        await wrapper.get(`[aria-label="${mode}视图"]`).trigger("click");
+        await vi.advanceTimersByTimeAsync(350);
+        await flushPromises();
+        expect(wrapper.get(".directory-tree").element).toBe(tree);
+        expect(tree.scrollTop).toBe(75);
+        expect(wrapper.get(`[data-node-key="${ordinary.key}"]`).attributes("aria-selected")).toBe("true");
+        expect((wrapper.get('[data-testid="directory-search"]').element as HTMLInputElement).value).toBe("江苏");
+        expect(api.listDirectoryTree).toHaveBeenCalledTimes(calls);
+      }
+      expect(api.listMapMarkers.mock.calls.at(-1)?.[0]).toMatchObject({
+        assetKind: "device",
+        q: "园区",
+        directoryKey: ordinary.key
+      });
+      await wrapper.get('[data-testid="directory-search"]').setValue("");
+      expect(wrapper.find(row(catalog.key)).exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("仅显示可定位设备默认关闭，只筛地图左树，离开地图恢复完整目录", async () => {
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get('[aria-label="地图视图"]').trigger("click");
+      await flushPromises();
+      const toggle = wrapper.get('[data-testid="map-located-only"]');
+      expect(toggle.attributes("aria-checked")).toBe("false");
+      api.listDirectoryTree.mockResolvedValueOnce(okList());
+      await toggle.trigger("click");
+      await vi.advanceTimersByTimeAsync(350);
+      await flushPromises();
+      expect(api.listDirectoryTree.mock.calls.at(-1)?.[1]).toMatchObject({ locatedOnly: 1 });
+      expect(wrapper.text()).toContain("暂无可定位设备");
+      expect(api.getMapLocationStats).toHaveBeenCalledTimes(1);
+      await wrapper.get('[aria-label="卡片视图"]').trigger("click");
+      await vi.advanceTimersByTimeAsync(350);
+      await flushPromises();
+      expect(api.listDirectoryTree.mock.calls.at(-1)?.[1].locatedOnly).toBeUndefined();
+      expect(wrapper.find(row(ordinary.key)).exists()).toBe(true);
+      wrapper.unmount();
     });
 
     it("行政区划行内只用后端名称，同名目录的来源后缀只显示一次", async () => {
@@ -1616,8 +1846,6 @@ describe("device-mgmt round-2 修复回归", () => {
   });
 
   it("forwards the selected device to both map endpoints", async () => {
-    // 地图视角的左栏已经换成「可定位通道树」，不再承载"选中某台设备"这个动作；
-    // 所以先在列表视角选设备，再切到地图 —— 这正是用户的实际路径。
     window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "list");
     const wrapper = mountPage();
     await flushPromises();
@@ -1630,14 +1858,23 @@ describe("device-mgmt round-2 修复回归", () => {
     wrapper.unmount();
   });
 
-  it("地图左栏点通道：飞到那个点并弹出点位卡片", async () => {
+  const patrolChannel = {
+    ...coordinatedChannel,
+    deviceId: "34020000002000000031",
+    name: "巡逻通道",
+    longitude: 117.05,
+    latitude: 36.685
+  };
+
+  it("地图目录点单通道设备：飞到那个点并弹出点位卡片", async () => {
     window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+    api.listMapMarkers.mockResolvedValue(okList(1, [patrolChannel]));
     const wrapper = mountPage();
     await flushPromises();
     const map = mapInstances.at(-1)!;
     popupInstances.length = 0;
 
-    await wrapper.get('[data-testid="map-tree-locate"]').trigger("click");
+    await wrapper.get('[data-testid="select-device-a"]').trigger("click");
     await flushPromises();
 
     const flight = map.flyToCalls.at(-1);
@@ -1655,6 +1892,7 @@ describe("device-mgmt round-2 修复回归", () => {
     // 目标所在视野也还没被查过 ⇒ 早先整段动画里地图上一个摄像头图标都没有，
     // 镜头落位、请求回来后才"啪"地冒出来（用户原话：缩放过程中标记点一直不显示）。
     window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+    api.listMapMarkers.mockResolvedValue(okList(1, [patrolChannel]));
     const wrapper = mountPage();
     await flushPromises();
     const map = mapInstances.at(-1)!;
@@ -1664,7 +1902,7 @@ describe("device-mgmt round-2 修复回归", () => {
     };
     markerInstances.length = 0;
 
-    await wrapper.get('[data-testid="map-tree-locate"]').trigger("click");
+    await wrapper.get('[data-testid="select-device-a"]').trigger("click");
     await flushPromises();
 
     const pins = markerInstances.filter(instance => instance.element.classList.contains("is-locate-pin"));
@@ -1677,31 +1915,30 @@ describe("device-mgmt round-2 修复回归", () => {
 
   it("落位后由真实点位接管，预览针不留在图上", async () => {
     window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
-    api.listMapMarkers
-      .mockReset()
-      .mockResolvedValue(
-        okList(1, [{ ...coordinatedChannel, id: 3539, longitude: 117.05, latitude: 36.685, deviceId: "34020000002000000001" }])
-      );
+    api.listMapMarkers.mockResolvedValue(okList(1, [patrolChannel]));
     const wrapper = mountPage();
     await flushPromises();
     markerInstances.length = 0;
 
-    await wrapper.get('[data-testid="map-tree-locate"]').trigger("click");
+    await wrapper.get('[data-testid="select-device-a"]').trigger("click");
     await flushPromises();
 
     // 同一点上留两个图标（针 + 真点位）是这次最容易踩的回归
-    expect(markerInstances.map(instance => instance.element.className)).toEqual(["map-channel-marker online"]);
+    expect(markerInstances).toHaveLength(1);
+    expect(markerInstances[0].element.classList.contains("is-locate-pin")).toBe(false);
+    expect(markerInstances[0].element.classList.contains("is-device-match")).toBe(true);
     wrapper.unmount();
   });
 
   it("地图左栏点设备：多个点位用包围盒框住", async () => {
     window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+    api.listMapMarkers.mockResolvedValue(okList(2, [patrolChannel, { ...patrolChannel, id: 3540, longitude: 117.12 }]));
     const wrapper = mountPage();
     await flushPromises();
     const map = mapInstances.at(-1)!;
     map.fitBoundsCalls.length = 0;
 
-    await wrapper.get('[data-testid="map-tree-focus"]').trigger("click");
+    await wrapper.get('[data-testid="select-device-a"]').trigger("click");
     await flushPromises();
 
     expect(map.fitBoundsCalls).toHaveLength(1);
@@ -1709,9 +1946,22 @@ describe("device-mgmt round-2 修复回归", () => {
     wrapper.unmount();
   });
 
-  it("地图查询不带目录范围：左栏已无「范围」下拉，不能被看不见的条件收窄", async () => {
-    // 先在列表视角选一个目录（directoryState 被收窄），再切到地图。
-    // 地图视角已经没有范围控件，若还带着这个条件，用户会看到"点位莫名少了一大半"。
+  it("地图目录点无坐标设备会提示，且不会显示之前设备的点位", async () => {
+    window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+    const wrapper = mountPage();
+    await flushPromises();
+    api.listMapMarkers.mockResolvedValueOnce(okList(1, [patrolChannel]));
+    await wrapper.get('[data-testid="select-device-a"]').trigger("click");
+    await flushPromises();
+    expect(popupInstances).toHaveLength(1);
+    await wrapper.get('[data-testid="select-device-a"]').trigger("click");
+    await flushPromises();
+    expect(Message.info).toHaveBeenCalledWith("该设备暂无定位信息");
+    expect(markerInstances).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it("切到地图后沿用部门目录范围，拖动时仅更新视野内点位", async () => {
     window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "list");
     const wrapper = mountPage();
     await flushPromises();
@@ -1724,11 +1974,47 @@ describe("device-mgmt round-2 修复回归", () => {
 
     const markerQuery = api.listMapMarkers.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     const clusterQuery = api.listMapClusters.mock.calls.at(-1)?.[0] as Record<string, unknown>;
-    for (const query of [markerQuery, clusterQuery]) {
-      expect(query).not.toHaveProperty("directoryView");
-      expect(query).not.toHaveProperty("directoryKey");
+    for (const query of [markerQuery, clusterQuery, api.getMapLocationStats.mock.calls.at(-1)?.[0]]) {
+      expect(query).toMatchObject({ directoryView: "department", directoryKey: "department:test-root" });
       expect(query).not.toHaveProperty("deviceId");
     }
+    expect(api.getMapCenter).not.toHaveBeenCalled();
+    expect(wrapper.get(".map-location-stats").text()).toContain("全部通道 128");
+    expect(wrapper.get(".map-location-stats").text()).toContain("已定位 96");
+    expect(wrapper.get(".map-location-stats").text()).toContain("未定位 32");
+    mapInstances[0].onCbs.moveend();
+    await flushPromises();
+    expect(api.getMapLocationStats).toHaveBeenCalledTimes(1);
+    expect(api.listMapMarkers.mock.calls.at(-1)?.[0]).toMatchObject({ minLat: 39.3, directoryKey: "department:test-root" });
+    await wrapper.get('[data-testid="directory-business"]').trigger("click");
+    await wrapper.get('[data-testid="select-directory"]').trigger("click");
+    await flushPromises();
+    expect(api.listMapMarkers.mock.calls.at(-1)?.[0]).toMatchObject({
+      directoryView: "business",
+      directoryKey: "business:test-root"
+    });
+    expect(api.listMapMarkers.mock.calls.at(-1)?.[0]).not.toHaveProperty("minLat");
+    wrapper.unmount();
+  });
+
+  it("快速切换目录时丢弃上一范围迟到的定位统计和设备点位", async () => {
+    window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+    const wrapper = mountPage();
+    await flushPromises();
+    const previousStats = deferred<any>();
+    const previousMarkers = deferred<any>();
+    api.getMapLocationStats.mockReturnValueOnce(previousStats.promise);
+    api.listMapMarkers.mockReturnValueOnce(previousMarkers.promise);
+    await wrapper.get('[data-testid="select-device-a"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="select-directory"]').trigger("click");
+    await flushPromises();
+    previousStats.resolve({ code: 0, data: { total: 4, located: 1, count: 3 } });
+    previousMarkers.resolve(okList(1, [patrolChannel]));
+    await flushPromises();
+    expect(wrapper.get(".map-location-stats").text()).toContain("全部通道 128");
+    expect(mapInstances[0].flyToCalls).toHaveLength(0);
+    expect(popupInstances).toHaveLength(0);
     wrapper.unmount();
   });
 
@@ -1993,7 +2279,7 @@ describe("device-mgmt round-2 修复回归", () => {
     await flushPromises();
     expect(wrapper.find(".map-view").exists()).toBe(true);
 
-    // 地图只按通道打点、进去会被强制切成通道视角，但回来不能带着走
+    expect(wrapper.get('[data-asset-kind="device"]').classes()).toContain("active");
     await wrapper.get('[aria-label="卡片视图"]').trigger("click");
     await flushPromises();
     expect(wrapper.get('[data-asset-kind="device"]').classes()).toContain("active");

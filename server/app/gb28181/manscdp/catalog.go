@@ -218,11 +218,11 @@ func (r *CatalogResponse) UnmarshalXML(d *xml.Decoder, start xml.StartElement) e
 		return nil
 	}
 	if len(raw.SumNum) != 1 {
-		return fmt.Errorf("Catalog SumNum 重复")
+		return fmt.Errorf("目录响应的 SumNum 字段重复")
 	}
 	total, err := strconv.Atoi(strings.TrimSpace(raw.SumNum[0]))
 	if err != nil {
-		return fmt.Errorf("Catalog SumNum 为空或无效")
+		return fmt.Errorf("目录响应的 SumNum 字段为空或无效")
 	}
 	r.SumNum, r.SumNumPresent = total, true
 	return nil

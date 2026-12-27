@@ -2,13 +2,13 @@ package models
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -106,9 +106,9 @@ func TestCurrentSSRCMigrationContracts(t *testing.T) {
 		t.Run(migration.name, func(t *testing.T) {
 			upPath := filepath.Join(root, "resource", "database", "gb28181", "migrations", migration.up)
 			downPath := filepath.Join(root, "resource", "database", "gb28181", "migrations", migration.down)
-			up, err := os.ReadFile(upPath)
+			up, err := testsql.ReadFile(upPath)
 			require.NoError(t, err)
-			down, err := os.ReadFile(downPath)
+			down, err := testsql.ReadFile(downPath)
 			require.NoError(t, err)
 			upText := strings.ToLower(string(up))
 			downText := strings.ToLower(string(down))

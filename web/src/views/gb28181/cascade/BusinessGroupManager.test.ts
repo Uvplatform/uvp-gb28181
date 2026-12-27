@@ -6,6 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Modal, Pagination } from "@arco-design/web-vue";
 import type { CascadeBusinessGroup } from "@/api/gb28181";
 
+// The Arco message manager owns a timed body container. Keep the real modal
+// and pagination, and isolate toasts from the tests' body cleanup.
+vi.mock("@arco-design/web-vue", async importOriginal => {
+  const arco = await importOriginal<typeof import("@arco-design/web-vue")>();
+  return { ...arco, Message: { ...arco.Message, success: vi.fn(), warning: vi.fn(), error: vi.fn() } };
+});
+
 const api = vi.hoisted(() => ({ get: vi.fn(), getPlatform: vi.fn(), replace: vi.fn(), push: vi.fn() }));
 vi.mock("@/api/gb28181", () => ({
   getCascadeBusinessGroup: api.get,

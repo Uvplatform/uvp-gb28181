@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -49,14 +50,15 @@ func (dc *DirectoryController) Tree(c *gin.Context) {
 	var tree []gbdirectory.DirectoryNodeVO
 	var deptIDs []uint
 	var err error
-	if view == "department" {
+	switch view {
+	case "department":
 		var buildErr error
 		tree, deptIDs, buildErr = buildDepartmentDirectoryTree(c, db)
 		if buildErr != nil {
 			dc.Fail(c, "生成部门目录失败", buildErr, http.StatusInternalServerError)
 			return
 		}
-	} else if view == "national" || view == "administrative" || view == "business" {
+	case "national", "administrative", "business":
 		var scopeErr error
 		deptIDs, scopeErr = visibleDirectoryDeptIDs(c, db)
 		if scopeErr != nil {
@@ -85,7 +87,7 @@ func (dc *DirectoryController) Tree(c *gin.Context) {
 			}
 			tree = mergeDirectoryNodes(tree, part)
 		}
-	} else {
+	default:
 		var scopeErr error
 		deptIDs, scopeErr = visibleDirectoryDeptIDs(c, db)
 		if scopeErr != nil {
@@ -119,6 +121,16 @@ func (dc *DirectoryController) Tree(c *gin.Context) {
 		dc.Fail(c, "筛选目录资源失败", err, http.StatusInternalServerError)
 		return
 	}
+	// 下级平台的通道可能直属某个区划。反查时沿用可见目录，避免按编码猜测归属或逐个展开所有区划。
+	if raw := c.Query("channelParentId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if view != "administrative" || err != nil || id == 0 {
+			dc.Fail(c, "区划通道参数错误", err, http.StatusBadRequest)
+			return
+		}
+		dc.Success(c, gin.H{"key": directChannelParent(tree, uint(id))})
+		return
+	}
 	// 在线设备排最上边（规则见 directory.SortOnlineDevicesFirst）。
 	// ⛔ 必须放在资源过滤之后、增量快照之前：过滤会砍掉节点，快照要按最终顺序算，
 	// 否则前端拿增量时顺序会和上一版对不上，设备上下线后位置不更新。
@@ -135,7 +147,7 @@ func (dc *DirectoryController) Tree(c *gin.Context) {
 		gbdirectory.FinalizeReportedAreas(tree)
 	}
 	if c.Query("sync") == "1" {
-		scope, _ := json.Marshal([]any{deptIDs, view, c.Query("assetKind"), strings.TrimSpace(c.Query("q")), c.Query("status")})
+		scope, _ := json.Marshal([]any{deptIDs, view, c.Query("assetKind"), strings.TrimSpace(c.Query("q")), c.Query("status"), c.Query("locatedOnly") == "1"})
 		dc.Success(c, dc.syncCache.Sync(string(scope), c.Query("since"), tree))
 		return
 	}
@@ -207,4 +219,18 @@ func mergeDirectoryNodes(base, incoming []gbdirectory.DirectoryNodeVO) []gbdirec
 		base = append(base, node)
 	}
 	return base
+}
+
+func directChannelParent(tree []gbdirectory.DirectoryNodeVO, id uint) string {
+	for _, node := range tree {
+		for _, ch := range node.DirectChannels {
+			if ch.ID == id {
+				return node.Key
+			}
+		}
+		if key := directChannelParent(node.Children, id); key != "" {
+			return key
+		}
+	}
+	return ""
 }

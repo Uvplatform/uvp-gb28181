@@ -1,12 +1,12 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -178,7 +178,7 @@ func ptzDDLServerRoot(t *testing.T) string {
 
 func readSQL(t *testing.T, root, relativePath string) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(root, relativePath))
+	body, err := testsql.ReadFile(filepath.Join(root, relativePath))
 	require.NoError(t, err, relativePath)
 	return string(body)
 }
@@ -330,6 +330,6 @@ func splitTopLevel(value string) []string {
 }
 
 func normalizeSQL(sql string) string {
-	sql = strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(sql))
+	sql = strings.NewReplacer("`", "", "[", "", "]", "", `"`, "").Replace(strings.ToLower(sql))
 	return strings.Join(strings.Fields(sql), " ")
 }

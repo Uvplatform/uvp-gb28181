@@ -951,21 +951,6 @@ func (h *cascadeVideoRuntime) logByeFailed(platformID uint64, callID string, err
 		zap.Error(err))
 }
 
-// logPeerMismatch 记录「源 IP 与平台配置的 Host 不符但身份（From/端口/传输层）唯一命中」。
-// 上游双网卡 / 走 VPN / 经 NAT 时会有这一半报文，属正常放行，不是告警 ——
-// 但它解释了「为什么按源 IP 查不到这台平台」，所以两个地址都要留下。
-func (h *cascadeVideoRuntime) logPeerMismatch(platformID uint64, callID, peer, configuredHost string) {
-	if app.ZapLog == nil {
-		return
-	}
-	app.ZapLog.Info("级联点播源地址与配置的 Host 不符，按 From/端口/传输层认定",
-		zap.String("event", cascadeVideoEventPeerMismatch),
-		zap.Uint64("platform_id", platformID),
-		zap.String("call_id", callID),
-		zap.String("peer", peer),
-		zap.String("configured_host", configuredHost))
-}
-
 func (h *cascadeVideoRuntime) transition(row *model.GbCascadeMediaSession, state *model.CascadeMediaSessionState, to model.CascadeMediaSessionState) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -67,7 +67,7 @@ func TestVideoShareRevocationAuditFailureRollsBackAndCanRetry(t *testing.T) {
 			boom := errors.New("revocation audit unavailable")
 			require.NoError(t, s.db.Callback().Create().Before("gorm:create").Register("test:revocation_audit_failure", func(tx *gorm.DB) {
 				if tx.Statement.Table == "sys_operation_logs" {
-					tx.AddError(boom)
+					_ = tx.AddError(boom)
 				}
 			}))
 			revoke := func(tx *gorm.DB) error {
@@ -116,7 +116,7 @@ func TestVideoShareRevocationAuditLaterFailureRollsBackEarlierAudit(t *testing.T
 		if tx.Statement.Table == "sys_operation_logs" {
 			writes++
 			if writes == 2 {
-				tx.AddError(boom)
+				_ = tx.AddError(boom)
 			}
 		}
 	}))

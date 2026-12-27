@@ -251,6 +251,21 @@ func TestSchedulerApplyResponseConcurrentWithSenderKeepsTerminalState(t *testing
 }
 
 func TestSchedulerDeadlineAtExactBoundaryPrecedesSender(t *testing.T) {
+	t.Run("sweep before writeback", func(t *testing.T) {
+		assertSchedulerDeadlineAtExactBoundary(t, func(t *testing.T, sweep, writeback func() error) {
+			require.NoError(t, sweep())
+			require.NoError(t, writeback())
+		})
+	})
+	t.Run("concurrent sweep and writeback", func(t *testing.T) {
+		assertSchedulerDeadlineAtExactBoundary(t, func(t *testing.T, sweep, writeback func() error) {
+			runSchedulerRace(t, sweep, writeback)
+		})
+	})
+}
+
+func assertSchedulerDeadlineAtExactBoundary(t *testing.T, run func(*testing.T, func() error, func() error)) {
+	t.Helper()
 	fixture := newSchedulerFixture(t, 1)
 	operation := fixture.createOperation(t, 1)
 	operation.CmdType = manscdp.CmdDeviceControl
@@ -260,10 +275,10 @@ func TestSchedulerDeadlineAtExactBoundaryPrecedesSender(t *testing.T) {
 	t0 := fixture.clock.Now()
 	require.NoError(t, fixture.scheduler.RunDue(t0))
 	attempt := loadSchedulerAttempts(t, fixture.db, operation.ID)[0]
-	now := t0.Add(15 * time.Second)
+	now := t0.Add(schedulerTransportWindow)
 	fixture.clock.Set(now)
 
-	runSchedulerRace(t,
+	run(t,
 		func() error { return fixture.scheduler.RunDue(now) },
 		func() error {
 			return fixture.scheduler.persistAttemptResult(context.Background(), attempt, uac.TrackedMessageResult{

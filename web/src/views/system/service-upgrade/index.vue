@@ -1,6 +1,60 @@
 <template>
   <div class="snow-page service-upgrade-page">
-    <div class="snow-inner uvp-page-shell-flat upgrade-shell">
+    <div v-if="dockerDeployment" class="snow-inner uvp-page-shell-flat upgrade-shell">
+      <a-card :bordered="false" class="uvp-system-panel version-panel">
+        <div class="version-main">
+          <div>
+            <div class="upgrade-caption">当前运行版本</div>
+            <div class="version-title">
+              <strong>v{{ currentVersionText }}</strong>
+              <a-tag color="arcoblue">{{ deploymentLabel }}</a-tag>
+            </div>
+          </div>
+          <a-link
+            v-if="dockerDeployment === 'docker'"
+            href="https://hub.docker.com/r/uvplatform/uvp-gb28181/tags"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            查看 Docker Hub 版本
+          </a-link>
+        </div>
+        <a-alert class="upgrade-alert" type="info">
+          Docker 部署不支持在页面内在线升级或导入离线升级包。请在宿主机上手动更新镜像并重建容器。
+        </a-alert>
+        <section class="docker-guide">
+          <h3>手动升级</h3>
+          <ol>
+            <li v-if="dockerDeployment === 'docker'">
+              选择目标版本，将下方的「版本号」换成实际版本，再拉取镜像。
+              <pre><code>docker pull uvplatform/uvp-gb28181:版本号</code></pre>
+            </li>
+            <li v-else-if="dockerDeployment === 'compose'">
+              备份原部署目录中的 <code>.env</code>，将 <code>UVP_VERSION</code> 改为目标版本，确认
+              <code>UVP_IMAGE_PREFIX</code> 指向镜像仓库。使用 Docker Hub 官方发布的四个镜像时，前缀为
+              <code>uvplatform/uvp-gb28181</code>。 在原部署目录执行以下命令，项目名按实际部署填写。
+              <pre><code>docker compose -p uvp-gb28181 pull</code></pre>
+            </li>
+            <li v-else>确认原部署方式和目标版本，使用 <code>docker pull</code> 或 <code>docker compose pull</code> 拉取镜像。</li>
+            <li>停止原服务，完整备份数据卷或挂载目录，确认备份可用。请保留原数据和密钥。</li>
+            <li v-if="dockerDeployment === 'docker'">
+              移除旧容器，使用原 <code>docker run</code> 命令启动新容器。只修改镜像版本，保留原网络参数和
+              <code>/data</code> 挂载。
+            </li>
+            <li v-else-if="dockerDeployment === 'compose'">
+              使用原项目名、配置和数据挂载重建服务。
+              <pre><code>docker compose -p uvp-gb28181 up -d</code></pre>
+            </li>
+            <li v-else>使用新镜像和原启动参数重建容器，挂载原数据卷。</li>
+            <li>确认服务就绪后，刷新页面核对运行版本。</li>
+          </ol>
+        </section>
+      </a-card>
+    </div>
+    <div v-else-if="!status && !statusError && !liveProgressAvailable" class="snow-inner uvp-page-shell-flat upgrade-shell">
+      <a-card :bordered="false" class="uvp-system-panel version-panel" :loading="true" />
+    </div>
+    <div v-else class="snow-inner uvp-page-shell-flat upgrade-shell">
       <a-card :bordered="false" class="uvp-system-panel version-panel" :loading="loading && !status">
         <div class="version-main">
           <div>
@@ -27,6 +81,7 @@
               :show-file-list="false"
               :disabled="!status?.capabilities.offlineImport || importing || Boolean(statusError)"
               accept=".tar,.gz,.upgrade.tar"
+              title="请选择与本机系统和架构匹配的 .upgrade.tar 离线升级包"
               @change="(_files: FileItem[], file: FileItem) => file.file && importOffline(file.file)"
             >
               <template #upload-button
@@ -83,7 +138,9 @@
           <a-descriptions-item label="部署方式">{{ deploymentLabel }}</a-descriptions-item
           ><a-descriptions-item label="数据库"
             >{{ migrationPlan?.dialect || "未知"
-            }}<span v-if="migrationPlan?.can_apply"> · 待迁移 {{ migrationPlan.pending.length }} 项</span></a-descriptions-item
+            }}<span v-if="migrationPlan?.can_apply">
+              · 待迁移 {{ migrationPlan.pending?.length ?? 0 }} 项</span
+            ></a-descriptions-item
           >
         </a-descriptions>
       </a-card>
@@ -92,23 +149,23 @@
         :data-testid="showImportProgress ? 'import-progress' : 'task-progress'"
         class="upgrade-progress-panel"
         v-bind="showImportProgress ? { ...importProgress, title: '服务升级' } : taskProgress(progressTask!)"
+        :backup="showImportProgress ? undefined : backupFor(progressTask)"
         :upload="showImportProgress ? uploadTransfer : undefined"
         :show-upload-bar="Boolean(showImportProgress && uploadTransfer && !importJob)"
         :transfer="showImportProgress ? undefined : transferFor(progressTask)"
         :indeterminate="showImportProgress ? false : indeterminateFor(progressTask)"
         :elapsed="showImportProgress ? undefined : elapsedFor(progressTask)"
-        :reconnecting="showImportProgress ? Boolean(importJobError && !importJobFinished) : progressReconnecting(progressTask)"
+        :reconnecting="
+          showImportProgress ? Boolean(importJobError && !importJobFinished && !importPaused) : progressReconnecting(progressTask)
+        "
       >
-        <template v-if="(showImportProgress && importFailed) || (!showImportProgress && progressTask)" #action
-          ><a-link v-if="showImportProgress && importFailed" data-testid="dismiss-import" @click="dismissImport">关闭</a-link
+        <template v-if="(showImportProgress && (importFailed || importPaused)) || (!showImportProgress && progressTask)" #action
+          ><a-space v-if="showImportProgress">
+            <a-link v-if="importPaused" data-testid="retry-import" @click="retryImport">重试查询</a-link>
+            <a-link data-testid="dismiss-import" @click="dismissImport">关闭</a-link> </a-space
           ><a-space v-else-if="progressTask" wrap>
             <a-button
-              v-if="
-                canManage &&
-                status?.capabilities.apply &&
-                progressTask.phase === 'awaiting_confirmation' &&
-                pendingUpgrade?.taskID !== progressTask.task_id
-              "
+              v-if="canManage && status?.capabilities.apply && progressTask.phase === 'awaiting_confirmation'"
               type="primary"
               :loading="taskAction === progressTask.task_id"
               :disabled="Boolean(taskAction || statusError) || migrationBlocked"
@@ -118,7 +175,7 @@
           </a-space></template
         >
         <p v-if="showImportProgress && importJob && !importJobFinished" class="upgrade-caption">
-          校验在后台继续执行，刷新页面后可恢复查看。
+          {{ importPaused ? importJobError : "校验在后台继续执行，刷新页面后可恢复查看。" }}
         </p>
         <p v-else-if="!showImportProgress && progressTask" class="upgrade-caption">{{ taskHint(progressTask) }}</p>
       </UpgradeProgress>
@@ -126,16 +183,17 @@
         {{ migrationBlockLabel }}<template #action><a-link @click="migrationDetailsVisible = true">查看原因</a-link></template>
       </a-alert>
       <a-alert v-if="statusError" class="upgrade-alert" type="warning"
-        ><template v-if="liveProgressAvailable">业务服务正在恢复，升级进度正常更新；{{ statusError }}</template
+        ><template v-if="liveProgressAvailable && !statusAccessDenied"
+          >业务接口暂时不可用，升级进度正常更新。页面会自动重连，请勿重复提交。</template
         ><template v-else
-          >服务状态暂不可用，正在重连。保留的任务信息为上次结果，不代表升级成功；{{ statusError }}</template
+          >服务状态暂不可用，正在重连。保留的任务信息为上次结果，不代表升级成功。{{ statusError }}</template
         ></a-alert
       >
-      <a-alert v-if="migrationError" class="upgrade-alert" type="warning"
+      <a-alert v-if="migrationError && !statusError" class="upgrade-alert" type="warning"
         >迁移信息暂不可用，应用升级前需重新检查：{{ migrationError }}</a-alert
       >
       <a-alert v-if="errorMessage" class="upgrade-alert" type="error">{{ errorMessage }}</a-alert>
-      <a-alert v-if="runtimeIdentityMismatch" class="upgrade-alert" type="warning">
+      <a-alert v-if="runtimeIdentityMismatch && !status?.activeTask && !statusError" class="upgrade-alert" type="warning">
         <div>
           当前浏览器前端 {{ clientIdentityText }} 与服务端 {{ serverIdentityText }} 不一致，升级后的前端入口可能尚未加载。
         </div>
@@ -159,6 +217,9 @@
           >
         </div>
         <ReleaseNotes class="release-notes-inline" :text="update.manifest.release_notes" />
+        <p v-if="canManage && !status?.activeTask" class="upgrade-caption">
+          准备升级包期间服务继续运行。准备完成后，请在维护窗口点击「立即升级」并确认停服。
+        </p>
         <a-space wrap
           ><a-button
             v-if="canManage"
@@ -167,12 +228,12 @@
             :disabled="
               !status?.capabilities.apply ||
               !update.hasUpdate ||
-              Boolean(status?.activeTask || taskAction || pendingUpgrade) ||
+              Boolean(status?.activeTask || taskAction) ||
               Boolean(statusError) ||
               migrationBlocked
             "
-            @click="confirmStartUpgrade"
-            >开始升级</a-button
+            @click="submitTask()"
+            >准备升级包</a-button
           ><a-link @click="showReleaseNotes(update.manifest.version, update.manifest.release_notes, update.manifest.published_at)"
             >查看完整更新说明</a-link
           ></a-space
@@ -247,12 +308,7 @@
                       >
                       <a-link
                         class="uvp-table-action uvp-table-action--execute"
-                        v-if="
-                          canManage &&
-                          status?.capabilities.apply &&
-                          record.phase === 'awaiting_confirmation' &&
-                          pendingUpgrade?.taskID !== record.task_id
-                        "
+                        v-if="canManage && status?.capabilities.apply && record.phase === 'awaiting_confirmation'"
                         :disabled="Boolean(taskAction || statusError) || migrationBlocked"
                         @click="confirmApply(record.task_id)"
                         ><template #icon><icon-arrow-up /></template>立即升级</a-link
@@ -287,6 +343,7 @@
     </div>
     <a-drawer
       class="uvp-system-drawer"
+      body-class="uvp-system-dialog__body"
       :visible="Boolean(selectedTask)"
       width="min(560px, 100vw)"
       :footer="false"
@@ -297,6 +354,7 @@
         <UpgradeProgress
           data-testid="task-detail-progress"
           v-bind="taskProgress(selectedTask)"
+          :backup="backupFor(selectedTask)"
           :transfer="transferFor(selectedTask)"
           :indeterminate="indeterminateFor(selectedTask)"
           :elapsed="elapsedFor(selectedTask)"
@@ -324,6 +382,7 @@
     </a-drawer>
     <a-drawer
       class="uvp-system-drawer"
+      body-class="uvp-system-dialog__body"
       :visible="releaseNotesVisible"
       width="min(560px, 100vw)"
       :footer="false"
@@ -335,6 +394,7 @@
     /></a-drawer>
     <a-drawer
       class="uvp-system-drawer"
+      body-class="uvp-system-dialog__body"
       :visible="migrationDetailsVisible"
       width="min(560px, 100vw)"
       :footer="false"
@@ -361,6 +421,7 @@ import {
   createServiceUpgradeTask,
   getServiceUpgradeImport,
   getServiceUpgradeStatus,
+  getSystemEnvironment,
   getServiceUpgradeProgress,
   getServiceUpgradeTask,
   importServiceUpgrade,
@@ -380,6 +441,7 @@ import { hasPermission } from "@/hooks/usePermission";
 import { consumeUpgradeAutoCheck, invalidateUpgradeNotice, onUpgradeAutoCheck, useUpgradeNotice } from "@/hooks/useUpgradeNotice";
 import { APP_BUILD_ID, APP_VERSION, checkRuntimeBuildIdentity } from "@/config/version";
 import ReleaseNotes from "./ReleaseNotes.vue";
+import { backupFor, backupPlanText } from "./backup";
 import UpgradeProgress, { type ProgressDisplay, type UploadTransfer } from "./UpgradeProgress.vue";
 
 const canManage = computed(() => hasPermission("system:upgrade:manage"));
@@ -398,6 +460,7 @@ const {
 
 const loading = ref(false);
 const statusError = ref("");
+const statusAccessDenied = ref(false);
 const migrationError = ref("");
 
 /**
@@ -407,6 +470,7 @@ const migrationError = ref("");
  */
 const describeUpgradeError = (cause: any, fallback: string) => {
   const httpStatus = Number(cause?.response?.status || 0);
+  if (httpStatus === 504) return "升级助手响应超时，请刷新状态确认任务进度（HTTP 504）";
   if (httpStatus === 503) return "升级助手未运行或暂未就绪（HTTP 503）";
   if (httpStatus === 403) return "当前账号没有查看升级状态的权限（HTTP 403）";
   if (httpStatus === 404) return "本部署不提供在线升级（HTTP 404）";
@@ -419,7 +483,7 @@ const describeUpgradeError = (cause: any, fallback: string) => {
 const creating = ref(false);
 const taskAction = ref("");
 const sortedTasks = computed(() =>
-  [...(status.value?.tasks || [])].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))
+  [...(status.value?.tasks || [])].sort((a, b) => (Date.parse(b.updated_at || "") || 0) - (Date.parse(a.updated_at || "") || 0))
 );
 /**
  * 升级历史分页。
@@ -434,7 +498,9 @@ const historyState = ref<UpgradeHistoryPage | undefined>(undefined);
 const historyLoading = ref(false);
 /** 后端有没有分页能力：老后端不返回 taskTotal，此时退回前端切片（兼容旧包）。 */
 const supportsHistoryPaging = computed(() => typeof status.value?.taskTotal === "number");
-const historyTasks = computed(() => historyState.value?.tasks ?? sortedTasks.value);
+// Keep the page's release notes and actor. Only the matching row follows the
+// read-only progress snapshot while the business API is restarting.
+const historyTasks = computed(() => (historyState.value?.tasks ?? sortedTasks.value).map(task => withLiveProgress(task) ?? task));
 const historyTotal = computed(() => historyState.value?.total ?? status.value?.taskTotal ?? sortedTasks.value.length);
 const historyTablePagination = computed(() =>
   historyState.value
@@ -444,6 +510,7 @@ const historyTablePagination = computed(() =>
         total: historyState.value.total,
         showTotal: true,
         showPageSize: true,
+        showJumper: true,
         pageSizeOptions: [10, 20, 50]
       }
     : { pageSize: HISTORY_PAGE_SIZE, hideOnSinglePage: true }
@@ -456,6 +523,7 @@ const loadHistory = async (page = 1, pageSize = historyState.value?.pageSize ?? 
     if (result.data?.history) historyState.value = result.data.history;
   } catch {
     // 历史读失败不该影响「当前状态」；保留上一次成功的结果，避免表格闪空。
+    historySignature.value = "";
   } finally {
     historyLoading.value = false;
   }
@@ -472,7 +540,7 @@ const onHistoryPageSizeChange = (pageSize: number) => {
  */
 const historySignature = ref("");
 const syncHistory = () => {
-  if (!supportsHistoryPaging.value) return;
+  if (!supportsHistoryPaging.value || historyLoading.value) return;
   const newest = sortedTasks.value[0];
   const signature = `${status.value?.taskTotal ?? 0}:${newest?.task_id ?? ""}:${newest?.updated_at ?? ""}`;
   if (signature === historySignature.value) return;
@@ -500,6 +568,7 @@ const showLiveCompletion = computed(() =>
 const withLiveProgress = (task?: UpgradeTask) => {
   const live = liveProgressTask.value;
   if (!live || (task && task.task_id !== live.task_id)) return task;
+  if (task && ["succeeded", "failed", "cancelled", "rolled_back"].includes(task.phase)) return task;
   if (task?.updated_at && live.updated_at && Date.parse(task.updated_at) > Date.parse(live.updated_at)) return task;
   return { idempotency_key: "", actor: "", target_digest: "", ...task, ...live };
 };
@@ -581,16 +650,26 @@ const currentRelease = computed(() =>
       task.phase === "succeeded" && task.committed && Boolean(task.build_id) && task.build_id === status.value?.current?.build_id
   )
 );
-const deploymentLabel = computed(
-  () =>
-    (
-      ({ standalone: "绿色包部署", systemd: "系统服务部署", compose: "Docker Compose 部署", docker: "Docker 部署" }) as Record<
-        string,
-        string
-      >
-    )[status.value?.deployment || ""] ||
-    status.value?.deployment ||
-    "部署方式暂不可用"
+// Older single-image servers report "compose" from /.dockerenv and return 503 for status.
+const legacyDocker = ref(false);
+const dockerDeployment = computed(() => {
+  if (legacyDocker.value) return "legacy";
+  const deployment = status.value?.deployment;
+  return deployment === "docker" || deployment === "compose" ? deployment : undefined;
+});
+const deploymentLabel = computed(() =>
+  legacyDocker.value
+    ? "Docker 部署"
+    : (
+        {
+          standalone: "绿色包部署",
+          systemd: "系统服务部署",
+          compose: "Docker Compose 部署",
+          docker: "Docker 单镜像部署"
+        } as Record<string, string>
+      )[status.value?.deployment || ""] ||
+      status.value?.deployment ||
+      "部署方式暂不可用"
 );
 const formatTime = (value?: string) => {
   if (!value) return "未提供时间";
@@ -651,6 +730,7 @@ const eventLabels: Record<string, string> = {
   blocked: "已阻断",
   succeeded: "升级成功",
   failed: "升级失败",
+  cancelled: "已取消",
   rolled_back: "已恢复旧版本",
   downloaded: "下载完成",
   import_succeeded: "导入校验通过",
@@ -695,7 +775,8 @@ const phaseLabels: Record<string, string> = {
   validating: "验证启动",
   committing: "提交升级结果",
   succeeded: "升级成功",
-  failed: "任务失败或已取消",
+  failed: "任务失败",
+  cancelled: "已取消",
   rolled_back: "已恢复旧版本",
   recovery_required: "需要恢复处理"
 };
@@ -740,6 +821,9 @@ const indeterminateFor = (task?: UpgradeTask) => Boolean(task && transferPhases.
  */
 const elapsedFor = (task?: UpgradeTask) => {
   if (!task || !task.updated_at || task.phase === "succeeded" || !(task.phase in taskStepIndex)) return "";
+  // 助手的备份计时覆盖本阶段。不要再用浏览器时钟推算另一份时长。
+  const backup = task.phase === "backing_up" ? backupFor(task) : undefined;
+  if (backup && backup.stage !== "planned") return "";
   const startedAt = Date.parse(task.updated_at);
   if (!Number.isFinite(startedAt)) return "";
   const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
@@ -758,7 +842,7 @@ const taskProgress = (task: UpgradeTask): ProgressDisplay => {
     state:
       task.phase === "succeeded"
         ? "success"
-        : task.phase === "rolled_back"
+        : ["rolled_back", "cancelled"].includes(task.phase)
           ? "warning"
           : interrupted
             ? "error"
@@ -767,31 +851,32 @@ const taskProgress = (task: UpgradeTask): ProgressDisplay => {
               : task.phase in taskStepIndex
                 ? "active"
                 : "unknown",
-    error: task.error
+    error: task.phase === "cancelled" ? undefined : task.error
   };
 };
 const phaseColor = (phase: string) =>
-  phase === "succeeded"
-    ? "green"
-    : ["failed", "recovery_required"].includes(phase)
-      ? "red"
-      : phase === "rolled_back"
-        ? "orange"
-        : "blue";
+  phase === "cancelled"
+    ? "gray"
+    : phase === "succeeded"
+      ? "green"
+      : ["failed", "recovery_required"].includes(phase)
+        ? "red"
+        : phase === "rolled_back"
+          ? "orange"
+          : "blue";
 const taskHint = (task: UpgradeTask) => {
   if (task.phase === "succeeded") return "目标版本已通过助手启动验证。";
   if (task.phase === "rolled_back") return "升级未成功，助手已验证恢复旧版本。";
-  if (task.phase === "recovery_required") return "尚未证明恢复成功，请查看本机助手诊断并处理；不可视为已回退。";
-  if (task.phase === "failed") return "请查看失败原因；如已进入停服阶段，以助手恢复结果为准。";
+  if (task.phase === "recovery_required") return "恢复尚未完成，不可视为已回退。请查看本机升级助手的诊断信息。";
+  if (task.phase === "cancelled") return "管理员已取消升级，未提交停服。";
+  if (task.phase === "failed") return "请查看失败原因。如已进入停服阶段，以助手恢复结果为准。";
   if (task.phase === "awaiting_confirmation")
-    return Boolean(task.task_id) && pendingUpgrade.value?.taskID === task.task_id
-      ? "已确认升级，准备完成后自动开始应用。"
-      : canManage.value && status.value?.capabilities.apply
-        ? "升级包已就绪，点击「立即升级」并确认后开始；升级期间服务可能短暂中断。"
-        : "升级包已就绪，等待管理员确认应用。";
+    return canManage.value && status.value?.capabilities.apply
+      ? "升级包已就绪，请在维护窗口点击「立即升级」并确认停服。"
+      : "升级包已就绪，等待管理员确认应用。";
   if (["fetching", "verifying", "preparing"].includes(task.phase)) return "正在获取或检查制品，当前服务继续运行。";
   if (!(task.phase in taskStepIndex)) return "当前阶段无法识别，请查看任务详情并刷新状态。";
-  return "助手正在执行升级，业务可能中断；刷新或关闭页面不会取消任务。";
+  return "助手正在执行升级，业务可能中断。刷新或关闭页面不会取消任务。";
 };
 const checking = ref(false);
 const status = ref<UpgradeStatus>();
@@ -807,6 +892,14 @@ const uploadTransfer = ref<UploadTransfer>();
 let importGeneration = 0;
 const importJob = ref<UpgradeImportJob>();
 const importJobError = ref("");
+const importPaused = ref(false);
+let importFailures = 0;
+let nextImportRetry = 0;
+const resetImportRetry = () => {
+  importFailures = 0;
+  nextImportRetry = 0;
+  importPaused.value = false;
+};
 const importJobID = computed(() => importJob.value?.job_id || importJob.value?.task_id || importJob.value?.upload_id || "");
 const importPhase = computed(() => (importJob.value?.phase || importJob.value?.status || "queued").toLowerCase());
 const importJobFinished = computed(() =>
@@ -847,6 +940,7 @@ const importFailed = computed(
     (importJobFinished.value && Boolean(importJobError.value))
 );
 const dismissImport = () => {
+  resetImportRetry();
   importGeneration += 1;
   importing.value = false;
   importJob.value = undefined;
@@ -883,7 +977,7 @@ const importProgress = computed<ProgressDisplay>(() => {
     const waiting = uploadTransfer.value?.state === "waiting";
     return {
       title: "导入离线升级包",
-      steps: ["上传升级包", "后台校验", "升级包就绪"],
+      steps: ["上传升级包", "后台校验", "暂存升级包"],
       current: 0,
       detail: failed ? "上传未完成" : waiting ? "文件已传输，等待服务端受理" : "正在上传升级包",
       state: failed ? "error" : waiting ? "waiting" : "active",
@@ -896,10 +990,10 @@ const importProgress = computed<ProgressDisplay>(() => {
   const known = ["queued", "pending", "received", "verifying", "validating"].includes(phase) || importJobFinished.value;
   return {
     title: "导入离线升级包",
-    steps: ["上传升级包", "后台校验", "升级包就绪"],
+    steps: ["上传升级包", "后台校验", "暂存升级包"],
     current: ready ? 2 : phase === "abandoned" ? 0 : known ? 1 : -1,
     detail: ready
-      ? `升级包已就绪${importedArtifactFromJob(importJob.value).version ? ` · v${importedArtifactFromJob(importJob.value).version}` : ""}`
+      ? `已校验并暂存${importedArtifactFromJob(importJob.value).version ? ` · v${importedArtifactFromJob(importJob.value).version}` : ""}`
       : failed && !importJobFailed.value
         ? "升级包信息不完整，无法就绪"
         : importPhaseLabel(phase),
@@ -1023,28 +1117,8 @@ const refreshProgress = async () => {
   }
 };
 
-type PendingUpgrade = { taskID: string; digest: string; buildID: string };
-const pendingUpgradeKey = "uvp.service-upgrade.auto-apply";
-const readPendingUpgrade = (): PendingUpgrade | undefined => {
-  try {
-    const value = JSON.parse(readSessionValue(pendingUpgradeKey));
-    if (
-      typeof value?.taskID === "string" &&
-      value.taskID &&
-      /^[a-f0-9]{64}$/i.test(value.digest) &&
-      typeof value.buildID === "string"
-    )
-      return value;
-  } catch {
-    // A missing or malformed session value never authorizes an application.
-  }
-  return undefined;
-};
-const pendingUpgrade = ref<PendingUpgrade | undefined>(readPendingUpgrade());
-const clearPendingUpgrade = () => {
-  pendingUpgrade.value = undefined;
-  writeSessionValue(pendingUpgradeKey, "");
-};
+// 旧版本会恢复“准备好后自动应用”。新版本仅恢复任务进度，停服须在就绪后单独确认。
+writeSessionValue("uvp.service-upgrade.auto-apply", "");
 
 clientRefreshTarget.value = readSessionValue(clientRefreshTargetStorageKey);
 clientRefreshAttempt.value = readSessionValue(clientRefreshAttemptStorageKey);
@@ -1084,9 +1158,8 @@ const clearClientRefreshTarget = () => {
 };
 
 const latestCommittedBuildID = (currentBuildID: string) =>
-  (status.value?.tasks || [])
-    .filter(task => task.phase === "succeeded" && task.committed && task.build_id === currentBuildID)
-    .sort((left, right) => (right.updated_at || "").localeCompare(left.updated_at || ""))[0]?.build_id || "";
+  sortedTasks.value.find(task => task.phase === "succeeded" && task.committed && task.build_id === currentBuildID)?.build_id ||
+  "";
 
 /**
  * 升级刚落地时让侧边栏立刻摘掉「有新版本」徽标。
@@ -1197,6 +1270,7 @@ const refreshImportJob = async (id = importJobID.value) => {
     if (generation !== importGeneration) return;
     const job = ((response.data as any)?.job || response.data) as UpgradeImportJob;
     if (!job.phase && !job.status && job.version && job.sha256 && job.filename && job.build_id) job.phase = "verified";
+    resetImportRetry();
     importJob.value = job;
     importJobError.value = "";
     if (importJobFailed.value) {
@@ -1213,11 +1287,27 @@ const refreshImportJob = async (id = importJobID.value) => {
     importing.value = true;
   } catch (error: any) {
     if (generation !== importGeneration) return;
-    // The server job survives page refresh; retain its ID and retry transient failures.
-    importJobError.value = error?.message || "读取离线升级包校验状态失败，正在重试";
+    const code = error?.response?.status;
+    if ([401, 403, 404, 410].includes(code)) {
+      dismissImport();
+      errorMessage.value =
+        code === 401 || code === 403 ? "当前账号没有查看该导入任务的权限。" : "原导入任务已不存在，请重新导入离线升级包。";
+      return;
+    }
+    importFailures += 1;
+    nextImportRetry = Date.now() + 2500 * 2 ** (importFailures - 1);
+    importPaused.value = importFailures >= 4;
+    importJobError.value = importPaused.value
+      ? "连续查询失败，已暂停。可重试查询或关闭后重新导入。"
+      : "暂时无法读取校验状态，正在重试。";
   } finally {
     pollingImport = false;
   }
+};
+
+const retryImport = async () => {
+  resetImportRetry();
+  await refreshImportJob();
 };
 
 const restoreImportJob = async () => {
@@ -1231,6 +1321,8 @@ const restoreImportJob = async () => {
 const maybeRefreshClient = () => {
   const currentBuildID = status.value?.current?.build_id?.trim() || "";
   if (!currentBuildID || !runtimeIdentityMismatch.value) return;
+  // The candidate already serves HTTP during validation and can still roll back.
+  if (status.value?.activeTask && !status.value.activeTask.committed) return;
 
   // An explicit apply stores the target before the service goes down. A
   // completed task also covers a background/unattended upgrade while this
@@ -1251,22 +1343,33 @@ let importRefreshTimer: ReturnType<typeof setInterval> | undefined;
 let pollingImport = false;
 
 const loadStatus = async () => {
-  if (loading.value) return;
+  if (loading.value || dockerDeployment.value) return;
   loading.value = true;
   try {
-    const [statusResult, migrationResult] = await Promise.allSettled([
-      getServiceUpgradeStatus(),
-      getServiceUpgradeMigrationPlan()
-    ]);
-    if (statusResult.status === "fulfilled") {
-      status.value = statusResult.value.data;
+    try {
+      status.value = (await getServiceUpgradeStatus()).data;
+      statusError.value = "";
+      statusAccessDenied.value = false;
+    } catch (error: any) {
+      statusAccessDenied.value = [401, 403].includes(error?.response?.status);
+      if (error?.response?.status === 503 && !status.value) {
+        const environment = await getSystemEnvironment().catch(() => undefined);
+        legacyDocker.value = ["compose", "docker"].includes(environment?.data?.deployment ?? "");
+      }
+      statusError.value = describeUpgradeError(error, "读取升级状态失败，正在等待服务恢复");
+    }
+    if (dockerDeployment.value) {
+      stopPolling();
+      consumeUpgradeAutoCheck();
+      return;
+    }
+    if (status.value && !statusError.value) {
       const watch = status.value.progress;
       setProgressWatch(
         watch && (!status.value.activeTask || status.value.activeTask.task_id === watch.task_id) ? watch : undefined
       );
       void refreshProgress();
       if (status.value.activeTask) lastActiveTaskID.value = status.value.activeTask.task_id;
-      statusError.value = "";
       reconcileUpdate();
       syncHistory();
       syncSelectedTask();
@@ -1274,20 +1377,22 @@ const loadStatus = async () => {
       else maybeRefreshClient();
       // 升级已经生效：顺手让侧边栏摘掉徽标，别等下一轮 2 分钟轮询。
       refreshNoticeForCommittedBuild();
-    } else {
-      statusError.value = describeUpgradeError(statusResult.reason, "读取升级状态失败，正在等待服务恢复");
     }
-    if (migrationResult.status === "fulfilled") {
-      migrationPlan.value = migrationResult.value.data;
-      migrationError.value = "";
-    } else {
+    if (statusError.value) {
       migrationPlan.value = undefined;
-      migrationError.value = describeUpgradeError(migrationResult.reason, "读取迁移计划失败");
+      migrationError.value = "";
+      return;
+    }
+    try {
+      migrationPlan.value = (await getServiceUpgradeMigrationPlan()).data;
+      migrationError.value = "";
+    } catch (error) {
+      migrationPlan.value = undefined;
+      migrationError.value = describeUpgradeError(error, "读取迁移计划失败");
     }
   } finally {
     loading.value = false;
   }
-  await continueConfirmedUpgrade();
 };
 
 const check = async () => {
@@ -1299,7 +1404,7 @@ const check = async () => {
     reconcileUpdate();
     Message.success(update.value.hasUpdate ? "发现可用更新" : "当前已是最新版本");
   } catch (error: any) {
-    errorMessage.value = error?.message || "检查更新失败";
+    errorMessage.value = error?.response?.data?.message || describeUpgradeError(error, "检查更新失败");
   } finally {
     checking.value = false;
   }
@@ -1320,6 +1425,7 @@ let disposed = false;
 const importOffline = async (file: File) => {
   if (!canManage.value || importing.value || !status.value?.capabilities.offlineImport || statusError.value) return;
   errorMessage.value = "";
+  resetImportRetry();
   importJobError.value = "";
   importJob.value = undefined;
   update.value = undefined;
@@ -1367,6 +1473,9 @@ function createIdempotencyKey() {
   return `service-upgrade-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
+const isUncertainRequest = (error: any) =>
+  ["ECONNABORTED", "ETIMEDOUT", "ERR_NETWORK"].includes(error?.code) || [502, 503, 504].includes(error?.response?.status);
+let uncertainCreation: { digest: string; key: string } | undefined;
 const submitTask = async (target = update.value) => {
   if (
     !canManage.value ||
@@ -1377,67 +1486,54 @@ const submitTask = async (target = update.value) => {
     target.manifest.build_id !== update.value?.manifest.build_id ||
     status.value?.activeTask ||
     taskAction.value ||
-    pendingUpgrade.value ||
     statusError.value ||
     migrationBlocked.value
   )
     return;
+  const digest = target.artifact.sha256;
+  const key = uncertainCreation?.digest === digest ? uncertainCreation.key : createIdempotencyKey();
   creating.value = true;
   errorMessage.value = "";
   try {
-    const response = await createServiceUpgradeTask(createIdempotencyKey(), target.artifact.sha256);
+    const response = await createServiceUpgradeTask(key, digest);
     if (!response.data?.task_id) throw new Error("服务端未返回升级任务 ID，请刷新状态查看任务是否已创建。");
-    pendingUpgrade.value = {
-      taskID: response.data.task_id,
-      digest: target.artifact.sha256,
-      buildID: target.manifest.build_id || ""
-    };
-    writeSessionValue(pendingUpgradeKey, JSON.stringify(pendingUpgrade.value));
-    Message.success("升级已受理，准备完成后将自动应用");
+    uncertainCreation = undefined;
+    Message.success("升级包正在准备，服务继续运行。准备完成后需手动确认升级。");
     await loadStatus();
   } catch (error: any) {
-    errorMessage.value = error?.message || "创建升级任务失败";
+    if (isUncertainRequest(error)) {
+      uncertainCreation = { digest, key };
+      await loadStatus();
+      const existing = status.value?.tasks.find(t => t.idempotency_key === key && t.target_digest === digest);
+      if (existing) {
+        uncertainCreation = undefined;
+        return;
+      }
+      errorMessage.value = "尚未确认任务是否创建成功。请刷新状态，或再次点击「准备升级包」查询同一请求。";
+    } else {
+      uncertainCreation = undefined;
+      errorMessage.value = error?.response?.data?.message || error?.message || "创建升级任务失败";
+    }
   } finally {
     creating.value = false;
   }
 };
 
-const confirmStartUpgrade = () => {
-  if (
-    !canManage.value ||
-    !status.value?.capabilities.apply ||
-    creating.value ||
-    taskAction.value ||
-    pendingUpgrade.value ||
-    !update.value?.hasUpdate ||
-    status.value.activeTask ||
-    statusError.value ||
-    migrationBlocked.value
-  )
-    return;
-  const target = update.value;
-  Modal.confirm({
-    title: "确认开始服务升级？",
-    modalClass: "uvp-system-dialog",
-    content: `将升级至 ${target.manifest.version}（${target.manifest.build_id}）。准备完成后自动开始应用，SIP 注册、点播、回放及录像可能短暂中断。应用前会再次检查数据库迁移和备份；程序回切不能撤销不兼容的数据迁移。`,
-    okText: "开始升级",
-    cancelText: "暂不升级",
-    onOk: () => submitTask(target)
-  });
-};
-
 const canCancel = (phase: string) => ["fetching", "verifying", "preparing", "awaiting_confirmation"].includes(phase);
-const canRollback = (task: { phase: string; failure_phase?: string; committed: boolean }) =>
+const canRollback = (task: { task_id: string; phase: string; failure_phase?: string; committed: boolean }) =>
   !task.committed &&
-  ["failed", "recovery_required"].includes(task.phase) &&
+  task.phase === "recovery_required" &&
+  task.task_id === status.value?.activeTask?.task_id &&
+  task.task_id === status.value?.rollbackTaskId &&
   ["stopping", "backing_up", "migrating", "activating", "validating"].includes(task.failure_phase || "");
-const taskByID = (id: string) => status.value?.tasks.find(task => task.task_id === id);
+const taskByID = (id: string) =>
+  status.value?.tasks.find(task => task.task_id === id) ??
+  (status.value?.activeTask?.task_id === id ? status.value.activeTask : undefined);
 const cancel = async (id: string) => {
   if (!canManage.value || taskAction.value || statusError.value || !canCancel(taskByID(id)?.phase || "")) return;
   taskAction.value = id;
   errorMessage.value = "";
   try {
-    if (pendingUpgrade.value?.taskID === id) clearPendingUpgrade();
     await cancelServiceUpgradeTask(id);
     Message.success("升级任务已取消");
     await loadStatus();
@@ -1460,7 +1556,6 @@ const apply = async (id: string) => {
   )
     return;
   taskAction.value = id;
-  if (pendingUpgrade.value?.taskID === id) clearPendingUpgrade();
   errorMessage.value = "";
   try {
     // Persist before the RPC: the old backend may stop before its response
@@ -1471,37 +1566,13 @@ const apply = async (id: string) => {
     Message.success("已提交给本机升级助手，服务将进入维护流程");
     await loadStatus();
   } catch (error: any) {
-    errorMessage.value = error?.message || "提交应用失败";
+    errorMessage.value = isUncertainRequest(error)
+      ? "尚未收到应用结果，服务可能正在切换。请刷新状态确认，请勿重复提交。"
+      : error?.response?.data?.message || error?.message || "提交应用失败";
+    if (isUncertainRequest(error)) await loadStatus();
   } finally {
     taskAction.value = "";
   }
-};
-
-const continueConfirmedUpgrade = async () => {
-  const pending = pendingUpgrade.value;
-  if (!pending || statusError.value || taskAction.value) return;
-  const task = taskByID(pending.taskID);
-  if (!task) return;
-  if (!canManage.value || !status.value?.capabilities.apply || !canCancel(task.phase)) {
-    clearPendingUpgrade();
-    return;
-  }
-  if (
-    task.target_digest !== pending.digest ||
-    (pending.buildID && (task.build_id || task.phase === "awaiting_confirmation") && task.build_id !== pending.buildID)
-  ) {
-    clearPendingUpgrade();
-    errorMessage.value = "升级目标与已确认的升级包不一致，请重新确认。";
-    return;
-  }
-  if (task.phase !== "awaiting_confirmation") return;
-  if (migrationBlocked.value) {
-    clearPendingUpgrade();
-    return;
-  }
-  // Consume before submission: a lost response must not trigger repeated POSTs.
-  clearPendingUpgrade();
-  await apply(task.task_id);
 };
 
 const confirmApply = (id: string) => {
@@ -1515,15 +1586,33 @@ const confirmApply = (id: string) => {
     target?.phase !== "awaiting_confirmation"
   )
     return;
+  const openedAt = Date.now();
+  const digest = target.target_digest;
+  const build = target.build_id;
   const version = target?.version || "已验证目标版本";
+  const backupPlan = backupPlanText(backupFor(target));
   const buildID = target?.build_id || "由助手按任务清单复核";
   Modal.confirm({
     title: "确认应用服务升级？",
     modalClass: "uvp-system-dialog",
-    content: `将应用 ${version}（${buildID}）。执行期间 SIP 注册、点播、回放及录像可能短暂中断。应用前会再次检查数据库迁移和备份；程序回切不能撤销不兼容的数据迁移，条件不满足时任务会保持维护状态并要求人工恢复。`,
+    content: `将应用 ${version}（${buildID}）。${backupPlan}执行期间 SIP 注册、点播、回放及录像可能短暂中断。请确认已有可恢复的独立备份。回切程序不能撤销不兼容的数据迁移。`,
     okText: "确认应用",
     cancelText: "暂不升级",
-    onOk: () => apply(id)
+    onOk: () => {
+      const current = taskByID(id);
+      if (
+        disposed ||
+        !current ||
+        current.target_digest !== digest ||
+        current.build_id !== build ||
+        Date.now() - openedAt > 5 * 60 * 1000 ||
+        Date.now() < openedAt
+      ) {
+        errorMessage.value = "确认已过期或升级目标已变化，请刷新状态后重新确认。";
+        return;
+      }
+      return apply(id);
+    }
   });
 };
 
@@ -1578,11 +1667,12 @@ onMounted(async () => {
   void refreshProgress();
   progressRefreshTimer = setInterval(refreshProgress, 1000);
   await loadStatus();
-  if (disposed) return;
+  if (disposed || dockerDeployment.value) return;
   refreshTimer = setInterval(loadStatus, 5000);
   await restoreImportJob();
   importRefreshTimer = setInterval(() => {
-    if (importJob.value && !importJobFinished.value) void refreshImportJob();
+    if (importJob.value && !importJobFinished.value && !importPaused.value && Date.now() >= nextImportRetry)
+      void refreshImportJob();
   }, 2500);
   // 状态还没读完就被切走：不再查、也不挂监听（信号过期后自己作废）。
   if (disposed) return;
@@ -1592,13 +1682,16 @@ onMounted(async () => {
   if (disposed) return;
   stopAutoCheckWatch = onUpgradeAutoCheck(runAutoCheck);
 });
-onUnmounted(() => {
-  disposed = true;
+const stopPolling = () => {
   stopAutoCheckWatch?.();
   importGeneration += 1;
   if (refreshTimer) clearInterval(refreshTimer);
   if (progressRefreshTimer) clearInterval(progressRefreshTimer);
   if (importRefreshTimer) clearInterval(importRefreshTimer);
+};
+onUnmounted(() => {
+  disposed = true;
+  stopPolling();
 });
 </script>
 
@@ -1611,6 +1704,33 @@ onUnmounted(() => {
   min-width: 0;
   max-width: none;
   margin: 0;
+}
+.docker-guide {
+  margin-top: 24px;
+  line-height: 1.8;
+  color: var(--color-text-2);
+  h3 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    color: var(--color-text-1);
+  }
+  ol {
+    padding-left: 22px;
+    margin: 0;
+    list-style: decimal;
+  }
+  li + li {
+    margin-top: 10px;
+  }
+  pre {
+    max-width: 680px;
+    padding: 10px 14px;
+    margin: 8px 0 14px;
+    overflow-x: auto;
+    color: var(--color-text-1);
+    background: var(--color-fill-2);
+    border-radius: 6px;
+  }
 }
 .upgrade-progress-panel {
   margin-bottom: 16px;

@@ -386,7 +386,8 @@ func validConfigOperationID(value string) bool {
 		return false
 	}
 	for _, char := range value {
-		if !((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || strings.ContainsRune("-_.", char)) {
+		allowed := (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || strings.ContainsRune("-_.", char)
+		if !allowed {
 			return false
 		}
 	}

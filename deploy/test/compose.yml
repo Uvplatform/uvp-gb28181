@@ -37,6 +37,7 @@ services:
         target: /var/lib/uvp/process-authority
         bind:
           create_host_path: false
+      - /run/uvp:/run/uvp
       - ${UVP_UPDATER_SOCKET_DIR:-/run/uvp-updater}:/run/uvp-updater
       - type: bind
         source: ${UVP_ROOT:-/opt/uvp-gb28181}/data/updater-state

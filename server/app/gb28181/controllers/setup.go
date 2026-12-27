@@ -170,7 +170,7 @@ func (sc *SetupController) SaveConfig(c *gin.Context) {
 		app.Log(c.Request.Context()).Warn("SIP 保存后运行态为失败（热启动未返回错误）",
 			zap.String("event", "setup.sip_reload_runtime_failed"),
 			zap.String("server_id", view.ServerID),
-			zap.String("error", reloadErrText))
+			zap.String("state", string(runtimeSnapshot.State)))
 	}
 	response := gin.H{
 		"config":      view,

@@ -5,6 +5,7 @@ package upgrade
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
@@ -33,7 +34,16 @@ func (r BusinessCommandRunner) command(ctx context.Context, dir, name string, ar
 		}
 		cmd.Dir = dir
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: r.uid, Gid: r.gid, NoSetGroups: true}}
+	// A privileged updater must clear its supplementary groups before
+	// switching identities. An unprivileged updater cannot call setgroups,
+	// even for an empty list, and may only run as its own account.
+	unprivileged := os.Geteuid() != 0
+	if unprivileged && (r.uid != uint32(os.Geteuid()) || r.gid != uint32(os.Getegid())) {
+		return nil, errors.New("unprivileged updater cannot change the business identity")
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
+		Uid: r.uid, Gid: r.gid, NoSetGroups: unprivileged,
+	}}
 	return cmd, nil
 }
 

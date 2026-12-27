@@ -32,7 +32,7 @@ func TestNginxRelayRevocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			b := make([]byte, 1024)
 			if _, err = io.ReadFull(resp.Body, b); err != nil {
 				t.Fatal(err)
@@ -113,7 +113,7 @@ func freePort(t *testing.T) int {
 		t.Fatal(err)
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
+	_ = listener.Close()
 	return port
 }
 
@@ -123,7 +123,7 @@ func waitPort(t *testing.T, port int) {
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
 		if err == nil {
-			conn.Close()
+			_ = conn.Close()
 			return
 		}
 		time.Sleep(25 * time.Millisecond)

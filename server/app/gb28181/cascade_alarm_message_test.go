@@ -27,7 +27,7 @@ func TestCascadeAlarmMessageWithoutSubscription(t *testing.T) {
 			_, platform, store := cascadeAlarmFixture(t, version)
 			transport := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200}
 			manager := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-			defer manager.Shutdown(context.Background())
+			defer func() { _ = manager.Shutdown(context.Background()) }()
 			require.NoError(t, manager.BroadcastAlarm(context.Background(), "source-only-device", "source-call", "4 MESSAGE", []byte(cascadeAlarmMessageBody)))
 			require.Len(t, transport.requests, 1, "a published alarm must reach an upstream without a subscription")
 			request := <-transport.requests
@@ -64,7 +64,7 @@ func TestCascadeAlarmDeliveryResumesAfterRuntimeRecreation(t *testing.T) {
 	require.NoError(t, db.Create(&item).Error)
 	transport := &subscriptionTransport{requests: make(chan *sip.Request, 2), status: 200}
 	manager := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-	defer manager.Shutdown(context.Background())
+	defer func() { _ = manager.Shutdown(context.Background()) }()
 	select {
 	case request := <-transport.requests:
 		require.Equal(t, sip.MESSAGE, request.Method)
@@ -107,7 +107,7 @@ func TestCascadeAlarmMessagePrefersMatchingSubscriptionEvenOnFailure(t *testing.
 			_, p, store := cascadeAlarmFixture(t, "2022")
 			tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: status}
 			m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			addCascadeAlarmTestSession(t, m, p)
 			err := m.BroadcastAlarm(context.Background(), "source-only-device", "source-call", "4 MESSAGE", []byte(cascadeAlarmMessageBody))
 			if status == 200 {
@@ -132,7 +132,7 @@ func TestCascadeAlarmMessageIgnoresNonmatchingSubscriptions(t *testing.T) {
 			db, p, store := cascadeAlarmFixture(t, "2022")
 			tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200}
 			m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			s := addCascadeAlarmTestSession(t, m, p)
 			switch scenario {
 			case "expired":
@@ -171,7 +171,7 @@ func TestCascadeAlarmSourceRejectsRevokedOrMismatchedResource(t *testing.T) {
 			db, p, store := cascadeAlarmFixture(t, "2022")
 			require.NoError(t, db.Exec(statement).Error)
 			m := newCascadeEventSubscriptions(store, nil, time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			for _, kind := range []cascadeEventSubscriptionKind{cascadeEventAlarm, cascadeEventPTZ} {
 				_, _, allowed, err := m.resolveSource(context.Background(), p, kind, "source-only-device", "source-only-channel")
 				require.NoError(t, err)
@@ -185,7 +185,7 @@ func TestCascadeAlarmMessageReportsSIPFailure(t *testing.T) {
 	_, _, store := cascadeAlarmFixture(t, "2022")
 	tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 500}
 	m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	err := m.BroadcastAlarm(context.Background(), "source-only-device", "source-call", "4 MESSAGE", []byte(cascadeAlarmMessageBody))
 	require.ErrorContains(t, err, "500")
 	require.Len(t, tr.requests, 1)
@@ -214,7 +214,7 @@ func TestCascadeAlarmMessageDeliveryScope(t *testing.T) {
 			}
 			tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200}
 			m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			body := []byte(fmt.Sprintf(`<Notify><CmdType>Alarm</CmdType><SN>7</SN><DeviceID>%s</DeviceID><AlarmPriority>1</AlarmPriority><AlarmMethod>2</AlarmMethod></Notify>`, scenario.target))
 			require.NoError(t, m.BroadcastAlarm(context.Background(), scenario.source, "source-call", "4 MESSAGE", body))
 			require.Len(t, tr.requests, scenario.sends)
@@ -253,7 +253,7 @@ func TestCascadeAlarmMessageUpstreamsAreIndependent(t *testing.T) {
 				return nil
 			}
 			m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			require.ErrorContains(t, m.BroadcastAlarm(context.Background(), "source-only-device", "source-call", "4 MESSAGE", []byte(cascadeAlarmMessageBody)), "first upstream is unavailable")
 			first := <-tr.requests
 			firstAlarm, err := manscdp.ParseAlarmNotify(first.Body())
@@ -281,7 +281,7 @@ func TestCascadeAlarmMessageRevalidatesBeforeEveryNotify(t *testing.T) {
 		return db.Exec("UPDATE gb_channel SET deleted_at=CURRENT_TIMESTAMP WHERE id=20").Error
 	}
 	m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	first := addCascadeAlarmTestSession(t, m, p)
 	first.key = "first"
 	m.sessions[first.key] = first
@@ -301,7 +301,7 @@ func TestCascadeAlarmMessageTransportBudget(t *testing.T) {
 			require.NoError(t, db.Model(&p).Update("transport", transport).Error)
 			tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200}
 			m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			description := strings.Repeat("告警详情", 1200)
 			body := []byte(strings.Replace(cascadeAlarmMessageBody, "门禁告警", description, 1))
 			err := m.BroadcastAlarm(context.Background(), "source-only-device", "source-call", "4 MESSAGE", body)
@@ -323,7 +323,7 @@ func TestCascadeAlarmMessageCancellation(t *testing.T) {
 	_, _, store := cascadeAlarmFixture(t, "2022")
 	tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200}
 	m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.ErrorIs(t, m.BroadcastAlarm(ctx, "source-only-device", "source-call", "4 MESSAGE", []byte(cascadeAlarmMessageBody)), context.Canceled)
@@ -358,7 +358,7 @@ func TestCascadeAlarmMessageFromDeviceProcessor(t *testing.T) {
 			db, p, store := cascadeAlarmFixture(t, "2022")
 			tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200}
 			m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			if subscribed {
 				addCascadeAlarmTestSession(t, m, p)
 			}
@@ -408,7 +408,7 @@ func TestCascadeAlarmNotifyIsPersistedAndRetransmitKeepsOriginalRoute(t *testing
 	db, p, store := cascadeAlarmFixture(t, "2022")
 	tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 500}
 	m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	s := addCascadeAlarmTestSession(t, m, p)
 	require.ErrorContains(t, m.BroadcastAlarm(t.Context(), "source-only-device", "source-call", "4 MESSAGE", []byte(cascadeAlarmMessageBody)), "500")
 	var rows []model.GbCascadeAlarmDelivery
@@ -438,7 +438,7 @@ func TestCascadeAlarmQueuedMessageRejectsChangedBinding(t *testing.T) {
 			db, _, store := cascadeAlarmFixture(t, "2022")
 			tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 500}
 			m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			require.Error(t, m.BroadcastAlarm(t.Context(), "source-only-device", "source-call", "4 MESSAGE", []byte(cascadeAlarmMessageBody)))
 			var row model.GbCascadeAlarmDelivery
 			require.NoError(t, db.First(&row).Error)
@@ -463,7 +463,7 @@ func TestCascadeAlarmNotifyRetriesOnlyUnfinishedDialogs(t *testing.T) {
 		return nil
 	}
 	m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	first := addCascadeAlarmTestSession(t, m, p)
 	m.mu.Lock()
 	delete(m.sessions, first.key)
@@ -509,7 +509,7 @@ func TestCascadeAlarmNotifyCannotResumeAnUnrestoredDialog(t *testing.T) {
 	require.NoError(t, db.First(&row).Error)
 	require.NoError(t, db.Model(&row).Update("next_attempt_at", time.Now().Add(-time.Second)).Error)
 	next := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer next.Shutdown(context.Background())
+	defer func() { _ = next.Shutdown(context.Background()) }()
 	require.ErrorIs(t, next.dispatchAlarmDelivery(t.Context(), row.DeliveryKey), errCascadeAlarmBindingRevoked)
 	require.Len(t, tr.requests, 1, "an old NOTIFY cannot become MESSAGE after restart")
 	require.NoError(t, db.First(&row, row.ID).Error)
@@ -520,7 +520,7 @@ func TestCascadeAlarmEnqueueWaitsForPersistenceNotUpstreamResponse(t *testing.T)
 	db, _, store := cascadeAlarmFixture(t, "2022")
 	tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 500}
 	m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.NoError(t, m.EnqueueAlarm(t.Context(), "source-only-device", "call", "1 MESSAGE", []byte(cascadeAlarmMessageBody)))
 	require.Empty(t, tr.requests, "device acceptance cannot depend on upstream response latency")
 	var row model.GbCascadeAlarmDelivery
@@ -550,7 +550,7 @@ func TestCascadeAlarmShutdownCancelsPendingStoreQuery(t *testing.T) {
 		}
 		select {
 		case <-query.Statement.Context.Done():
-			query.AddError(query.Statement.Context.Err())
+			_ = query.AddError(query.Statement.Context.Err())
 		case <-release:
 		}
 	}))
@@ -575,7 +575,7 @@ func TestCascadeAlarmRetransmissionDoesNotMoveMessageToNewSubscription(t *testin
 	db, p, store := cascadeAlarmFixture(t, "2022")
 	tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200}
 	m := newCascadeEventSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.NoError(t, m.EnqueueAlarm(t.Context(), "source-only-device", "call", "1 MESSAGE", []byte(cascadeAlarmMessageBody)))
 	addCascadeAlarmTestSession(t, m, p)
 	require.NoError(t, m.EnqueueAlarm(t.Context(), "source-only-device", "call", "1 MESSAGE", []byte(cascadeAlarmMessageBody)))

@@ -16,7 +16,7 @@ func TestEveryOpenAPIOperationReferencesRealSeededSysAPIMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	type api struct {
 		Path   string `json:"path"`
 		Method string `json:"method"`

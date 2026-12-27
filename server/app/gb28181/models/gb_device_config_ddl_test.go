@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -45,7 +45,7 @@ func TestDeviceConfigDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 		{"sqlserver", "2026-09-19-device-config-family-sqlserver.sql", "2026-09-19-device-config-family-sqlserver-down.sql", "col_length"},
 	} {
 		t.Run(migration.name, func(t *testing.T) {
-			upBody, err := os.ReadFile(filepath.Join(migrations, migration.up))
+			upBody, err := testsql.ReadFile(filepath.Join(migrations, migration.up))
 			require.NoErrorf(t, err, "迁移文件缺失: %s", migration.up)
 			upLower := strings.ToLower(string(upBody))
 
@@ -77,7 +77,7 @@ func TestDeviceConfigDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 				require.Contains(t, upLower, token, "%s 权限段落缺少 %s", migration.up, token)
 			}
 
-			downBody, err := os.ReadFile(filepath.Join(migrations, migration.down))
+			downBody, err := testsql.ReadFile(filepath.Join(migrations, migration.down))
 			require.NoErrorf(t, err, "迁移文件缺失: %s", migration.down)
 			downLower := strings.ToLower(string(downBody))
 			require.Contains(t, downLower, "deleted_at", "%s 必须用软删除语义回收 API", migration.down)
@@ -100,7 +100,7 @@ func TestDeviceConfigPresentInEverySnapshot(t *testing.T) {
 	root := dualVersionDDLRoot(t)
 	for _, file := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(file, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, "resource", "database", file))
+			body, err := testsql.ReadFile(filepath.Join(root, "resource", "database", file))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 

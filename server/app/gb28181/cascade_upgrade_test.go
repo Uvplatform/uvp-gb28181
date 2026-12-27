@@ -185,7 +185,7 @@ func TestCascadeUpgradeFailedDeliveryRecoversAndRuntimeStops(t *testing.T) {
 	require.False(t, row.CascadeBusinessDelivered)
 	transport.status = 200
 	runtime := newCascadeUpgradeRuntime(store, clients, service)
-	defer runtime.Shutdown(context.Background())
+	defer func() { _ = runtime.Shutdown(context.Background()) }()
 	message := awaitCascadeStatusResponse(t, transport.requests)
 	require.Equal(t, platform.UpstreamServerID, message.To().Address.User)
 	require.Eventually(t, func() bool {
@@ -224,7 +224,7 @@ func TestCascadeUpgradeAcknowledgesOnlyDurableRequestBeforeDeviceSend(t *testing
 			if persistFails {
 				require.NoError(t, db.Callback().Create().Before("gorm:create").Register("fail_upgrade_persistence", func(q *gorm.DB) {
 					if q.Statement.Table == "gb_device_firmware_upgrade" {
-						q.AddError(errors.New("fixture write failure"))
+						_ = q.AddError(errors.New("fixture write failure"))
 					}
 				}))
 			} else {

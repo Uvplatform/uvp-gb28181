@@ -40,11 +40,12 @@ func TestCascadeConfigReadLifecycle(t *testing.T) {
 			require.Eventually(t, func() bool {
 				return db.Where("idempotency_key=?", "cascade-config").Take(&operation).Error == nil
 			}, time.Second, 5*time.Millisecond)
-			if scenario == "cancelled" {
+			switch scenario {
+			case "cancelled":
 				cancel()
-			} else if scenario == "retired" {
+			case "retired":
 				service.Retire()
-			} else {
+			default:
 				result := "OK"
 				if scenario == "explicit error" {
 					result = "ERROR"

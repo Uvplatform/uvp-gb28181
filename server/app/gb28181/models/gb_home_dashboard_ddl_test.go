@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +16,7 @@ func TestHomeDashboardMigrationContracts(t *testing.T) {
 		"2026-09-02-home-dashboard-postgresql.sql",
 		"2026-09-02-home-dashboard-sqlserver.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err, name)
 		text := strings.ToLower(string(body))
 		for _, token := range []string{
@@ -37,7 +37,7 @@ func TestHomeDashboardDownMigrationsProtectFacts(t *testing.T) {
 		"2026-09-02-home-dashboard-postgresql-down.sql",
 		"2026-09-02-home-dashboard-sqlserver-down.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err, name)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "gb_dashboard_layout", name)

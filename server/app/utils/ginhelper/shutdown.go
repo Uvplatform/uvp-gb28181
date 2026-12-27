@@ -24,7 +24,7 @@ func Shutdown(ctx context.Context, root *zap.Logger, steps ...ShutdownStep) erro
 	for _, step := range steps {
 		if err := step.Stop(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.Component, err))
-			root.Named("lifecycle").Warn("Component shutdown incomplete", zap.String("event", "lifecycle.shutdown_incomplete"), zap.String("shutdown_component", step.Component), zap.Bool("shutdown_timeout", errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)), logging.Error(err))
+			root.Named("lifecycle").Warn("Component shutdown incomplete", zap.String("event", "lifecycle.shutdown_incomplete"), zap.String("shutdown_component", step.Component), zap.Bool("shutdown_timeout", errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)), logging.ErrorMetadata(err))
 			var unfinished interface{ UnfinishedComponents() []string }
 			if errors.As(err, &unfinished) {
 				for _, component := range unfinished.UnfinishedComponents() {
@@ -43,7 +43,7 @@ func Shutdown(ctx context.Context, root *zap.Logger, steps ...ShutdownStep) erro
 func serveUntilCanceled(ctx context.Context, server *http.Server, root *zap.Logger, stop func(context.Context) error) error {
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
-		root.Named("http").Error("HTTP listen failed", zap.String("event", "http.listen_failed"), logging.Error(err))
+		root.Named("http").Error("HTTP listen failed", zap.String("event", "http.listen_failed"), logging.ErrorMetadata(err))
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return errors.Join(err, stop(shutdownCtx))

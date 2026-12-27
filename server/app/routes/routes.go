@@ -139,6 +139,7 @@ func InitRoutes(engine *gin.Engine) *openapiauth.Gateway {
 		protected.Use(middleware.CasbinMiddleware())
 		openapiroutes.RegisterAdminRoutes(protected, openAPIAdmin)
 		{
+			protected.GET("/system/resources", serviceUpgradeControllers.Resources)
 			httpsManagement := protected.Group("/system/https")
 			httpsManagement.GET("/status", httpsManagementControllers.Status)
 			httpsManagement.POST("/check-port", httpsManagementControllers.CheckPort)
@@ -149,10 +150,11 @@ func InitRoutes(engine *gin.Engine) *openapiauth.Gateway {
 			{
 				serviceUpgrade.GET("/status", serviceUpgradeControllers.Status)
 				serviceUpgrade.GET("/notice", serviceUpgradeControllers.Notice)
+				serviceUpgrade.GET("/migration-plan", serviceUpgradeControllers.MigrationPlan)
+				serviceUpgrade.Use(serviceUpgradeControllers.RequireUpgradeAssistant)
 				serviceUpgrade.POST("/notice/ignore", serviceUpgradeControllers.IgnoreNotice)
 				serviceUpgrade.DELETE("/notice/ignore", serviceUpgradeControllers.ClearIgnoredNotice)
 				serviceUpgrade.POST("/notice/auto-check", serviceUpgradeControllers.SetAutoCheck)
-				serviceUpgrade.GET("/migration-plan", serviceUpgradeControllers.MigrationPlan)
 				serviceUpgrade.POST("/check", serviceUpgradeControllers.Check)
 				serviceUpgrade.POST("/import", serviceUpgradeControllers.Import)
 				serviceUpgrade.GET("/import/:upload_id", serviceUpgradeControllers.GetImport)

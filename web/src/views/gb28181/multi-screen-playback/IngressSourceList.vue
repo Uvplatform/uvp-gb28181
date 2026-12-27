@@ -382,6 +382,7 @@ defineExpose({ refresh, toggleFilters, playableStreams });
     <div class="ingress-source-pagination" :aria-label="`共 ${filteredTotal} 路流`">
       <span class="ingress-source-total">共 {{ filteredTotal }} 路</span>
       <a-pagination
+        class="uvp-pagination-bar"
         simple
         size="mini"
         :current="page"

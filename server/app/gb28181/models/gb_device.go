@@ -322,7 +322,7 @@ func touchKeepalive(c context.Context, deviceID string, onlineOnHeartbeat bool, 
 				return nil
 			}
 			update = update.Where("ip = ? AND port = ? AND transport = ? AND status = ?", d.IP, d.Port, d.Transport, d.Status)
-			if tx.Dialector.Name() == "sqlite" {
+			if tx.Name() == "sqlite" {
 				// Preserve the exact stored representation, including trailing zeros.
 				// SQLite's time conversion loses sub-millisecond precision.
 				var snapshot struct{ RegisterTime, RegisterExpireAt, KeepaliveTime *string }
@@ -435,7 +435,7 @@ func staleOnlineQuery(db *gorm.DB, timeoutCount, graceSeconds int) *gorm.DB {
 		Where("status = ?", DeviceStatusOnline).
 		Where("keepalive_time IS NOT NULL")
 
-	if db.Dialector.Name() == "sqlite" {
+	if db.Name() == "sqlite" {
 		// julianday normalizes offsets and accepts the driver's fractional seconds.
 		db = db.Where(
 			"julianday(keepalive_time) < julianday('now') - ((CASE WHEN keepalive_interval > 0 THEN keepalive_interval ELSE 60 END) * ? + ?) / 86400.0",

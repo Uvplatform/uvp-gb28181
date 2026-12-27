@@ -125,6 +125,9 @@ func TestWorkflowFailureRollsBackAndMarksRecoveryWhenRollbackFails(t *testing.T)
 	if updated.Phase != PhaseRecoveryRequired {
 		t.Fatalf("phase = %s", updated.Phase)
 	}
+	if updated.FailurePhase != PhaseActivating || !strings.Contains(updated.Error, "activating:") {
+		t.Fatalf("wrong failed step: %s %s", updated.FailurePhase, updated.Error)
+	}
 	if !strings.Contains(updated.Error, "rollback unavailable") {
 		t.Fatalf("error = %q", updated.Error)
 	}

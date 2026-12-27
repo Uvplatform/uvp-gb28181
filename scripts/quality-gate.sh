@@ -22,13 +22,12 @@ usage() {
 用法: scripts/quality-gate.sh [选项]
 
   快速档（默认）  gofmt / go vet / 全量 golangci-lint / ESLint / Vitest / Prettier / Stylelint
-  完整档(--full)  以上全部 + vue-tsc 类型检查 + 全量 go test
+  完整档(--full)  以上全部 + 数据库基线校验 + vue-tsc 类型检查 + 全量 Go 与发布脚本测试
   --all-lint      兼容旧参数；当前默认已是全量扫描
 
 说明:
   · Go lint、前端格式与样式检查均扫描全量源文件。
-  · 全量 go test 约 20 分钟，需要可达的开发库与 Redis，且必须 -p 1 串行
-    （并发跑会互相踩真实外部依赖）。
+  · 全量 Go 测试串行执行。需要外部服务的集成用例由各自的测试环境变量启用。
   · 本机 go / gofmt 不在 PATH，脚本会自动回退到 /opt/homebrew/Cellar/go/*/bin。
 EOF
 }
@@ -75,7 +74,7 @@ do
     PY_BIN="$cand"; break
   fi
 done
-if [ -z "$PY_BIN" ] || [ ! -x "$PY_BIN" ]; then
+if [ -z "$PY_BIN" ] || ! "$PY_BIN" -c 'import yaml' >/dev/null 2>&1; then
   echo "✗ 找不到带 PyYAML 的 Python（schema 捕获/基线生成/权限对账都要它）" >&2
   exit 2
 fi
@@ -107,16 +106,12 @@ run_check() {
   fi
 }
 
-# skip_check <显示名> <原因>
-skip_check() {
-  printf '\n──── %s ────\n跳过: %s\n' "$1" "$2"
-  NAMES+=("$1"); MARKS+=("–"); SECS+=("0")
-}
-
 # ---------- 后端检查 ----------
 # gofmt 用自定义片段：要排除 third_party（sipgo fork），且要能给出文件清单。
 run_check "gofmt（Go 格式）" "$ROOT/server" '
-  bad="$("$GOFMT_BIN" -l . 2>/dev/null | grep -v "^third_party/" || true)"
+  set -o pipefail
+  bad="$(find . -type d -name third_party -prune -o -type f -name "*.go" -print0 |
+    xargs -0 "$GOFMT_BIN" -l)" || exit 1
   if [ -n "$bad" ]; then
     printf "%s\n" "$bad" | head -20
     echo "共 $(printf "%s\n" "$bad" | wc -l | tr -d " ") 个文件不合规，可用 gofmt -w 修复"
@@ -143,10 +138,12 @@ run_check "OpenAPI 契约（规范 / 签名夹具 / Java 示例）" "$ROOT" \
 # 路由 ↔ sys_api 对账：新增路由忘了登记权限 ⇒ 用户一点就 403，
 # 而 casbin 只匹配 URL 路径、完全不查 sys_api，所以这类缺口对所有基于
 # sys_api 正查的检查都是隐形的（2026-10-08 已因此漏过两批）。
-# 判据用仓库种子，离线可跑；活库版本用 scripts/permission/dump_sys_api.py 导出后
+# 判据用仓库基线和启动时补齐权限的 SQLite 迁移，离线可跑；活库用 dump_sys_api.py 导出后
 # 再传给 reconcile_routes.py --perm。
-run_check "路由权限登记（routes ↔ sys_api）" "$ROOT" \
-  "$PY_BIN scripts/permission/reconcile_routes.py --perm server/resource/database/baseline/seeds/sys_api.jsonl"
+run_check "路由权限登记（routes ↔ sys_api）" "$ROOT" '
+  "$PY_BIN" scripts/permission/reconcile_routes.py \
+    --sqlite-baseline server/resource/database/sqlitebaseline/baseline.sql \
+    --migration server/resource/database/gb28181/migrations/2026-12-27-storage-center-sqlite.sql'
 
 if [ -n "$GOLANGCI_BIN" ] && [ -x "$GOLANGCI_BIN" ]; then
   # golangci-lint 内部要调 go，而 go 不在 PATH，所以给它补上。
@@ -157,8 +154,8 @@ if [ -n "$GOLANGCI_BIN" ] && [ -x "$GOLANGCI_BIN" ]; then
   run_check "golangci-lint（全量）" "$ROOT/server" \
     'PATH="$GO_PATH_PREFIX:$PATH" "$GOLANGCI_BIN" run --timeout 10m'
 else
-  skip_check "golangci-lint（静态检查）" \
-    "未安装。安装: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"
+  run_check "golangci-lint（静态检查）" "$ROOT" \
+    'echo "未安装 golangci-lint，请安装 CI 使用的 v2.12.0" >&2; exit 2'
 fi
 
 # ---------- 前端检查 ----------
@@ -169,8 +166,7 @@ if [ -x "$WEB_BIN/eslint" ]; then
   run_check "Prettier（前端全量）" "$ROOT/web" './node_modules/.bin/prettier --check "src/**/*.{js,ts,json,tsx,css,less,scss,vue,html,md}"'
   run_check "Stylelint（前端全量）" "$ROOT/web" './node_modules/.bin/stylelint "src/**/*.{vue,scss,css}"'
 else
-  skip_check "ESLint（前端）" "web/node_modules 未安装（先在 web/ 跑 pnpm install）"
-  skip_check "Vitest（前端单测）" "web/node_modules 未安装（先在 web/ 跑 pnpm install）"
+  run_check "前端依赖" "$ROOT/web" 'echo "请先在 web/ 运行 pnpm install --frozen-lockfile" >&2; exit 2'
 fi
 
 # ---------- 在线升级发布脚本 ----------
@@ -247,16 +243,14 @@ run_check "Windows 升级保留 HTTPS 证书" "$ROOT" \
 
 # ---------- 完整档额外检查 ----------
 if [ "$MODE" = "full" ]; then
-  if [ -x "$WEB_BIN/vue-tsc" ]; then
-    run_check "vue-tsc（前端类型检查）" "$ROOT/web" './node_modules/.bin/vue-tsc --noEmit'
-  else
-    skip_check "vue-tsc（前端类型检查）" "web/node_modules 未安装"
-  fi
-  # ⚠️ 必须 -p 1：并发跑会互相踩真实外部依赖（开发库 / Redis），结论不可信。
-  run_check "go test（全量，串行）" "$ROOT/server" '
-    pkgs="$("$GO_BIN" list ./... 2>/dev/null | grep -v "/third_party/" || true)"
-    [ -z "$pkgs" ] && { echo "没列出任何包"; exit 1; }
-    "$GO_BIN" test -p 1 -count=1 $pkgs'
+  run_check "数据库基线和 SQLite 完整性" "$ROOT" '
+    "$PY_BIN" server/resource/database/baseline/generate_sql.py --check &&
+    "$PY_BIN" server/resource/database/sqlitebaseline/generate.py --check &&
+    "$PY_BIN" server/resource/database/sqlitebaseline/verify_baseline.py'
+  run_check "vue-tsc（前端类型检查）" "$ROOT/web" './node_modules/.bin/vue-tsc --noEmit'
+  run_check "发布脚本（全量）" "$ROOT" \
+    'node --test --test-concurrency=4 scripts/*.test.mjs scripts/lib/*.test.mjs'
+  run_check "go test（全量，串行）" "$ROOT/server" '"$GO_BIN" test -p 1 -count=1 ./...'
 fi
 
 # ---------- 汇总 ----------

@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>不用真摄像机，5 分钟跑通国标 28181 全链路——免费开源的 GB/T 28181 平台，配手机 / 桌面模拟器。</b><br/>
-  Go + Vue 3 + ZLMediaKit · GB/T 28181-2016 / 2022 · MIT 开源，完全免费
+  Go（Golang） + Vue 3 + ZLMediaKit · GB/T 28181-2016 / GB/T 28181-2022 · MIT 开源，完全免费
 </p>
 
 <p align="center">
@@ -30,7 +30,16 @@
 
 ---
 
-**UVP-GB28181 是 MIT 开源的国标视频接入与管理平台**：Go 后端负责 SIP 信令与业务管理，ZLMediaKit 负责媒体处理，Vue 3 管理端负责操作与播放。支持 GB/T 28181-2016 与 -2022，提供设备注册、实时点播、录像回放、云台控制、语音对讲、平台级联与链路排障。当前版本 **v1.2.9**，版本号唯一来源为根目录 [`VERSION`](VERSION)。
+**UVP-GB28181 是 MIT 开源的国标视频接入与管理平台**：Go 后端负责 SIP 信令与业务管理，ZLMediaKit 负责媒体处理，Vue 3 管理端负责操作与播放。支持 GB/T 28181-2016 与 -2022，提供设备注册、实时点播、录像回放、云台控制、语音对讲、平台级联与链路排障。当前版本见根目录 [`VERSION`](VERSION)。
+
+## 产品信息
+
+| 项目 | 说明 |
+| --- | --- |
+| 许可证 | [MIT](LICENSE) |
+| 原生部署 | [Linux](deploy/standalone/README.md) 或 [Windows](deploy/standalone-windows/README.md) 绿色包 |
+| 容器部署 | Linux 宿主机上使用 [单容器](deploy/all-in-one/README.md) 或 Docker Compose，并采用 host 网络 |
+| 设备互通 | 按 GB/T 28181-2016 和 GB/T 28181-2022 接入。请结合设备型号、固件和协议版本验证信令、媒体及所需业务能力 |
 
 ## 在线体验
 
@@ -62,7 +71,18 @@
 
 ## 快速上手（3 步出画面）
 
-**第 1 步 — 起平台（Docker Compose，host 网络）**
+**第 1 步 — 在 Linux 上启动单容器版**
+
+```bash
+docker run -d --name uvp-gb28181 --network host --restart unless-stopped \
+  --stop-timeout 45 -v /opt/uvp:/data uvplatform/uvp-gb28181:latest
+```
+
+支持 AMD64 和 ARM64。首次启动自动建库，容器显示 `healthy` 后进入第 2 步。请使用独立数据目录，详见[单镜像部署与升级](deploy/all-in-one/README.md)。
+
+Docker 单镜像和 Compose 部署均采用手动升级。请在宿主机拉取指定版本的镜像，停服并备份数据后，使用原数据挂载重建容器。管理页面不支持在线升级或导入离线升级包。
+
+**也可以继续用四镜像 Docker Compose 部署**
 
 ```bash
 tar -xzf uvp-gb28181-docker-linux-amd64-<版本>.tar.gz
@@ -74,7 +94,7 @@ sudo ./install.sh                          # 离线：docker load 本地镜像
 
 > 容器必须用 `network_mode: host`。走 bridge 时平台会把容器内网地址（172.x）写进 SDP 发给摄像机，设备按它推流连不进来，表现为「信令全成功、就是没画面」。
 
-现场交付也可以用绿色安装包（无需预装数据库、Redis、nginx、ZLM、ffmpeg）：`tar -xzf uvp-gb28181-*.tar.gz && cd uvp-gb28181 && ./uvp-gb28181-ctl.sh start`，首次启动自动建库约 1 分钟。详见 [`deploy/standalone/README.md`](deploy/standalone/README.md)。
+绿色包**首次安装**请在空目录解压完整安装包，进入安装目录运行 `./uvp-gb28181-ctl.sh start` 或 Windows 的 `start.cmd`。首次启动会自动建库。**升级现有安装**请使用「系统管理 → 服务升级」在线检查或导入签名的 `.upgrade.tar`。支持 `upgrade help` 的版本也可通过控制脚本手动升级。请先备份，勿用完整包覆盖。详见 [Linux 操作步骤](deploy/standalone/README.md) 和 [Windows 操作步骤](deploy/standalone-windows/README.md)。
 
 **第 2 步 — 打开控制台，完成首次引导**
 

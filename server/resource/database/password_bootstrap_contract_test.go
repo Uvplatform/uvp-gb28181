@@ -17,7 +17,7 @@ import (
 func TestFreshInstallRequiresDefaultAdminPasswordChange(t *testing.T) {
 	seedFile, err := os.Open(filepath.Join("baseline", "seeds", "sys_users.jsonl"))
 	require.NoError(t, err)
-	defer seedFile.Close()
+	defer func() { _ = seedFile.Close() }()
 
 	var admin struct {
 		Username           string `json:"username"`

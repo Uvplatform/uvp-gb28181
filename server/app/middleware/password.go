@@ -15,7 +15,8 @@ import (
 // 密码复杂度正则。
 //
 // ⛔⛔ 前端同源实现在 web/src/utils/password-policy.ts，改这里必须同步改前端，
-//     否则会出现「前端显示合规、后端却放过了弱密码」（或反过来）。
+//
+//	否则会出现「前端显示合规、后端却放过了弱密码」（或反过来）。
 var (
 	lowerCharRegex   = regexp.MustCompile(`[a-z]`)
 	upperCharRegex   = regexp.MustCompile(`[A-Z]`)

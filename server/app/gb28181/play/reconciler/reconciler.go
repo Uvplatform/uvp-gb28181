@@ -241,7 +241,7 @@ func (r *Reconciler) runOnce(ctx context.Context) Stats {
 					zap.String("stream_id", ch.StreamID),
 					zap.String("device_id", ch.DeviceID),
 					zap.String("channel_id", ch.ChannelID),
-					zap.Error(stopErr))
+					logging.ErrorMetadata(stopErr))
 			} else {
 				stats.Cleaned++
 				// 收尾失败但媒体已停仍算清理成功：这里必须把残留的错误打出来，
@@ -252,7 +252,7 @@ func (r *Reconciler) runOnce(ctx context.Context) Stats {
 					zap.String("stream_id", ch.StreamID),
 					zap.String("device_id", ch.DeviceID),
 					zap.String("channel_id", ch.ChannelID),
-					zap.Error(stopErr))
+					logging.ErrorMetadata(stopErr))
 			}
 		case judgeProbeError:
 			stats.Failed++

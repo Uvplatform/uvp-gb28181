@@ -110,7 +110,7 @@ func TestImportArchiveExplainsInstallationPackageInsteadOfBundle(t *testing.T) {
 
 // 攻击性路径不能套用「你传错文件」的说法：那是另一类问题，排查方向不同。
 func TestImportArchiveDoesNotBlameUserForAttackPaths(t *testing.T) {
-	for _, name := range []string{"../evil", "/absolute"} {
+	for _, name := range []string{"../evil", "/absolute", `\absolute`} {
 		archive := buildTarEntries(t, []tarEntry{{name: "manifest.json", body: []byte("{}")}, {name: name, body: []byte("x")}})
 		_, err := ImportArchive(context.Background(), bytes.NewReader(archive), t.TempDir(), map[string]ed25519.PublicKey{"key": make(ed25519.PublicKey, ed25519.PublicKeySize)}, Target{Deployment: "standalone", OS: "linux", Arch: "amd64", UpdaterProtocol: 1})
 		if err == nil {

@@ -90,7 +90,7 @@ func (s *Service) ensureMergedArtifact(ctx context.Context, task *gbmodels.GbRec
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrMergeFailed, err)
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 
 	dest := s.mergedArtifactPath(task.TaskID)
 	staging := dest + mergedStagingSuffix

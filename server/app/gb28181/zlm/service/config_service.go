@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
+	"uvplatform.com/uvp-gb28181/app/utils/logging"
 )
 
 // portRangeConfigKey 多端口收流范围在 ZLM 配置里的键。
@@ -845,7 +846,7 @@ func (s *ConfigService) reconcileRTPPortRange(ctx context.Context, n *node.Node,
 		s.logger.Warn("GB28181 ZLM 收流范围对账失败",
 			zap.String("event", "zlm.node.rtp_range_reconcile_failed"),
 			zap.Int64("node_id", n.ID),
-			zap.String("reason", err.Error()))
+			logging.ErrorMetadata(err))
 	case changed:
 		s.logger.Info("GB28181 ZLM 收流范围已同步到节点登记值",
 			zap.String("event", "zlm.node.rtp_range_reconciled"),

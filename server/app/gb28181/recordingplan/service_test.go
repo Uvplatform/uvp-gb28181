@@ -148,6 +148,7 @@ func TestServiceStoresValidatesAndPreservesRetentionDays(t *testing.T) {
 		Name: "保留7天", Enabled: false, RetentionDays: intPtr(7),
 	})
 	require.NoError(t, err)
+	require.Equal(t, 7, updated.RetentionDays)
 	// 启停开关走 SetEnabled 时也必须保留已配置的保存天数。
 	disabled, err := service.SetEnabled(context.Background(), 1, 2, created.ID, false)
 	require.NoError(t, err)

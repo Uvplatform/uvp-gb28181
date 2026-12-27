@@ -23,10 +23,10 @@ func TestSQLiteCloseOnlyAfterSuccessfulDrain(t *testing.T) {
 	app.GormDbSqlite = db
 	raw, err := db.DB()
 	require.NoError(t, err)
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	lock, err := processauthority.AcquireLocalLock(authoritytest.StateDirectory(t))
 	require.NoError(t, err)
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	require.ErrorIs(t, finishRootShutdown(context.DeadlineExceeded, nil, lock), context.DeadlineExceeded)
 	require.NoError(t, lock.Check())
 	require.NoError(t, raw.Ping())

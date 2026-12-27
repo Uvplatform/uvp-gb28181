@@ -1,9 +1,9 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +19,7 @@ func TestCascadePermissionsSeedsCoverAllDatabaseVariantsAndFreshInstalls(t *test
 		filepath.Join(root, "sqlserver_converted.sql"),
 	}
 	for _, file := range files {
-		data, err := os.ReadFile(file)
+		data, err := testsql.ReadFile(file)
 		require.NoError(t, err, file)
 		text := string(data)
 		require.Contains(t, text, "gb28181:cascade:view", file)

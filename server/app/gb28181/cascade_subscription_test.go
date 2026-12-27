@@ -135,7 +135,7 @@ func TestCascadeCatalogSubscriptionRejectsInvalidRequests(t *testing.T) {
 			_, p, store := cascadeDeviceStatusFixture(t, "2022")
 			transport := &cascadeStatusTransport{requests: make(chan *sip.Request, 5)}
 			m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(transport, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			req := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 			scenario.change(req)
 			require.Equal(t, scenario.code, subscribeCatalog(t, m, req).StatusCode)
@@ -170,7 +170,7 @@ func TestCascadeCatalogSubscriptionRetriesBoundedlyAndCleansUp(t *testing.T) {
 			_, p, store := cascadeDeviceStatusFixture(t, "2022")
 			tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: status}
 			m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), 5*time.Millisecond)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, p.LocalDeviceID)).StatusCode)
 			require.Eventually(t, func() bool { return m.count() == 0 }, time.Second, time.Millisecond)
 			expected := 3
@@ -186,7 +186,7 @@ func TestCascadeCatalogSubscriptionRemovesSharedChannelWithoutOldMetadata(t *tes
 	db, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), 5*time.Millisecond)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	target := "34020000001320000012"
 	require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, target)).StatusCode)
 	awaitCascadeStatusResponse(t, tr.requests)
@@ -207,7 +207,7 @@ func TestCascadeCatalogSubscriptionRejectsOldOrChangedDialog(t *testing.T) {
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 	response := subscribeCatalog(t, m, req)
 	require.Equal(t, 200, response.StatusCode)
@@ -268,7 +268,7 @@ func TestCascadeCatalogSubscriptionProjectionChangeBetweenBatchesPreservesAcknow
 		return nil
 	}}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), 5*time.Millisecond)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, p.LocalDeviceID)).StatusCode)
 	first := awaitCascadeStatusResponse(t, tr.requests)
 	parsed, err := manscdp.ParseCatalogNotify(first.Body())
@@ -284,7 +284,7 @@ func TestCascadeCatalogSubscriptionExpiryTerminates(t *testing.T) {
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 	req.RemoveHeader("Expires")
 	req.AppendHeader(sip.NewHeader("Expires", "1"))
@@ -301,7 +301,7 @@ func TestCascadeCatalogSubscriptionStopsOnPlatformRevocation(t *testing.T) {
 			db, p, store := cascadeDeviceStatusFixture(t, "2022")
 			tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 			m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-			defer m.Shutdown(context.Background())
+			defer func() { _ = m.Shutdown(context.Background()) }()
 			require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, p.LocalDeviceID)).StatusCode)
 			awaitCascadeStatusResponse(t, tr.requests)
 			require.NoError(t, db.Exec("UPDATE gb_cascade_platform SET "+change+" WHERE id=?", p.ID).Error)
@@ -316,7 +316,7 @@ func TestCascadeCatalogSubscriptionRequiresEventID(t *testing.T) {
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 	req.RemoveHeader("Event")
 	req.AppendHeader(sip.NewHeader("Event", "Catalog"))
@@ -331,7 +331,7 @@ func TestCascadeCatalogSubscriptionEchoesEventIDForUpstreamRefresh(t *testing.T)
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Hour), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 	accepted := subscribeCatalog(t, m, req)
 	require.Equal(t, 200, accepted.StatusCode)
@@ -363,7 +363,7 @@ func TestCascadeCatalogSubscriptionMultipleUpstreamsKeepPublishedIDsSeparate(t *
 	require.NoError(t, db.Create(&model.GbCascadeChannelProjection{PlatformID: b.ID, DeviceProjectionID: device.ID, SourceChannelID: 20, PublishedChannelID: "44010000001320000012", Active: true}).Error)
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), 5*time.Millisecond)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	for _, p := range []model.GbCascadePlatform{a, b} {
 		r := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 		r.SetSource(net.JoinHostPort(p.Host, strconv.Itoa(p.Port)))
@@ -392,7 +392,7 @@ func TestCascadeCatalogSubscriptionBodylessRefreshAndDefaultExpiry(t *testing.T)
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 	req.RemoveHeader("Expires")
 	response := subscribeCatalog(t, m, req)
@@ -420,7 +420,7 @@ func TestCascadeCatalogSubscriptionRemovedEmptyScopeTerminates(t *testing.T) {
 	p.PublishCivil = true
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), 5*time.Millisecond)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, "340203")).StatusCode)
 	awaitCascadeStatusResponse(t, tr.requests)
 	// Remove the published region and its only channel together.
@@ -439,7 +439,7 @@ func TestCascadeCatalogSubscriptionRefreshPreservesDialogURIs(t *testing.T) {
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, p, "34020000001320000012")
 	response := subscribeCatalog(t, m, req)
 	require.Equal(t, 200, response.StatusCode)
@@ -474,7 +474,7 @@ func TestCascadeCatalogSubscriptionChangeImmediatelyAfterAcceptanceIsNotInitialB
 	db, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &cascadeStatusTransport{requests: make(chan *sip.Request, 10)}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), time.Hour)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	req := newCatalogSubscribeRequest(t, p, p.LocalDeviceID)
 	tx := siptest.NewServerTxRecorder(req)
 	defer tx.Terminate()
@@ -509,7 +509,7 @@ func TestCascadeCatalogSubscriptionUpdatesAndRetriesUnacknowledgedBatch(t *testi
 		return nil
 	}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, time.Second), 5*time.Millisecond)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, p.LocalDeviceID)).StatusCode)
 	awaitCascadeStatusResponse(t, tr.requests)
 	require.NoError(t, db.Exec("UPDATE gb_cascade_channel_projection SET name='updated' WHERE platform_id=?", p.ID).Error)
@@ -538,7 +538,7 @@ func TestCascadeCatalogSubscriptionTimeoutEndsDialog(t *testing.T) {
 	_, p, store := cascadeDeviceStatusFixture(t, "2022")
 	tr := &subscriptionTransport{requests: make(chan *sip.Request, 10), status: 200, before: func(ctx context.Context, _ *sip.Request) error { <-ctx.Done(); return ctx.Err() }}
 	m := newCascadeCatalogSubscriptions(store, newCascadePlatformClientFactory(tr, nil, 10*time.Millisecond), 5*time.Millisecond)
-	defer m.Shutdown(context.Background())
+	defer func() { _ = m.Shutdown(context.Background()) }()
 	require.Equal(t, 200, subscribeCatalog(t, m, newCatalogSubscribeRequest(t, p, p.LocalDeviceID)).StatusCode)
 	require.Eventually(t, func() bool { return m.count() == 0 }, time.Second, time.Millisecond)
 	require.Len(t, tr.requests, 1, "NOTIFY transaction timeout terminates the subscription under RFC 6665")

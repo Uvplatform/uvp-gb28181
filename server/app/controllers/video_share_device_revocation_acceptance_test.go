@@ -202,7 +202,7 @@ func TestVideoShareDeviceGrantControllerRevocationAuditFailureRollsBackRemoval(t
 	require.NoError(t, f.db.Callback().Create().Before("gorm:create").Register("test:device_share_revocation_audit", func(tx *gorm.DB) {
 		if tx.Statement.Table == "sys_operation_logs" {
 			attempts++
-			tx.AddError(injected)
+			_ = tx.AddError(injected)
 		}
 	}))
 	t.Cleanup(func() { _ = f.db.Callback().Create().Remove("test:device_share_revocation_audit") })

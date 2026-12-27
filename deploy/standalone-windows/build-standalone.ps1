@@ -621,14 +621,11 @@ $tplText = $tplText.Replace('@BACKEND_PORT@', [string]$HttpPort)
 Write-Utf8NoBom -Path (Join-Path $Pkg 'vendor\nginx\conf\nginx.conf') -Text $tplText
 Det 'vendor\nginx\（nginx.exe / conf / html）+ 配置模板已用仓库版本覆盖'
 
-# ---- resource\public：前端产物 + 后端静态资源 + admin 头像种子 ----
+# ---- resource\public：前端产物 + admin 头像种子 ----
 Log '阶段 2/4 · 复制前端产物与后端资源'
 $publicDir = Join-Path $Pkg 'resource\public'
 Copy-Tree -Source (Join-Path $WebDir 'dist') -Destination $publicDir
-$srvPublic = Join-Path $ServerDir 'resource\public'
-if (Test-Path -LiteralPath $srvPublic) {
-    Copy-Tree -Source $srvPublic -Destination $publicDir
-}
+# 不读取构建机 server\resource\public 下的 uploads 和 gb-channel-snapshot。头像种子单独复制。
 
 # 包内不再保留 EasyPlayer 的明文副本：vite 插件（web\build\easyplayer-assets.ts）会把同一份
 # 资源再按内容哈希放一份到 easyplayer\<16hex>\，并把 index.html 的 <script> 改写成哈希路径。
@@ -671,7 +668,7 @@ Det 'resource\baseline\（baseline.sql 等）· version.json'
 # ---- resource\cert：内置自签证书（安装时直接拷贝，不再现场生成）----
 # ⛔ 与 Linux 版共用同一份资产（deploy\standalone\assets\cert）：两个平台的自签证书
 #   本来是各自的，统一后现场排障只需认一个指纹。
-# ⛔ 放 resource\ 而不是 vendor\nginx\conf\：升级是原地覆盖，客户上传的真证书
+# ⛔ 放 resource\ 而不是 vendor\nginx\conf\：客户上传的真证书
 #   不能被包内证书盖掉；ctl 只在目标文件缺失时才拷贝。
 $certSrc = Join-Path $DeployDir 'assets\cert'
 $bundledCrt = Join-Path $certSrc 'uvp.crt'

@@ -126,7 +126,7 @@ func TestManagementUpdateRollsBackWhenDatabaseUpdateFails(t *testing.T) {
 	before, err := svc.GetDeviceInScope(ctx, scope, resourceDevice)
 	require.NoError(t, err)
 	failure := errors.New("forced persistence failure after update")
-	require.NoError(t, db.Callback().Update().After("gorm:update").Register("resource:test_rollback", func(tx *gorm.DB) { tx.AddError(failure) }))
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("resource:test_rollback", func(tx *gorm.DB) { _ = tx.AddError(failure) }))
 	alias, version := "must-roll-back", "2022"
 	_, err = svc.UpdateDeviceInScope(ctx, scope, resourceDevice, DeviceUpdate{Alias: &alias, ProtocolOverride: &version})
 	require.ErrorIs(t, err, failure)

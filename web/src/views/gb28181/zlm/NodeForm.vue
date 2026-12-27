@@ -322,6 +322,7 @@ async function handleSubmit() {
         :help="errors.rtpProxyPort"
       >
         <a-input
+          allow-clear
           v-model="form.rtpProxyPort"
           readonly
           placeholder="连接节点后读取"
@@ -337,9 +338,21 @@ async function handleSubmit() {
           :help="errors.rtpPortStart || errors.rtpPortEnd"
         >
           <a-space class="port-range">
-            <a-input v-model="form.rtpPortStart" readonly aria-label="RTP 起始端口" @blur="validateField('rtpPortStart')" />
+            <a-input
+              allow-clear
+              v-model="form.rtpPortStart"
+              readonly
+              aria-label="RTP 起始端口"
+              @blur="validateField('rtpPortStart')"
+            />
             <span class="form-tip-inline">至</span>
-            <a-input v-model="form.rtpPortEnd" readonly aria-label="RTP 结束端口" @blur="validateField('rtpPortEnd')" />
+            <a-input
+              allow-clear
+              v-model="form.rtpPortEnd"
+              readonly
+              aria-label="RTP 结束端口"
+              @blur="validateField('rtpPortEnd')"
+            />
           </a-space>
           <div class="form-tip">
             <template v-if="editing">

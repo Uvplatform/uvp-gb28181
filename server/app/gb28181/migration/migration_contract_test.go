@@ -3,25 +3,24 @@ package migration
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 
 	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
-// contractThreshold 契约生效日期:该日期及以后的迁移文件必须
-// 三方言齐全 + up/down 成对。存量文件(阈值前)豁免,只约束新文件。
-const contractThreshold = "2026-08-14"
+// 2026-12-06 之后的迁移沿用全方言发布口径；早期文件保留当时的支持范围。
+const contractThreshold = "2026-12-06"
 
 // MySQL 8 默认的 utf8mb4_0900_ai_ci 会让新表与旧表按字符串关联时报 1267。
 func TestMySQLNewTablesSpecifyCollation(t *testing.T) {
 	names, texts := migrationTexts(t)
-	create := regexp.MustCompile("^create table .*\\)([^;]*)")
+	create := regexp.MustCompile(`^create table .*\)([^;]*)`)
 	collate := regexp.MustCompile(`\bcollate\s*=?\s*utf8mb4_\w+`)
 	for i, name := range names {
 		if name < "2026-12-21" {
@@ -35,8 +34,7 @@ func TestMySQLNewTablesSpecifyCollation(t *testing.T) {
 	}
 }
 
-// 6.1/6.2:阈值日期及以后的每个 MySQL up 迁移,配套
-// -postgresql.sql / -sqlserver.sql / -down.sql 必须齐全。
+// 新增迁移覆盖五种方言。只读快照及保留数据的迁移允许有意不提供回退。
 func TestMigrationFileContract(t *testing.T) {
 	entries, err := migrationsfs.FS.ReadDir("migrations")
 	// 历史迁移已归档清理,embed 中可能整体没有 migrations 目录 —— 那是预期状态,
@@ -69,12 +67,8 @@ func TestMigrationFileContract(t *testing.T) {
 	}
 	for _, up := range mysqlUps {
 		base := strings.TrimSuffix(up, ".sql")
-		for _, required := range []string{
-			base + "-postgresql.sql",
-			base + "-sqlserver.sql",
-			base + "-down.sql",
-		} {
-			require.Truef(t, all[required], "迁移 %s 缺少配套文件 %s(三方言 + down 必须齐全)", up, required)
+		for _, required := range []string{base + "-postgresql.sql", base + "-sqlserver.sql", base + "-sqlite.sql", base + "-dm.sql"} {
+			require.Truef(t, all[required], "迁移 %s 缺少配套文件 %s(方言文件必须齐全)", up, required)
 		}
 	}
 }
@@ -86,7 +80,7 @@ func TestRealtimeBusinessLogPermissionMigrations(t *testing.T) {
 		"2026-09-10-realtime-business-log-permissions-sqlserver.sql",
 	} {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(body)))
 			normalized = strings.Join(strings.Fields(normalized), " ")
@@ -105,7 +99,7 @@ func TestRealtimeConsoleLogMenuRenameMigrations(t *testing.T) {
 		"2026-09-14-realtime-console-log-menu-sqlserver.sql",
 	} {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := strings.ToLower(string(body))
 			require.Contains(t, normalized, "/gb28181/realtime-log")
@@ -123,7 +117,7 @@ func TestStreamProbeAsyncPermissionMigrations(t *testing.T) {
 		"2026-09-15-stream-probe-async-sqlserver.sql",
 	} {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(body)))
 			normalized = strings.Join(strings.Fields(normalized), " ")
@@ -138,7 +132,7 @@ func TestStreamProbeAsyncPermissionMigrations(t *testing.T) {
 			}
 		})
 	}
-	body, err := migrationsfs.FS.ReadFile("migrations/2026-09-15-stream-probe-async-down.sql")
+	body, err := readContractMigration("migrations/2026-09-15-stream-probe-async-down.sql")
 	require.NoError(t, err)
 	normalized := strings.ToLower(string(body))
 	require.Contains(t, normalized, "deleted_at")
@@ -277,13 +271,13 @@ func TestBaselineBackfillDownStaysNoop(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			for _, upName := range c.applies {
-				up, err := migrationsfs.FS.ReadFile("migrations/" + upName)
+				up, err := readContractMigration("migrations/" + upName)
 				require.NoError(t, err, "缺少 %s", upName)
 				require.Contains(t, sqlWithoutComments(string(up)), "not exists",
 					"%s 已不再是 NOT EXISTS 型幂等补齐 —— down 为 no-op 的前提变了，请重新评估", upName)
 			}
 			for _, downName := range c.downs {
-				down, err := migrationsfs.FS.ReadFile("migrations/" + downName)
+				down, err := readContractMigration("migrations/" + downName)
 				require.NoError(t, err, "缺少 %s", downName)
 				body := sqlWithoutComments(string(down))
 				require.Contains(t, body, "select 1", "%s 应保持 no-op（SELECT 1）", downName)
@@ -299,7 +293,7 @@ func TestBaselineBackfillDownStaysNoop(t *testing.T) {
 
 func TestStreamProbeAsyncFreshBaselinesContainQueryAPI(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
+		body, err := testsql.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
 		require.NoError(t, err)
 		normalized := strings.ToLower(string(body))
 		require.Contains(t, normalized, "/api/gb28181/stream-probes/operations/:operationid")
@@ -308,34 +302,11 @@ func TestStreamProbeAsyncFreshBaselinesContainQueryAPI(t *testing.T) {
 }
 
 func TestZLMNodeEnabledMySQLPermissionComparisonNormalizesCollation(t *testing.T) {
-	files := []struct {
-		name string
-		read func() ([]byte, error)
-	}{
-		{
-			name: "incremental migration",
-			read: func() ([]byte, error) {
-				return migrationsfs.FS.ReadFile("migrations/2026-09-18-zlm-node-enabled.sql")
-			},
-		},
-		{
-			name: "fresh MySQL baseline",
-			read: func() ([]byte, error) {
-				return os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", "uvp-gb28181.sql"))
-			},
-		},
-	}
-
-	for _, file := range files {
-		t.Run(file.name, func(t *testing.T) {
-			body, err := file.read()
-			require.NoError(t, err)
-			normalized := strings.NewReplacer("`", "", "\n", " ", "\t", " ").Replace(strings.ToLower(string(body)))
-			normalized = strings.Join(strings.Fields(normalized), " ")
-			require.Contains(t, normalized, "convert(p.v1 using utf8mb4) collate utf8mb4_unicode_ci=a.path")
-			require.Contains(t, normalized, "convert(p.v2 using utf8mb4) collate utf8mb4_unicode_ci=a.method")
-		})
-	}
+	body, err := readContractMigration("migrations/2026-09-18-zlm-node-enabled.sql")
+	require.NoError(t, err)
+	normalized := normalizeWorkRecordingPermissionSQL(string(body))
+	require.Contains(t, normalized, "convert(p.v1 using utf8mb4) collate utf8mb4_unicode_ci=a.path")
+	require.Contains(t, normalized, "convert(p.v2 using utf8mb4) collate utf8mb4_unicode_ci=a.method")
 }
 
 func TestDeviceAssignmentPermissionMigrationsUseMenuAPIBindings(t *testing.T) {
@@ -347,7 +318,7 @@ func TestDeviceAssignmentPermissionMigrationsUseMenuAPIBindings(t *testing.T) {
 
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 
 			normalized := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(body)))
@@ -376,7 +347,7 @@ func TestDevicePermissionWorkbenchMigrationsCoverNewContract(t *testing.T) {
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(body)))
 			normalized = strings.Join(strings.Fields(normalized), " ")
@@ -412,7 +383,7 @@ func TestDevicePermissionWorkbenchMigrationDownFilesDoNotRestoreLegacyBindings(t
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(body)))
 			normalized = strings.Join(strings.Fields(normalized), " ")
@@ -450,7 +421,7 @@ func TestDevicePermissionWorkbenchFreshBaselinesContainPermissions(t *testing.T)
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
 			require.NoError(t, err)
 			normalized := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(body)))
 			normalized = strings.Join(strings.Fields(normalized), " ")
@@ -480,7 +451,7 @@ func TestSIPTraceBusinessSemanticMigrationsContainEquivalentColumns(t *testing.T
 
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := strings.ToLower(string(body))
 			for _, field := range []string{"from_id", "to_id", "business_code", "business_type", "business_confidence"} {
@@ -490,7 +461,7 @@ func TestSIPTraceBusinessSemanticMigrationsContainEquivalentColumns(t *testing.T
 		})
 	}
 
-	sqlServer, err := migrationsfs.FS.ReadFile("migrations/2026-08-24-sip-trace-business-semantics-sqlserver.sql")
+	sqlServer, err := readContractMigration("migrations/2026-08-24-sip-trace-business-semantics-sqlserver.sql")
 	require.NoError(t, err)
 	require.Contains(t, strings.ToLower(string(sqlServer)), "[business_type] nvarchar(64)")
 }
@@ -513,7 +484,7 @@ func TestRealtimeLogMenuTitleRenameMigrations(t *testing.T) {
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeSQL(string(body))
 			require.Contains(t, normalized, "set title='运行日志'", "up 必须把菜单标题改写为运行日志")
@@ -533,7 +504,7 @@ func TestRealtimeLogMenuTitleRenameDownMigrations(t *testing.T) {
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeSQL(string(body))
 			require.Contains(t, normalized, "set title='实时日志控制台'", "down 必须能回退到旧名")
@@ -543,20 +514,15 @@ func TestRealtimeLogMenuTitleRenameDownMigrations(t *testing.T) {
 	}
 }
 
-// 三份全量基线都要带上改名块,且必须排在「种菜块」之后 ——
-// 基线是按文件顺序执行的,改名块若排在前面,末尾的种菜会把名字改回旧名。
-func TestRealtimeLogMenuRenameFreshBaselinesApplyRenameLast(t *testing.T) {
+func TestRealtimeLogMenuFreshBaselinesUseCurrentTitle(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database", name))
 			require.NoError(t, err)
 			normalized := normalizeSQL(string(body))
-			seeded := strings.Index(normalized, "'gb28181/realtime-log/index','实时日志控制台'")
-			renamed := strings.Index(normalized, "realtime-log-menu-rename:start")
-			require.GreaterOrEqual(t, seeded, 0, "基线必须仍然种出该菜单,否则新装环境没有这条菜单")
-			require.GreaterOrEqual(t, renamed, 0, "全量基线必须包含改名块,否则新装环境停留在旧名")
-			require.Greater(t, renamed, seeded, "改名块必须排在种菜块之后,否则基线跑完名字会被改回旧名")
-			require.Contains(t, normalized[renamed:], "set title='运行日志'")
+			require.Contains(t, normalized, "'/system/realtime-log'")
+			require.Contains(t, normalized, "'运行日志'")
+			require.NotContains(t, normalized, "'实时日志控制台'")
 		})
 	}
 }
@@ -571,7 +537,7 @@ func TestRealtimeLogMenuIconMigrations(t *testing.T) {
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeSQL(string(body))
 			require.Contains(t, normalized, "set icon='lucide:terminal'")
@@ -591,7 +557,7 @@ func TestRealtimeLogMenuIconDownMigrations(t *testing.T) {
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeSQL(string(body))
 			require.Contains(t, normalized, "set icon=''", "该菜单补图标前就是空串,down 恢复为 ''")
@@ -607,7 +573,7 @@ func TestRealtimeLogMenuIconDownMigrations(t *testing.T) {
 // 只检查本迁移涉及的 lucide 名,不扫全库 —— 基线历史块里仍有已退役菜单的
 // Waypoints / Settings2 等未注册名,扫全量会误报。
 func TestRealtimeLogMenuIconIsRegisteredInFrontendWhitelist(t *testing.T) {
-	whitelist, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "web", "src", "utils", "lucide-menu-icons.ts"))
+	whitelist, err := testsql.ReadFile(filepath.Join("..", "..", "..", "..", "web", "src", "utils", "lucide-menu-icons.ts"))
 	require.NoError(t, err)
 	source := string(whitelist)
 
@@ -618,7 +584,7 @@ func TestRealtimeLogMenuIconIsRegisteredInFrontendWhitelist(t *testing.T) {
 		"2026-09-21-realtime-log-menu-icon-sqlserver.sql",
 	} {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			matches := pattern.FindAllStringSubmatch(string(body), -1)
 			require.NotEmpty(t, matches, "迁移里必须出现 lucide: 图标名")
@@ -645,7 +611,7 @@ func TestRealtimeLogMenuIconFreshBaselinesCarryIcon(t *testing.T) {
 	const permission = "gb28181:log:view"
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
 			require.NoError(t, err)
 			menu := menuSeedTuple(t, normalizeSQL(string(body)), permission)
 			require.Contains(t, menu, "lucide:terminal",

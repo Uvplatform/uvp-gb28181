@@ -154,7 +154,7 @@ func newCascadeSnapshotUploadHandler(store *repository.GormRepository, client *h
 			c.Status(http.StatusBadGateway)
 			return
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		// Do not reflect storage responses, redirect locations or private headers.
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			c.Status(http.StatusBadGateway)

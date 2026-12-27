@@ -54,9 +54,10 @@ func TestViewerWatchDistinguishesRequestCancellationFromAuthorizationFailure(t *
 				default:
 					t.Fatal("watcher did not enter authorization check")
 				}
-				if scenario == "request-canceled" {
+				switch scenario {
+				case "request-canceled":
 					cancel()
-				} else if scenario == "authorization-query-timeout" {
+				case "authorization-query-timeout":
 					time.Sleep(2 * time.Second)
 				}
 				synctest.Wait()

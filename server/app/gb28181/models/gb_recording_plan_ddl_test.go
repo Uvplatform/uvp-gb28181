@@ -1,11 +1,11 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +27,7 @@ func TestRecordingPlanDDLContractAcrossSupportedDatabases(t *testing.T) {
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(migrationDir, name))
+			body, err := testsql.ReadFile(filepath.Join(migrationDir, name))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			for _, token := range want {
@@ -46,7 +46,7 @@ func TestRecordingPlanFreshSchemasContainDomainTables(t *testing.T) {
 	files := []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			for _, token := range []string{
@@ -65,7 +65,7 @@ func TestRecordingPlanFreshSchemasContainMenusAndAPIPermissions(t *testing.T) {
 	serverRoot := filepath.Join(filepath.Dir(sourceFile), "..", "..", "..")
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			for _, token := range []string{
@@ -89,7 +89,7 @@ func TestRecordingPlanDownMigrationsExist(t *testing.T) {
 		"2026-08-29-recording-plan-postgresql-down.sql",
 		"2026-08-29-recording-plan-sqlserver-down.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(migrationDir, name))
+		body, err := testsql.ReadFile(filepath.Join(migrationDir, name))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "gb_recording_plan_channel_state")
@@ -104,7 +104,7 @@ func TestRecordingPlanRetentionColumnPresentInAllSnapshots(t *testing.T) {
 	serverRoot := filepath.Join(filepath.Dir(sourceFile), "..", "..", "..")
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql", "dameng_converted.sql", "sqlitebaseline/baseline.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
 			require.NoError(t, err)
 			require.Containsf(t, strings.ToLower(string(body)), "retention_days", "%s missing retention_days", name)
 		})

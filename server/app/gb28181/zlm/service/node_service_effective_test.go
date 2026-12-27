@@ -12,7 +12,7 @@ import (
 
 // 节点级留空 = 跟随平台默认。DTO 必须把「实际生效值」一起带出去，
 // 否则编辑弹窗三个输入框全空白 —— 用户会以为引导页配的地址没保存
-//（2026-10-20 现场反馈：「有一个还是两个字段不会回显」）。
+// （2026-10-20 现场反馈：「有一个还是两个字段不会回显」）。
 func TestNodeService_DTO_CarriesEffectiveMediaAddresses(t *testing.T) {
 	repo := newMemoryRepo()
 	reg := node.NewRegistry(repo)

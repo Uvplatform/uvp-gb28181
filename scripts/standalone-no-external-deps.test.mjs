@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createPrivateKey, X509Certificate } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -172,9 +172,27 @@ test('两端构建脚本都把 assets/cert 打进 resource/cert（私钥 0600）
   assert.match(psBuild, /resource\\cert\\uvp\.key/, 'Windows 包的 resource\\cert\\uvp.key 没进关键文件清单');
 });
 
-test('内置私钥在仓库里也是 0600（拷贝到客户机之前的最后一道）', () => {
-  const mode = statSync(CERT_KEY).mode & 0o777;
-  assert.equal(mode, 0o600, `deploy/standalone/assets/cert/uvp.key 的权限是 ${mode.toString(8)}，期望 600`);
+test('打包后私钥在宽松 umask 下仍是 0600', () => {
+  const build = readFileSync(join(LINUX_DIR, 'build-standalone.sh'), 'utf8');
+  const copy = executableLines(build).find(({ line }) => /^\s*install\b.*"\$CERT_SRC\/uvp\.key"/.test(line));
+  assert.ok(copy, '找不到打包脚本的私钥安装命令');
+
+  const dir = mkdtempSync(join(tmpdir(), 'uvp-pack-cert-'));
+  try {
+    const source = join(dir, 'source');
+    const pkg = join(dir, 'package');
+    mkdirSync(source);
+    mkdirSync(join(pkg, 'resource/cert'), { recursive: true });
+    writeFileSync(join(source, 'uvp.key'), 'fixture', { mode: 0o644 });
+    const result = spawnSync('/bin/bash', ['-c', `umask 000\n${copy.line}`], {
+      env: { ...process.env, CERT_SRC: source, PKG: pkg },
+      encoding: 'utf8'
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(statSync(join(pkg, 'resource/cert/uvp.key')).mode & 0o777, 0o600);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------

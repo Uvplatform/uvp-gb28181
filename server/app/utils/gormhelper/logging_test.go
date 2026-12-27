@@ -284,7 +284,7 @@ func TestSQLiteQueryFailureReportsPoolContention(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer held.Close()
+			defer func() { _ = held.Close() }()
 			deadline, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 			defer cancel()
 			var result int

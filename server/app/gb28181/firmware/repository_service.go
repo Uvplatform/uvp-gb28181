@@ -176,12 +176,14 @@ func (s *RepositoryService) CountUpgradeReferences(c *gin.Context, firmwareID st
 // Delete 物理删除固件记录与其磁盘文件。
 //
 // ⛔⛔ 这里曾经是「软删除」——只把 status 改成 archived 就返回成功。列表默认不过滤状态，
-//   于是用户点删除看到"删除成功"，刷新后那条记录还好端端躺在台账里（问题 2）。
-//   归档是另一个独立动作（POST .../status { status: "archived" }），两者不能混为一谈：
-//   归档保留文件供历史追溯，删除必须真的消失。
+//
+//	于是用户点删除看到"删除成功"，刷新后那条记录还好端端躺在台账里（问题 2）。
+//	归档是另一个独立动作（POST .../status { status: "archived" }），两者不能混为一谈：
+//	归档保留文件供历史追溯，删除必须真的消失。
 //
 // ⛔ 被设备升级记录引用（gb_device_firmware_upgrade.firmware_id）时**明确拒绝**，
-//   而不是级联删掉历史记录 —— 升级历史是审计凭证，不能因为清理仓库被抹掉。
+//
+//	而不是级联删掉历史记录 —— 升级历史是审计凭证，不能因为清理仓库被抹掉。
 func (s *RepositoryService) Delete(c *gin.Context, id uint64) error {
 	db := s.db.WithContext(c.Request.Context())
 
@@ -216,7 +218,8 @@ func (s *RepositoryService) Delete(c *gin.Context, id uint64) error {
 	if record.StoragePath != "" {
 		if err := os.Remove(record.StoragePath); err != nil && !os.IsNotExist(err) {
 			app.ZapLog.Warn("固件记录已删除但文件清理失败",
-				zap.String("storagePath", record.StoragePath),
+				zap.String("event", "gb28181.firmware.cleanup_failed"),
+				zap.String("firmware_id", record.FirmwareID),
 				zap.Error(err))
 		}
 	}

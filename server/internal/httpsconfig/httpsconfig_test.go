@@ -122,10 +122,18 @@ func fixture(t *testing.T) *Manager {
 		}
 	}
 	crt, key := material(t, time.Now().Add(time.Hour))
-	os.WriteFile(filepath.Join(root, "vendor/nginx/conf/uvp.crt"), crt, 0600)
-	os.WriteFile(filepath.Join(root, "vendor/nginx/conf/uvp.key"), key, 0600)
-	os.WriteFile(filepath.Join(root, "data/secrets/zlm-ssl.pem"), append(append([]byte{}, key...), crt...), 0600)
-	os.WriteFile(filepath.Join(root, "vendor/zlm/config.ini"), []byte("[http]\nsslport=51007\n[rtc]\nsignalingSslPort=51010\n"), 0600)
+	if err := os.WriteFile(filepath.Join(root, "vendor/nginx/conf/uvp.crt"), crt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "vendor/nginx/conf/uvp.key"), key, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data/secrets/zlm-ssl.pem"), append(append([]byte{}, key...), crt...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "vendor/zlm/config.ini"), []byte("[http]\nsslport=51007\n[rtc]\nsignalingSslPort=51010\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	m := New(root, "linux")
 	m.run = func(context.Context, string, ...string) error { return nil }
 	m.probe = func(context.Context, int, string, bool) error { return nil }
@@ -190,7 +198,9 @@ func TestNginxFailureRestoresMaterialAndSettings(t *testing.T) {
 
 func TestZLMProbesHTTPSAndSignalingWSS(t *testing.T) {
 	m := fixture(t)
-	os.WriteFile(filepath.Join(m.root, "vendor/zlm/config.ini"), []byte("[http]\nsslport=51007\n[rtc]\nsignalingSslPort=51010\n"), 0600)
+	if err := os.WriteFile(filepath.Join(m.root, "vendor/zlm/config.ini"), []byte("[http]\nsslport=51007\n[rtc]\nsignalingSslPort=51010\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	ports, err := m.zlmPorts()
 	if err != nil || len(ports) != 2 || ports[0] != 51007 || ports[1] != 51010 {
 		t.Fatalf("HTTPS/WSS ports not both parsed: %v %v", ports, err)
@@ -231,8 +241,12 @@ func TestHTTPProbeAcceptsAppliedServer(t *testing.T) {
 func TestExpiredCertificateDoesNotPreventDisablingHTTPS(t *testing.T) {
 	m := fixture(t)
 	crt, key := material(t, time.Now().Add(-time.Minute))
-	os.WriteFile(m.certPath(), crt, 0600)
-	os.WriteFile(m.keyPath(), key, 0600)
+	if err := os.WriteFile(m.certPath(), crt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.keyPath(), key, 0600); err != nil {
+		t.Fatal(err)
+	}
 	result := m.apply(context.Background(), Request{Settings: Settings{Enabled: false, Port: 51000}})
 	if result.Error != "" {
 		t.Fatal(result.Error)
@@ -265,15 +279,21 @@ func TestStartupPreservesDisabledStateAndSeparateZLMCertificate(t *testing.T) {
 			m := fixture(t)
 			m.platform = platform
 			oldZLM := []byte("original ZLM certificate")
-			os.MkdirAll(filepath.Dir(m.zlmPEM()), 0700)
-			os.WriteFile(m.zlmPEM(), oldZLM, 0600)
+			if err := os.MkdirAll(filepath.Dir(m.zlmPEM()), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(m.zlmPEM(), oldZLM, 0600); err != nil {
+				t.Fatal(err)
+			}
 			raw, _ := os.ReadFile("../../../deploy/standalone/nginx.conf.template")
 			base := []byte(strings.NewReplacer("@HTTPS_PORT@", "51000", "@PLAIN_HTTP_PORT@", "51001").Replace(string(raw)))
 			if err := writeJSON(m.settingsPath(), Settings{false, 18443}); err != nil {
 				t.Fatal(err)
 			}
 			for i := 0; i < 2; i++ {
-				os.WriteFile(m.confPath(), base, 0600)
+				if err := os.WriteFile(m.confPath(), base, 0600); err != nil {
+					t.Fatal(err)
+				}
 				if err := RenderStartup(m.root, platform); err != nil {
 					t.Fatal(err)
 				}
@@ -406,7 +426,9 @@ func TestZLMFailurePreservesAppliedNginxAndRestoresOldPEM(t *testing.T) {
 }
 func TestApplySerializesChangesAndDoesNotRestartWithoutUpload(t *testing.T) {
 	m := fixture(t)
-	os.WriteFile(m.nginx(), []byte("fixture"), 0700)
+	if err := os.WriteFile(m.nginx(), []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	m.run = func(_ context.Context, _ string, args ...string) error {
 		if strings.Contains(strings.Join(args, " "), "-t") {
@@ -445,7 +467,7 @@ func TestApplySerializesChangesAndDoesNotRestartWithoutUpload(t *testing.T) {
 
 func TestSyncRejectsMissingOldZLMMaterialBeforeChanges(t *testing.T) {
 	m := fixture(t)
-	os.Remove(m.zlmPEM())
+	_ = os.Remove(m.zlmPEM())
 	before, _ := os.ReadFile(m.certPath())
 	crt, key := material(t, time.Now().Add(time.Hour))
 	restarts := 0
@@ -510,7 +532,9 @@ func TestZLMRecoveryAcceptsExpiredOriginalCertificate(t *testing.T) {
 	m := fixture(t)
 	oldCrt, oldKey := material(t, time.Now().Add(-time.Hour))
 	original := append(append([]byte{}, oldKey...), oldCrt...)
-	os.WriteFile(m.zlmPEM(), original, 0600)
+	if err := os.WriteFile(m.zlmPEM(), original, 0600); err != nil {
+		t.Fatal(err)
+	}
 	crt, key := material(t, time.Now().Add(time.Hour))
 	calls := 0
 	m.run = func(_ context.Context, _ string, args ...string) error {
@@ -547,8 +571,12 @@ func TestNginxRecoveryFailureIsNotReportedAsRestored(t *testing.T) {
 
 func TestInterruptedOperationCannotOverwriteRecoveryMaterials(t *testing.T) {
 	m := fixture(t)
-	os.WriteFile(m.nginx(), []byte("fixture"), 0700)
-	writeJSON(m.operationPath(), Result{State: "running"})
+	if err := os.WriteFile(m.nginx(), []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(m.operationPath(), Result{State: "running"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := m.Start(Request{Settings: Settings{false, 51000}}); err == nil {
 		t.Fatal("interrupted operation was overwritten")
 	}

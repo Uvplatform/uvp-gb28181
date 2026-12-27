@@ -508,8 +508,6 @@ done
 log "生成 config.yml"
 if [ -n "${UVP_UPGRADE_TRUSTED_KEYS:-}" ]; then
   log "将发行公钥写入 upgrade.trusted_keys"
-else
-  log "未设置 UVP_UPGRADE_TRUSTED_KEYS：默认空 trusted_keys 配置下离线升级不可用；可在 config.yml 配置 trusted_keys 后重新注册。upgrade.release_source 仍可单独配置。"
 fi
 "$PY" "$MAKE_CONFIG" \
   --source "$CONFIG_SOURCE" \
@@ -860,20 +858,16 @@ fi
 #   已经存在（缺失直接 `startup dependency failed: configured updater gate is missing`）。
 #   gate 是宿主 updater 启动时创建的 ⇒ 必须"先装助手、再 compose up"。
 #
-# ⛔ 为什么助手必须跑在宿主机、而不是容器里：
-#   升级要做的事是「停掉这几个容器 → 换 compose.yml → 重新起」。
-#   干这件事的进程如果本身就在被停的容器里，它会在第一步把自己杀掉，
-#   升级永远停在半路。所以它是 systemd 服务（uvp-updater.service），
-#   容器里的后端只是通过 /run/uvp-updater/updater.sock 发指令。
+#   Docker 版本由管理员手动更新镜像。保留宿主机助手用于启动门控和资源采集。
 UPGRADE_INSTALL="$PKG_DIR/tools/uvp-compose-upgrade-install.sh"
 if [ ! -f "$UPGRADE_INSTALL" ]; then
-  log "⚠️ 包内没有 tools/uvp-compose-upgrade-install.sh：跳过升级助手（页面内升级不可用）"
+  log "⚠️ 包内缺少 tools/uvp-compose-upgrade-install.sh，跳过宿主机助手安装"
 elif [ "$(id -u)" != "0" ]; then
   # 装 systemd 服务必须 root。非 root 安装（只用于本地试用）就不装，
   # 明确告知，别让人以为装好了。
-  log "⚠️ 非 root 安装：跳过升级助手 ——「服务升级」页会显示助手未运行，只能换镜像手工升级"
+  log "⚠️ 非 root 安装，跳过宿主机助手安装"
 else
-  log "安装升级助手（uvp-updater.service，页面内升级靠它）"
+  log "安装宿主机助手（uvp-updater.service），用于管理启动状态和采集资源信息"
   UVP_ROOT="$ROOT" \
   UVP_BUSINESS_UID="$BUSINESS_UID" \
   UVP_BUSINESS_GID="$BUSINESS_GID" \
@@ -882,6 +876,7 @@ else
     bash "$UPGRADE_INSTALL" || fail "升级助手安装失败（详见上面的报错）"
 fi
 
+log "Docker 部署请在宿主机上手动更新镜像并重建容器，平台页面不支持在线或离线升级。"
 if [ "$NO_START" = "1" ]; then
   log "已跳过启动（--no-start）。启动命令："
   log "  "$DOCKER_BIN" compose --env-file $ROOT/.env -f $ROOT/compose.yml -p uvp-gb28181 up -d"

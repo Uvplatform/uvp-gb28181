@@ -133,7 +133,7 @@ func TestStandaloneControlRollbackRestoresOriginalOnRetry(t *testing.T) {
 			record.Compatibility = &CompatibilityDeclaration{AutomaticAllowed: true, Database: DatabaseCompatibility{Dialect: "mysql", TargetMigrationDigest: digest}, Rollback: &RollbackCompatibility{AutomaticAllowed: true, DatabaseCompatible: true, DependenciesCompatible: true}}
 			identity, err := expectedRollbackIdentity(record)
 			require.NoError(t, err)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(identity) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(identity) }))
 			defer server.Close()
 			a.Layout.ReadinessURL = server.URL + RuntimeIdentityPath
 			a.Probe = RuntimeIdentityProbe{Attempts: 1, Timeout: time.Second}
@@ -193,7 +193,7 @@ func TestNewHelperRepairsControlAfterLegacyUpgrade(t *testing.T) {
 			require.NoError(t, a.Layout.validate())
 			store, err := OpenTaskStore(a.Layout.State)
 			require.NoError(t, err)
-			defer store.Close()
+			defer func() { _ = store.Close() }()
 			record, err := store.Submit(TaskRequest{IdempotencyKey: "legacy", Actor: "admin", TargetDigest: strings.Repeat("a", 64)})
 			require.NoError(t, err)
 			for _, phase := range []TaskPhase{PhaseVerifying, PhasePreparing, PhaseAwaitingConfirmation, PhaseStopping, PhaseBackingUp, PhaseMigrating, PhaseActivating, PhaseValidating, PhaseCommitting, PhaseSucceeded} {

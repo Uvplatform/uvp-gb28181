@@ -37,7 +37,7 @@ func TestRelayRevocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			first := make([]byte, 64)
 			if _, err = io.ReadFull(resp.Body, first); err != nil {
 				t.Fatalf("no media before cancellation: %v", err)
@@ -100,7 +100,7 @@ func TestRelayInterruptsBlockedUpstream(t *testing.T) {
 	go func() {
 		resp, err := client.Get(downstream.URL)
 		if resp != nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		response <- err
 	}()
@@ -139,7 +139,7 @@ func TestRelayInterruptsBlockedDownstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if tcp, ok := conn.(*net.TCPConn); ok {
 		_ = tcp.SetReadBuffer(1024)
 	}
@@ -164,7 +164,7 @@ func TestRelayRejectsRedirectAndExpiredContext(t *testing.T) {
 	var calls atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
 	defer target.Close()
-	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 302) }))
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
 	defer redirect.Close()
 	if err := relay(context.Background(), httptest.NewRecorder(), redirect.URL); err == nil {
 		t.Fatal("redirect accepted")
@@ -196,7 +196,7 @@ func TestRelayDoesNotForwardPrivateHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)

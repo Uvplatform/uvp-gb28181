@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"uvplatform.com/uvp-gb28181/app/utils/logging"
+	"uvplatform.com/uvp-gb28181/internal/resources"
 )
 
 const maxProtocolRequestBytes = 64 << 10
@@ -64,6 +65,7 @@ type PeerAuthorizer func(net.Conn) error
 
 // UnixServer serves the fixed updater protocol on a local Unix socket.
 type UnixServer struct {
+	Resources  *resources.Monitor
 	SocketPath string
 	// SocketGroupID changes the socket's group after it is created. A negative
 	// value leaves the platform default untouched, which keeps the in-process
@@ -87,6 +89,18 @@ type UnixServer struct {
 	closing bool
 }
 
+// Checking a signed channel can require two 30s HTTP requests plus a
+// 15s preflight. Task creation can also hash a large local artifact.
+// Keep status, cancellation, and the initial socket read short.
+func rpcTimeout(action Action) time.Duration {
+	switch action {
+	case ActionCheck, ActionCreateTask, ActionPrepareTask:
+		return 2 * time.Minute
+	default:
+		return 10 * time.Second
+	}
+}
+
 // CallUnix sends exactly one newline-delimited protocol request to the local
 // updater and waits for its bounded response.
 func CallUnix(ctx context.Context, socketPath string, request ProtocolRequest) (ProtocolResponse, error) {
@@ -104,17 +118,39 @@ func CallUnix(ctx context.Context, socketPath string, request ProtocolRequest) (
 	if err != nil {
 		return ProtocolResponse{}, fmt.Errorf("connect updater socket: %w", err)
 	}
-	defer conn.Close()
-	deadline := time.Now().Add(10 * time.Second)
+	defer func() { _ = conn.Close() }()
+	deadline := time.Now().Add(rpcTimeout(request.Action))
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return ProtocolResponse{}, err
 	}
-	if err := json.NewEncoder(conn).Encode(request); err != nil {
-		return ProtocolResponse{}, fmt.Errorf("write updater request: %w", err)
+	writeErr := json.NewEncoder(conn).Encode(request)
+	if writeErr != nil {
+		// The daemon authorizes the peer before reading. It can send its
+		// refusal and close the socket before this client finishes writing.
+		// Read that refusal if it is already available, never resend.
+		if grace := time.Now().Add(150 * time.Millisecond); grace.Before(deadline) {
+			_ = conn.SetReadDeadline(grace)
+		}
 	}
+	return readUpdaterReply(conn, writeErr)
+}
+
+func readUpdaterReply(r io.Reader, writeErr error) (ProtocolResponse, error) {
 	var response ProtocolResponse
-	decoder := json.NewDecoder(io.LimitReader(conn, maxProtocolResponseBytes+1))
-	if err := decoder.Decode(&response); err != nil {
+	decoder := json.NewDecoder(io.LimitReader(r, maxProtocolResponseBytes+1))
+	err := decoder.Decode(&response)
+	if writeErr != nil {
+		if err == nil && response.Protocol == UpdaterProtocolVersion && !response.OK && response.Error != "" {
+			return ProtocolResponse{Protocol: response.Protocol, Error: response.Error}, nil
+		}
+		return ProtocolResponse{}, fmt.Errorf("write updater request: %w", writeErr)
+	}
+	if err != nil {
 		return ProtocolResponse{}, fmt.Errorf("read updater response: %w", err)
 	}
 	if response.Protocol != UpdaterProtocolVersion {
@@ -212,7 +248,7 @@ func (s *UnixServer) waitForWorkers() {
 }
 
 func (s *UnixServer) handle(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	if s.PeerAuthorizer != nil {
 		if err := s.PeerAuthorizer(conn); err != nil {
@@ -235,7 +271,11 @@ func (s *UnixServer) handle(conn net.Conn) {
 		s.writeResponse(conn, ProtocolResponse{Protocol: UpdaterProtocolVersion, Error: err.Error()})
 		return
 	}
-	response := s.dispatch(context.Background(), request)
+	timeout := rpcTimeout(request.Action)
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	ctx, cancel := context.WithTimeout(context.Background(), timeout-time.Second)
+	defer cancel()
+	response := s.dispatch(ctx, request)
 	s.writeResponse(conn, response)
 }
 
@@ -257,14 +297,61 @@ func (s *UnixServer) writeResponse(conn net.Conn, response ProtocolResponse) {
 }
 
 func (s *UnixServer) dispatch(ctx context.Context, request ProtocolRequest) ProtocolResponse {
+	response := s.handleRequest(ctx, request)
+	if !response.OK || s.Store == nil {
+		return response
+	}
+	attach := func(id string) {
+		if response.Backups[id] != nil {
+			return
+		}
+		if r := s.Store.backupReport(id); r != nil {
+			if response.Backups == nil {
+				response.Backups = make(map[string]*BackupReport)
+			}
+			response.Backups[id] = r
+		}
+	}
+	if response.Task != nil {
+		attach(response.Task.TaskID)
+	}
+	if response.Status != nil {
+		if response.Status.ActiveTask != nil {
+			attach(response.Status.ActiveTask.TaskID)
+		}
+		for _, row := range response.Status.Tasks {
+			attach(row.TaskID)
+		}
+	}
+	for _, row := range response.Tasks {
+		attach(row.TaskID)
+	}
+	return response
+}
+
+func (s *UnixServer) handleRequest(ctx context.Context, request ProtocolRequest) ProtocolResponse {
 	response := ProtocolResponse{Protocol: UpdaterProtocolVersion}
 	switch request.Action {
+	case ActionResources:
+		if s.Resources != nil {
+			response.Resources = s.Resources.Current()
+		}
+		response.OK = response.Resources != nil
+		if !response.OK {
+			response.Error = "host metrics unavailable"
+		}
+		return response
 	case ActionStatus:
 		if s.Control != nil {
 			status, err := s.Control.Status(ctx)
 			if err != nil {
 				response.Error = err.Error()
 				return response
+			}
+			if status.ActiveTask != nil && CanRequestRollback(*status.ActiveTask) {
+				if _, err := s.eligibleRecovery(status.ActiveTask.TaskID); err == nil {
+					status.RollbackTaskID = status.ActiveTask.TaskID
+				}
 			}
 			response.OK, response.Status, response.Task = true, &status, status.ActiveTask
 			s.attachProgress(&response)
@@ -447,11 +534,19 @@ func (s *UnixServer) dispatch(ctx context.Context, request ProtocolRequest) Prot
 			response.Error = "no deployment adapter is registered"
 			return response
 		}
-		if err := s.Store.Cancel(request.TaskID); err != nil {
+		var record TaskRecord
+		var err error
+		if canceler, ok := s.Control.(interface {
+			CancelTask(context.Context, string) (TaskRecord, error)
+		}); ok {
+			record, err = canceler.CancelTask(ctx, request.TaskID)
+		} else if err = s.Store.Cancel(request.TaskID); err == nil {
+			record, err = s.Store.Get(request.TaskID)
+		}
+		if err != nil {
 			response.Error = err.Error()
 			return response
 		}
-		record, _ := s.Store.Get(request.TaskID)
 		response.OK, response.Task = true, &record
 		return response
 	case ActionRollback:
@@ -464,16 +559,9 @@ func (s *UnixServer) dispatch(ctx context.Context, request ProtocolRequest) Prot
 			response.OK, response.Task = true, &record
 			return response
 		}
-		if record.Committed {
-			response.Error = "committed task requires a new compatibility review before rollback"
-			return response
-		}
-		if record.Phase != PhaseFailed && record.Phase != PhaseRecoveryRequired {
-			response.Error = fmt.Sprintf("task %q is not eligible for rollback from phase %s", record.TaskID, record.Phase)
-			return response
-		}
-		if !rollbackExecutionBoundary(record) {
-			response.Error = "task has no persisted service-switch boundary; preparation failures cannot be rolled back"
+		record, err = s.eligibleRecovery(request.TaskID)
+		if err != nil {
+			response.Error = err.Error()
 			return response
 		}
 		if s.Executor == nil {
@@ -623,7 +711,11 @@ func (s *UnixServer) runRollback(record TaskRecord) {
 		// must remain independent from the socket that accepted the request.
 		rollbackErr = s.Executor.Rollback(context.Background(), record)
 	}()
-	s.persistRollbackResult(record.TaskID, rollbackErr)
+	// A rejected request has not touched the machine. Never let it
+	// replace a newer workflow's gate or convert old history to recovery.
+	if !errors.Is(rollbackErr, errRollbackAdmission) {
+		s.persistRollbackResult(record.TaskID, rollbackErr)
+	}
 }
 
 func (s *UnixServer) persistApplyResult(taskID string, applyErr error) {
@@ -660,6 +752,11 @@ func (s *UnixServer) persistApplyResult(taskID string, applyErr error) {
 	}
 	message := applyErr.Error()
 	_ = s.Store.UpdateMetadata(taskID, func(task *TaskRecord) error {
+		if task.FailurePhase == "" && s.Gate != nil {
+			if state, err := s.Gate.Load(); err == nil && state.TaskID == taskID && state.Mode != GateNormal {
+				rememberFailurePhase(task, record)
+			}
+		}
 		if task.Error == "" {
 			task.Error = message
 		} else if task.Error != message && !strings.Contains(task.Error, message) {

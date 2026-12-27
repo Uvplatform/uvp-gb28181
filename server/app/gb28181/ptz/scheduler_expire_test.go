@@ -39,7 +39,7 @@ func TestExpireApplicationLocksByPrimaryKeyAndPreservesResponses(t *testing.T) {
 			return
 		}
 		responseArrived = true
-		tx.AddError(fixture.db.Model(&gbmodels.GbPTZOperation{}).Where("id = ?", operations[0].ID).
+		_ = tx.AddError(fixture.db.Model(&gbmodels.GbPTZOperation{}).Where("id = ?", operations[0].ID).
 			Update("status", gbmodels.PTZOperationAccepted).Error)
 	}))
 	var updates []string

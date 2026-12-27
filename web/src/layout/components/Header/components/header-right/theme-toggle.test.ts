@@ -17,11 +17,11 @@ describe("header theme toggle", () => {
   });
 
   it("switches directly between light and night blue-gray without a style dropdown", () => {
-    const tabsSource = readSource("src/layout/components/Tabs/index.vue");
+    const headerActions = readSource("src/layout/components/Header/components/header-right/index.vue");
     const settingsSource = readSource("src/layout/components/Header/components/theme-settings/index.vue");
 
-    expect(tabsSource).toContain('@click="toggleThemeMode"');
-    expect(tabsSource).not.toContain("onThemeModeSelect");
+    expect(headerActions).toContain('@click="toggleThemeMode"');
+    expect(headerActions).not.toContain("onThemeModeSelect");
     expect(settingsSource).not.toContain("暗色风格");
   });
 
@@ -62,7 +62,9 @@ describe("header theme toggle", () => {
     const overridesSource = readSource("src/styles/arco-overrides.scss");
 
     expect(overridesSource).toMatch(/\.arco-select-view\s*\{[^}]*background:\s*var\(--uvp-dialog-control-bg\)/s);
-    expect(overridesSource).toMatch(/\.arco-select-dropdown\s*\{[^}]*background:\s*var\(--uvp-popconfirm-bg\)/s);
+    expect(overridesSource).toMatch(
+      /\.arco-select-dropdown(?:,\s*\.arco-tree-select-popup)?\s*\{[^}]*background:\s*var\(--uvp-popconfirm-bg\)/s
+    );
     expect(overridesSource).toMatch(/\.arco-select-option\s*\{[^}]*background:\s*var\(--uvp-popconfirm-bg\)/s);
     expect(overridesSource).toMatch(/\.arco-dropdown\s*\{[^}]*background:\s*var\(--uvp-popconfirm-bg\)/s);
   });
@@ -70,10 +72,13 @@ describe("header theme toggle", () => {
   it("keeps custom primary buttons visually active in dark mode", () => {
     const overridesSource = readSource("src/styles/arco-overrides.scss");
 
-    expect(overridesSource).toMatch(/body\[arco-theme="dark"\]\s+button\.btn-primary\s*\{/);
-    expect(overridesSource).toMatch(/button\.btn-primary:not\(:disabled\):hover/);
-    expect(overridesSource).toMatch(/button\.btn-primary:not\(:disabled\):active/);
-    expect(overridesSource).toMatch(/button\.btn-primary:disabled/);
+    const darkPrimary = overridesSource.match(
+      /body\[arco-theme="dark"\]\s*\{\s*:is\(\.arco-btn-primary, button\.btn-primary\)[\s\S]*?\n\}/
+    )?.[0];
+    expect(darkPrimary).toContain("&:not(.arco-btn-disabled, [disabled])");
+    expect(darkPrimary).toMatch(/&:hover:not\(\.arco-btn-loading\)\s*\{[^}]*var\(--uvp-solid-hover-bg\)/);
+    expect(darkPrimary).toMatch(/&:active:not\(\.arco-btn-loading\)\s*\{[^}]*var\(--uvp-solid-active-bg\)/);
+    expect(darkPrimary).toMatch(/&\[disabled\]\s*\{[^}]*var\(--uvp-text-disabled\)/);
   });
 
   it("keeps the dark sidebar brand area on the navigation surface", () => {

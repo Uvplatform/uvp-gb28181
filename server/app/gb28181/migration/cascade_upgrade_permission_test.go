@@ -68,7 +68,7 @@ func TestCascadeUpgradePermissionSQLiteUpgradeAndFreshBaseline(t *testing.T) {
 				require.NoError(t, run(store, lock, fakeSource, &dbExecutor{db: db}, probe))
 			}
 			var row struct {
-				Name                      string
+				Name                       string
 				PTZEnabled, UpgradeEnabled bool
 			}
 			require.NoError(t, db.Table("gb_cascade_platform").First(&row).Error)

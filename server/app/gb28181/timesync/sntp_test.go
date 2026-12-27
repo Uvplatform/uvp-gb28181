@@ -61,7 +61,7 @@ func TestQueryOnceReturnsServerOffset(t *testing.T) {
 func TestQueryOnceRejectsKissOfDeath(t *testing.T) {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	go func() {
 		buffer := make([]byte, 256)
 		if _, peer, readErr := conn.ReadFrom(buffer); readErr == nil {
@@ -93,7 +93,7 @@ func TestQueryOnceTimesOut(t *testing.T) {
 func TestQueryOnceCapsAttemptByTimeoutNotByContextDeadline(t *testing.T) {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer conn.Close() // 端口占着但没人回包：读会一直等到 deadline
+	defer func() { _ = conn.Close() }() // 端口占着但没人回包：读会一直等到 deadline
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -158,7 +158,7 @@ func TestQueryRetriesDroppedPackets(t *testing.T) {
 func TestQueryDoesNotRetryRefusal(t *testing.T) {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	requests := make(chan int, 8)
 	go func() {

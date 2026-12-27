@@ -198,7 +198,7 @@ func (controller *AlarmController) Stream(c *gin.Context) {
 
 	// 首帧先把开关状态送出去：关着时前端可以明确提示"已在服务配置里关闭"，
 	// 而不是让用户对着一个永远没消息的连接猜。
-	fmt.Fprintf(c.Writer, "event: ready\ndata: {\"enabled\":%t}\n\n", gbconfig.AlarmPopupEnabled())
+	_, _ = fmt.Fprintf(c.Writer, "event: ready\ndata: {\"enabled\":%t}\n\n", gbconfig.AlarmPopupEnabled())
 	c.Writer.Flush()
 
 	// 可见部门集合在连接建立时算一次：告警是低频事件，但每条都重算要打

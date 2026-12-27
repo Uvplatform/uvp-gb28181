@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
+	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 // 发布基线产物的方言脚本。它们必须结构一致 —— 这是历史事故的直接防线：
@@ -571,58 +573,28 @@ func TestReleaseFilesDropOnlyTablesTheyRecreate(t *testing.T) {
 	}
 }
 
-// TestLiveMigrationDirectoryRetainsUpgradeHistory 锁定迁移目录的升级契约：
-// 历史增量迁移继续保留供存量库升级/回滚，合并点标记也必须存在且为空操作。
-//
-// 为什么这条必须存在：
-//  1. `//go:embed migrations/*.sql` 是**非递归**的，并且 glob 匹配不到任何文件时
-//     `go build` 直接失败 —— 合并点标记必须始终存在。
-//  2. 合并点标记是**运行时依赖不是文档**：执行器的
-//     `if len(applied) == 0 && len(names) > 0` 是「快照库（基线化）」与
-//     「老基线库（必须拒绝）」的区分点。names 为空 → 整段跳过 → 静默假成功。
-//
-// 「迁移建过的表是否都进了基线」这条保证现在由
-// `capture_schema.py --check`（对活库比对 IR）与
-// TestReleaseFilesMatchIntermediateRepresentation 共同承担 —— 前者比扫描迁移文件更强，
-// 因为迁移文件的并集本来就只是开发库的一个真子集。
-func TestLiveMigrationDirectoryRetainsUpgradeHistory(t *testing.T) {
-	dir := filepath.Join("gb28181", "migrations")
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		// 增量迁移已在 2026-09-22 退役：migrations/ 整体清理，三方言全量脚本成为唯一真源，
-		// gb28181/ 下只剩 embed.go（空 embed.FS）。此时期望「目录不存在」。
-		// 若日后重新引入迁移目录，下面的断言会自动恢复生效，不必改回来。
-		t.Skipf("增量迁移目录已退役（%s 不存在），跳过升级历史保留断言", dir)
-	}
+// The currently supported upgrades ship in embed.FS. Migration fixtures from
+// before the baseline cutoff remain available for historical contract tests.
+func TestMigrationHistoryAndEmbeddedFiles(t *testing.T) {
+	names, err := testsql.ArchivedMigrations()
 	require.NoError(t, err)
-
-	var sqlFiles, markerFiles []string
-	for _, entry := range entries {
-		require.Falsef(t, entry.IsDir(), "%s 下不应有子目录", dir)
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".sql") {
-			continue
-		}
-		sqlFiles = append(sqlFiles, name)
-		if strings.Contains(strings.ToLower(name), "merge-point") {
-			markerFiles = append(markerFiles, name)
-		}
+	for _, historical := range []string{
+		"2026-09-21-openapi-capability-catalog.sql",
+		"2026-09-21-openapi-capability-catalog-postgresql.sql",
+		"2026-09-21-openapi-capability-catalog-sqlserver.sql",
+	} {
+		require.Contains(t, names, historical)
 	}
-	require.NotEmpty(t, sqlFiles, "%s 下至少要有迁移或合并点标记", dir)
-	require.Len(t, markerFiles, 1, "合并点标记必须唯一")
-	require.Contains(t, sqlFiles, "2026-09-21-openapi-capability-catalog.sql")
-	require.Contains(t, sqlFiles, "2026-09-21-openapi-capability-catalog-postgresql.sql")
-	require.Contains(t, sqlFiles, "2026-09-21-openapi-capability-catalog-sqlserver.sql")
-
-	// 标记必须是「拆语句后 0 条」的安全空操作：它只承担基线语义，不执行任何 DDL。
-	body := string(mustRead(t, filepath.Join(dir, markerFiles[0])))
-	for _, line := range strings.Split(body, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
-			continue
-		}
-		require.Failf(t, "合并点标记必须是纯注释",
-			"%s 含可执行语句: %q —— 它在每次全新装库时都会被执行，不能带 DDL", markerFiles[0], trimmed)
+	entries, err := migrationsfs.FS.ReadDir("migrations")
+	require.NoError(t, err)
+	require.NotEmpty(t, entries)
+	for _, entry := range entries {
+		name := entry.Name()
+		require.False(t, entry.IsDir())
+		require.True(t, strings.HasSuffix(name, ".sql"), name)
+		body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+		require.NoError(t, err)
+		require.Equal(t, mustRead(t, filepath.Join("gb28181", "migrations", name)), body, name)
 	}
 }
 

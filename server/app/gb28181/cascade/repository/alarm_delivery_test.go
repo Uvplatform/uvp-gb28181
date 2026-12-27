@@ -84,7 +84,7 @@ func TestAlarmDeliveryDuplicateInsertErrorRequiresExistingKey(t *testing.T) {
 	require.True(t, created)
 	// SQL Server's GORM create path ignores a conflict target on a non-primary
 	// unique key. Its duplicate-key error is safe only after verifying that key.
-	require.NoError(t, repo.db.Callback().Create().Before("gorm:create").Register("test:duplicate", func(db *gorm.DB) { db.AddError(fmt.Errorf("insert rejected")) }))
+	require.NoError(t, repo.db.Callback().Create().Before("gorm:create").Register("test:duplicate", func(db *gorm.DB) { _ = db.AddError(fmt.Errorf("insert rejected")) }))
 	created, err = repo.EnqueueAlarmDelivery(t.Context(), &model.GbCascadeAlarmDelivery{DeliveryKey: "original", Payload: []byte("changed")})
 	require.NoError(t, err)
 	require.False(t, created)

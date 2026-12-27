@@ -1,6 +1,9 @@
 package upgrade
 
-import "sort"
+import (
+	"sort"
+	"time"
+)
 
 // StatusTaskLimit 是状态响应里携带的「最近任务」条数上限。
 //
@@ -32,11 +35,15 @@ func RecentTaskSummaries(records []TaskRecord, limit int) []TaskRecord {
 }
 
 // SortTasksByUpdatedAt 按更新时间倒序排序，返回新切片（不改调用方的顺序）。
-// 时间戳是固定宽度的 RFC3339，字符串比较即可；缺失时间的排最后。
+// RFC3339Nano 会省略末尾的零。按时间值排序，整秒和小数秒不能按字典序比较。
 func SortTasksByUpdatedAt(records []TaskRecord) []TaskRecord {
 	sorted := append([]TaskRecord(nil), records...)
+	times := make(map[string]time.Time, len(records))
+	for _, r := range records {
+		times[r.UpdatedAt], _ = time.Parse(time.RFC3339Nano, r.UpdatedAt)
+	}
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return sorted[i].UpdatedAt > sorted[j].UpdatedAt
+		return times[sorted[i].UpdatedAt].After(times[sorted[j].UpdatedAt])
 	})
 	return sorted
 }
@@ -55,13 +62,14 @@ func PageTasks(records []TaskRecord, page, pageSize int) ([]TaskRecord, int) {
 	if page <= 0 {
 		page = 1
 	}
-	start := (page - 1) * pageSize
-	if start >= total {
+	// Compare before multiplying an arbitrary page number by the page size.
+	if total == 0 || page-1 > (total-1)/pageSize {
 		return []TaskRecord{}, total
 	}
-	end := start + pageSize
-	if end > total {
-		end = total
+	start := (page - 1) * pageSize
+	end := total
+	if pageSize < total-start {
+		end = start + pageSize
 	}
 	return append([]TaskRecord(nil), sorted[start:end]...), total
 }

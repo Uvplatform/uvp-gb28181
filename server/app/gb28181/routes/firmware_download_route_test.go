@@ -23,10 +23,11 @@ import (
 // 错误只在浏览器访问那个不存在的路径时才暴露。
 //
 // ⛔ 判据不能只是"engine.Routes() 里能查到这条路径"：gin 只比对注册时的**字面量**，
-//   哪怕路径末段被写成静态段（downloa + :tok + en 拼一起）字面量仍等于常量，
-//   而真拿 token 去请求会落到不存在的 handler。所以这里**必须发一个真实请求**，
-//   验证它匹配到的是固件下载 handler 而不是 404 —— 这才是"点下载会不会 404"的
-//   真实判据，也才拦得住"编译通过但路由走歪"的单边漂移。
+//
+//	哪怕路径末段被写成静态段（downloa + :tok + en 拼一起）字面量仍等于常量，
+//	而真拿 token 去请求会落到不存在的 handler。所以这里**必须发一个真实请求**，
+//	验证它匹配到的是固件下载 handler 而不是 404 —— 这才是"点下载会不会 404"的
+//	真实判据，也才拦得住"编译通过但路由走歪"的单边漂移。
 func TestRegisterContentRoutesFirmwareDownloadPathMatchesTokenService(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

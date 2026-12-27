@@ -456,7 +456,8 @@ func operationResult(operation gbmodels.GbPTZOperation, child *gbmodels.GbPTZOpe
 		DeviceResult: operation.DeviceResult, ErrorCode: operation.ErrorCode, ResponseAt: operation.ResponseAt,
 		ResponseHasData: operation.ResponseHasData, Reconciliation: Reconciliation{State: "not_applicable"},
 	}
-	if operation.Action == runtimeptz.ActionApplyDeviceConfig || operation.Action == "apply_video_params" {
+	switch operation.Action {
+	case runtimeptz.ActionApplyDeviceConfig, "apply_video_params":
 		result.Reconciliation = Reconciliation{State: "pending"}
 		if child != nil {
 			state := runtimeptz.DeriveDeviceConfigReconcileState(child)
@@ -468,7 +469,7 @@ func operationResult(operation gbmodels.GbPTZOperation, child *gbmodels.GbPTZOpe
 				ResponseHasData: child.ResponseHasData, ErrorCode: child.ErrorCode, CompletedAt: child.CompletedAt,
 			}
 		}
-	} else if operation.Action == runtimeptz.ActionRefreshDeviceConfigs || operation.Action == "refresh_video_params" {
+	case runtimeptz.ActionRefreshDeviceConfigs, "refresh_video_params":
 		result.Reconciliation = Reconciliation{State: "pending", OperationID: operation.OperationID, Status: string(operation.Status), ResponseHasData: operation.ResponseHasData, ErrorCode: operation.ErrorCode, CompletedAt: operation.CompletedAt}
 		if operation.Status == gbmodels.PTZOperationAccepted {
 			state := runtimeptz.DeriveDeviceConfigReconcileState(&operation)
@@ -547,7 +548,8 @@ func validOperationID(value string) bool {
 		return false
 	}
 	for _, char := range value {
-		if !((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || strings.ContainsRune("-_.", char)) {
+		allowed := (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || strings.ContainsRune("-_.", char)
+		if !allowed {
 			return false
 		}
 	}

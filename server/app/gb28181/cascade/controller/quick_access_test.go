@@ -23,7 +23,7 @@ func TestQuickAccessHTTPReturnsPayloadAndNeverNeedsCascadeRuntime(t *testing.T) 
 			w.WriteHeader(http.StatusGone)
 			return
 		}
-		fmt.Fprint(w, `{"code":0,"data":{"serverId":"34020000002000000001","domain":"3402000000","ip":"192.168.1.10","port":5060,"transport":"tcp","password":"private-password"}}`)
+		_, _ = fmt.Fprint(w, `{"code":0,"data":{"serverId":"34020000002000000001","domain":"3402000000","ip":"192.168.1.10","port":5060,"transport":"tcp","password":"private-password"}}`)
 	}))
 	defer upstream.Close()
 	ctrl := NewManagementController(nil, nil)

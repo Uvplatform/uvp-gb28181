@@ -44,7 +44,8 @@ func TestLoggingBaseHTTPFailure(t *testing.T) {
 	defer func() { app.ZapLog, app.Response = oldLog, oldResponse }()
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("GET", "/", nil).WithContext(logging.WithContext(context.Background(), logging.WithIdentity(rt.Root, zap.String("request_id", "base-test"))))
-	Common{}.Fail(c, "fixture-secret", errors.New("fixture-secret"))
+	requestError := errors.New("password=fixture-secret")
+	Common{}.Fail(c, "invalid request", requestError)
 	if !strings.Contains(b.String(), `"request_id":"base-test"`) || !strings.Contains(b.String(), `"event":"http.operation_rejected"`) {
 		t.Fatalf("failure not correlated: %s", b.String())
 	}
@@ -63,7 +64,7 @@ func TestLoggingBaseHTTPFailure(t *testing.T) {
 				t.Error("abort behavior changed")
 			}
 		}()
-		Common{}.FailAndAbort(c, "fixture-secret", errors.New("fixture-secret"))
+		Common{}.FailAndAbort(c, "invalid request", requestError)
 	}()
 	if strings.Count(b.String(), `"event":"http.operation_rejected"`) != 1 || strings.Contains(b.String(), "fixture-secret") {
 		t.Fatal("aborted failure unsafe or duplicated")
@@ -71,7 +72,7 @@ func TestLoggingBaseHTTPFailure(t *testing.T) {
 	b.Reset()
 	// 5xx 是我方内部故障，仍留 ERROR，并换成另一个 event 名 —— 同一出口的两种语义
 	// 不能共用一个名字，否则按 event 名聚合会混两种等级（见 event_level_divergence）。
-	Common{}.Fail(c, "fixture-secret", errors.New("fixture-secret"), http.StatusInternalServerError)
+	Common{}.Fail(c, "internal error", requestError, http.StatusInternalServerError)
 	if !strings.Contains(b.String(), `"event":"http.operation_failed"`) || !strings.Contains(b.String(), `"level":"error"`) {
 		t.Fatalf("5xx must stay ERROR: %s", b.String())
 	}

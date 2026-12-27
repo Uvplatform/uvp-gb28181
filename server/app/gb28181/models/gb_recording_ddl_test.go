@@ -1,11 +1,11 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 )
 
 func TestRecordingFileDDLStaysWithinInnoDBKeyLimit(t *testing.T) {
@@ -16,7 +16,7 @@ func TestRecordingFileDDLStaysWithinInnoDBKeyLimit(t *testing.T) {
 		filepath.Join(serverRoot, "resource/database/gb28181/migrations/2026-07-22-channel-cloud-recording.sql"),
 	}
 	for _, file := range files {
-		content, err := os.ReadFile(file)
+		content, err := testsql.ReadFile(file)
 		if err != nil {
 			t.Fatalf("读取 %s: %v", file, err)
 		}

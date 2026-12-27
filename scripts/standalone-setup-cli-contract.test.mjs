@@ -112,12 +112,14 @@ function psCalls(text) {
 
   const subs = new Set();
   const flags = new Set();
+  const setupArrays = new Set([...joined.matchAll(/&\s+\$SetupExe\s+@(\w+)/g)].map(m => m[1]));
 
   // ① 直接调用：`& $SetupExe db-init --baseline …`
   //    ⛔ flag 只在这一类行里收，不收全文 —— 见下面 ② 的教训。
   for (const line of joined.split('\n')) {
-    if (!line.includes('$SetupExe')) continue;
-    for (const m of line.matchAll(/\$SetupExe\s+([a-z][a-z0-9-]*)/g)) subs.add(m[1]);
+    const call = line.match(/&\s+\$SetupExe\s+['"]?([a-z][a-z0-9-]*)/);
+    if (!call) continue;
+    subs.add(call[1]);
     collectFlags(line, flags);
   }
 
@@ -131,7 +133,8 @@ function psCalls(text) {
   //    ⛔⛔ 必须支持 `+=`：`$syncArgs += @('--zlm-ffmpeg', …)` 是追加写法，
   //      只认 `= @(` 会漏掉它 —— 2026-11-26 修 `--ffmpeg-bin` 时才暴露：
   //      Windows 侧那个键从来没进过比对集合（它本身是对的，但门禁看不见它）。
-  for (const m of joined.matchAll(/\$(\w*[Aa]rgs)\s*\+?=\s*@\(([^()]*)\)/g)) {
+  for (const m of joined.matchAll(/\$(\w+)\s*\+?=\s*@\(((?:[^()]|\([^()]*\))*)\)/g)) {
+    if (!setupArrays.has(m[1])) continue;
     const inner = m[2];
     const first = inner.match(/'([a-z][a-z0-9-]*)'/);
     if (first) subs.add(first[1]);

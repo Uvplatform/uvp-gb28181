@@ -203,8 +203,10 @@ done`,
 
 const HELPERS = [
   fn('has_pgrep'),
+  fn('is_updater_cli'),
   fn('proc_pids_by_exe'),
   fn('proc_alive_by_exe'),
+  fn('proc_pids_under_root_by_name'),
   '_no_pgrep_noted=""',
   fn('note_no_pgrep_once'),
   fn('stop_by_pidfile'),
@@ -456,5 +458,24 @@ printf 'MODE=%s\\n' "$(stat -c '%a' "$ROOT" 2>/dev/null || stat -f '%Lp' "$ROOT"
   } finally {
     chmodSync(base, 0o700);
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('重启升级助手时不能把等待中的 upgrade 客户端当成守护进程', async () => {
+  const pkg = makePkg();
+  writeFileSync(join(pkg.root, 'upgrade'), 'while :; do sleep 1; done\n');
+  const cli = spawn(BASH, ['upgrade'], { argv0: pkg.bin, cwd: pkg.root, stdio: 'ignore' });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(alive(cli.pid), true);
+    for (const pidfile of [false, true]) {
+      if (pidfile) writeFileSync(pkg.pidFile, String(cli.pid));
+      const probe = runHarness(pkg, 'if updater_running; then exit 9; fi; stop_updater');
+      assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+      assert.equal(alive(cli.pid), true, '客户端被当作后台助手停止了');
+    }
+  } finally {
+    cli.kill('SIGKILL');
+    pkg.cleanup();
   }
 });

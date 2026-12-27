@@ -58,7 +58,9 @@ func cascadeAudioBindingFixture(t *testing.T) (*gorm.DB, *repository.GormReposit
 }
 
 // 真机（大华，2026-10-24 抓包）发起广播音频 INVITE 时把收件人写成**通道编码**：
-//   INVITE sip:37010301021320000006@<平台>:52064
+//
+//	INVITE sip:37010301021320000006@<平台>:52064
+//
 // 平台编码反而没出现在收件人里。这种写法必须仍能匹配到本次广播，否则设备只能
 // 收到 403，语音广播整条链路就是断的。
 func TestCascadeAudioPullAcceptsInviteAddressedToChannelCode(t *testing.T) {
@@ -89,9 +91,11 @@ func TestCascadeAudioPullRejectsInviteAddressedElsewhere(t *testing.T) {
 }
 
 // 2026-10-24 大华真机抓包原样（收件人写通道编码 + Subject 里 SSRC 是十六进制）：
-//   INVITE sip:37010301021320000006@<平台>:52064
-//   Subject: 34020000012000000001:03d7a8ef3276a8ef327,37010301021320000006:0552354c54f3354c54f
-//   v=0 ... s=Play ... m=audio 9728 RTP/AVP 8 96 ... a=recvonly ... y=0003363721
+//
+//	INVITE sip:37010301021320000006@<平台>:52064
+//	Subject: 34020000012000000001:03d7a8ef3276a8ef327,37010301021320000006:0552354c54f3354c54f
+//	v=0 ... s=Play ... m=audio 9728 RTP/AVP 8 96 ... a=recvonly ... y=0003363721
+//
 // 这套信封必须能匹配；否则语音广播永远停在 488。
 func TestCascadeAudioPullAcceptsDahuaBroadcastEnvelope(t *testing.T) {
 	if !authoritytest.InProcess(t) {

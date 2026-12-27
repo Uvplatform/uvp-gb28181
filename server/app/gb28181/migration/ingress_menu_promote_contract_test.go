@@ -55,7 +55,7 @@ func TestIngressMenuPromoteDownMigrations(t *testing.T) {
 func TestIngressMenuPromoteSeedAndBaselines(t *testing.T) {
 	seed, err := os.Open(filepath.Join("..", "..", "..", "resource", "database", "baseline", "seeds", "sys_menu.jsonl"))
 	require.NoError(t, err)
-	defer seed.Close()
+	defer func() { _ = seed.Close() }()
 
 	type menuSeedRow struct {
 		ID       int    `json:"id"`

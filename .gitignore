@@ -83,6 +83,7 @@ test-long-text.json
 # Local credential keys
 **/secrets/cascade.key
 **/secrets/.cascade-key-*
+**/secrets/storage.key
 
 # 出包脚本的"预置源码包"目录（UVP_SRCDIR 指向它，容器里挂成 /src/.uvp-src）。
 # 装的是 nginx/openssl/pcre2/zlib/redis 的官方 tar 包，合计 ~25MB ——

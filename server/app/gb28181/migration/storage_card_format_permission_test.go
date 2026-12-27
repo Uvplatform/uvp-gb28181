@@ -1,10 +1,10 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -63,7 +63,7 @@ func TestStorageCardFormatPermissionIsScopedIdempotentAndReversible(t *testing.T
 			}
 
 			path := filepath.Join("../../../resource/database/gb28181/migrations", storageCardFormatMigration+suffix)
-			upBytes, err := os.ReadFile(path + ".sql")
+			upBytes, err := testsql.ReadFile(path + ".sql")
 			require.NoError(t, err)
 
 			run := func(body string) {
@@ -82,7 +82,7 @@ func TestStorageCardFormatPermissionIsScopedIdempotentAndReversible(t *testing.T
 			require.Contains(t, string(upBytes), "-- storage-card-format-permissions:end",
 				"up 迁移缺少权限段终点标记")
 
-			sections := strings.Split(string(upBytes), "-- storage-card-format-permissions:start")
+			sections := strings.SplitN(string(upBytes), "-- storage-card-format-permissions:start", 2)
 			require.Len(t, sections, 2, "up 迁移缺少权限段标记（行为测试按它切分）")
 			permissionSection := sections[1]
 			run(permissionSection)
@@ -132,7 +132,7 @@ func TestStorageCardFormatPermissionIsScopedIdempotentAndReversible(t *testing.T
 				require.Equal(t, want, count, query)
 			}
 
-			downBytes, err := os.ReadFile(path + "-down.sql")
+			downBytes, err := testsql.ReadFile(path + "-down.sql")
 			require.NoError(t, err)
 			run(string(downBytes))
 			run(string(downBytes)) // down 也必须幂等
@@ -162,11 +162,9 @@ func TestStorageCardFormatPermissionIsScopedIdempotentAndReversible(t *testing.T
 // 库上永远不会出现，增量迁移补不回来 —— 表现是"服务起得来、接口恒 403"。
 func TestStorageCardFormatPermissionIncludedInFreshSchemas(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		body, err := os.ReadFile(filepath.Join("../../../resource/database", name))
+		body, err := testsql.ReadFile(filepath.Join("../../../resource/database", name))
 		require.NoError(t, err)
 		for _, token := range []string{
-			"-- storage-card-format-permissions:start",
-			"-- storage-card-format-permissions:end",
 			storageCardFormatPermissionCode,
 			storageCardFormatAPIPath,
 		} {

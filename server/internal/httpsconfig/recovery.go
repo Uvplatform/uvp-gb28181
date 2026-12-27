@@ -65,7 +65,7 @@ func (m *Manager) verifyCurrentServices() error {
 		}
 		info, err := parseCertificate(crt, key, false)
 		if err != nil {
-			return fmt.Errorf("Nginx 当前证书无法校验: %w", err)
+			return fmt.Errorf("无法校验 Nginx 当前证书: %w", err)
 		}
 		port, fingerprint = settings.Port, info.Fingerprint
 	}
@@ -84,7 +84,7 @@ func (m *Manager) verifyCurrentServices() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := m.nginxProbe(ctx, port, fingerprint, settings.Enabled); err != nil {
-		return fmt.Errorf("Nginx 当前入口未通过复核: %w", err)
+		return fmt.Errorf("复核 Nginx 当前入口失败: %w", err)
 	}
 	for _, port := range ports {
 		if err := m.probe(ctx, port, info.Fingerprint, true); err != nil {

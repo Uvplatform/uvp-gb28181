@@ -27,7 +27,35 @@ export interface UpgradeManifest {
   artifacts: UpgradeArtifact[];
 }
 
+export interface UpgradeBackupPart {
+  planned_files: number;
+  planned_bytes: number;
+  files: number;
+  bytes: number;
+  elapsed_ms: number;
+}
+
+/** Display-only measurements. Their absence never means a backup can be skipped. */
+export interface UpgradeBackup {
+  task_id: string;
+  stage: "planned" | "database" | "files" | "program" | "complete" | "failed";
+  dialect?: string;
+  method?: "pages" | "compact" | "dump";
+  planned_files: number;
+  planned_file_bytes: number;
+  planned_database_bytes?: number;
+  files: number;
+  file_bytes: number;
+  database_bytes: number;
+  elapsed_ms: number;
+  database_ms: number;
+  config?: UpgradeBackupPart;
+  data?: UpgradeBackupPart;
+  program?: UpgradeBackupPart;
+}
+
 export interface UpgradeTask {
+  backup?: UpgradeBackup;
   release_notes?: string;
   published_at?: string;
   task_id: string;
@@ -61,6 +89,7 @@ export interface UpgradeStatus {
   releaseSourceConfigured: boolean;
   capabilities: { onlineCheck: boolean; offlineImport: boolean; apply: boolean; rollback: boolean; updaterProtocol: number };
   activeTask?: UpgradeTask;
+  rollbackTaskId?: string;
   /** 最近的任务摘要（不含更新说明正文），条数由后端固定，与历史总量无关 */
   tasks: UpgradeTask[];
   /** 全部历史任务条数；老后端不返回，此时按 tasks.length 处理 */
@@ -98,6 +127,7 @@ const progressPhases = new Set([
   "committing",
   "succeeded",
   "failed",
+  "cancelled",
   "rolled_back",
   "recovery_required"
 ]);
@@ -242,7 +272,9 @@ export const getServiceUpgradeMigrationPlan = () =>
 export const checkServiceUpgrade = () =>
   http.request<BaseResult<{ manifest: UpgradeManifest; artifact: UpgradeArtifact; currentVersion: string; hasUpdate: boolean }>>(
     "post",
-    baseUrlApi("system/upgrade/check")
+    baseUrlApi("system/upgrade/check"),
+    { timeout: 125000 },
+    { showErrorMessage: false }
   );
 
 export const importServiceUpgrade = (file: File, onUploadProgress?: (event: AxiosProgressEvent) => void) => {
@@ -257,12 +289,20 @@ export const importServiceUpgrade = (file: File, onUploadProgress?: (event: Axio
 };
 
 export const getServiceUpgradeImport = (id: string) =>
-  http.request<BaseResult<UpgradeImportJob>>("get", baseUrlApi(`system/upgrade/import/${encodeURIComponent(id)}`));
+  http.request<BaseResult<UpgradeImportJob>>("get", baseUrlApi(`system/upgrade/import/${encodeURIComponent(id)}`), undefined, {
+    showErrorMessage: false
+  });
 
 export const createServiceUpgradeTask = (idempotencyKey: string, targetDigest: string) =>
-  http.request<BaseResult<UpgradeTask>>("post", baseUrlApi("system/upgrade/tasks"), {
-    data: { idempotencyKey, targetDigest }
-  });
+  http.request<BaseResult<UpgradeTask>>(
+    "post",
+    baseUrlApi("system/upgrade/tasks"),
+    {
+      data: { idempotencyKey, targetDigest },
+      timeout: 125000
+    },
+    { showErrorMessage: false }
+  );
 
 export const getServiceUpgradeTask = (id: string) =>
   http.request<BaseResult<UpgradeTask>>("get", baseUrlApi(`system/upgrade/tasks/${encodeURIComponent(id)}`));

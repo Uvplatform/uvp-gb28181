@@ -141,7 +141,7 @@ func TestTransactionalHelperDoesNotCreateMissingPolicySchema(t *testing.T) {
 func TestTransactionalHelperRejectsInvalidTransactionAndModel(t *testing.T) {
 	db := transactionPolicyDB(t, true)
 	failed := db.Session(&gorm.Session{})
-	failed.AddError(errors.New("transaction failed"))
+	_ = failed.AddError(errors.New("transaction failed"))
 	for _, candidate := range []*gorm.DB{nil, db, failed} {
 		helper, err := NewTransactionalHelper(candidate, testModelConfig, "test_", "policy_rules")
 		require.Error(t, err)

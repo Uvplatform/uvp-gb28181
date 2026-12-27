@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +18,7 @@ func TestCustomGroupMigrationContracts(t *testing.T) {
 	}
 	for dialect, name := range files {
 		t.Run(dialect, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+			body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 			require.NoError(t, err)
 			text := normalizeAlarmDDL(string(body))
 			for _, token := range []string{
@@ -33,7 +33,7 @@ func TestCustomGroupMigrationContracts(t *testing.T) {
 			require.NotContains(t, text, "deleted_at")
 		})
 	}
-	mysqlBody, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations/2026-08-02-device-directory-custom-groups.sql"))
+	mysqlBody, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations/2026-08-02-device-directory-custom-groups.sql"))
 	require.NoError(t, err)
 	require.Contains(t, strings.ToLower(string(mysqlBody)), "`path`(191)", "utf8mb4 path index must stay below MySQL's 3072-byte key limit")
 }
@@ -46,7 +46,7 @@ func TestCustomGroupDownMigrationsProtectData(t *testing.T) {
 		"2026-08-02-device-directory-custom-groups-sqlserver-down.sql",
 	}
 	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err)
 		text := normalizeAlarmDDL(string(body))
 		require.Contains(t, text, "gb_custom_group_device")
@@ -63,7 +63,7 @@ func TestCustomGroupFreshSchemasMatchMigration(t *testing.T) {
 		"resource/database/postgresql_converted.sql",
 		"resource/database/sqlserver_converted.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, path))
+		body, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err)
 		text := normalizeAlarmDDL(string(body))
 		group := ddlTableSection(text, "gb_custom_group")
@@ -75,7 +75,7 @@ func TestCustomGroupFreshSchemasMatchMigration(t *testing.T) {
 			require.Contains(t, member, token, path)
 		}
 	}
-	mysqlBody, err := os.ReadFile(filepath.Join(root, "resource/database/uvp-gb28181.sql"))
+	mysqlBody, err := testsql.ReadFile(filepath.Join(root, "resource/database/uvp-gb28181.sql"))
 	require.NoError(t, err)
 	require.Contains(t, strings.ToLower(string(mysqlBody)), "`path`(191)", "fresh MySQL schema must use the same bounded path index")
 }

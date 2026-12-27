@@ -37,7 +37,7 @@ func TestProgressStaticHTTPTracksUpgradeWithoutBusinessBackend(t *testing.T) {
 		}
 		var snapshot ProgressSnapshot
 		err = json.NewDecoder(response.Body).Decode(&snapshot)
-		response.Body.Close()
+		_ = response.Body.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,5 +229,36 @@ func TestProgressExpiredTerminalSnapshotIsRemoved(t *testing.T) {
 	}
 	if _, err := publisher.Watch(record.TaskID); err == nil {
 		t.Fatal("expired capability advertised")
+	}
+}
+
+func TestProgressHeartbeatSkipsBusyTaskIndexThenResumes(t *testing.T) {
+	store, record := prepareWorkflowTask(t)
+	root := filepath.Join(t.TempDir(), "updater-progress")
+	p, err := store.EnableProgress(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := filepath.Join(root, p.filename(record.TaskID))
+	if err := os.Remove(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireUpgradeLock(filepath.Join(store.root, "upgrade.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.Refresh()
+	unlockErr := lock.Close()
+	if err != nil || unlockErr != nil {
+		t.Fatalf("busy heartbeat: refresh=%v, unlock=%v", err, unlockErr)
+	}
+	if _, err := os.Stat(snapshot); !os.IsNotExist(err) {
+		t.Fatalf("heartbeat accessed the index while a writer held the lock: %v", err)
+	}
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(snapshot); err != nil {
+		t.Fatalf("heartbeat did not resume: %v", err)
 	}
 }

@@ -303,11 +303,12 @@ func TestDeviceTrafficViewersDefaultsToAllDeviceChannels(t *testing.T) {
 // casbin 中间件则负责「这个接口你有没有调它的权限」，两层各管一件事、互不重复。
 //
 // ⛔ 断言必须落在**「连接没被踢掉」**这个行为上，不要绑 HTTP 状态码：
-//   业务层的 FailAndAbort 是**抛 panic**（consts.RequestAborted），
-//   生产由 gin 中间件补上状态码；在测试里状态码仍是 recorder 的默认值 200。
-//   （我第一版断言 403 / NotEqual(200) 都是假断言 —— 一个测"文案"、
-//   一个测"gin 有没有帮我填状态码"，都不是我要保证的东西。）
-//   ⭐ 更普适：拦截层换了措辞、换了实现层次，行为断言都不会假失败。
+//
+//	业务层的 FailAndAbort 是**抛 panic**（consts.RequestAborted），
+//	生产由 gin 中间件补上状态码；在测试里状态码仍是 recorder 的默认值 200。
+//	（我第一版断言 403 / NotEqual(200) 都是假断言 —— 一个测"文案"、
+//	一个测"gin 有没有帮我填状态码"，都不是我要保证的东西。）
+//	⭐ 更普适：拦截层换了措辞、换了实现层次，行为断言都不会假失败。
 func TestDeviceTrafficKickRejectsOrdinaryUser(t *testing.T) {
 	controller, _, client := newDeviceTrafficControllerTest(t)
 	runTrafficHandler(t, http.MethodPost, "/?deviceId=device-1&channelId=channel-1",

@@ -49,7 +49,13 @@ type ControlService struct {
 	// production helper normally uses ReleaseSource and TrustedKeys below.
 	CheckRelease func(context.Context) (Manifest, error)
 	Preflight    func(context.Context) (PreflightSnapshot, error)
-	Now          func() time.Time
+	// Green packages check capacity and backup prerequisites without stopping
+	// the service. No database snapshot is created until after the stop.
+	CheckPrerequisites func(context.Context, TaskRecord) error
+	// Cheap identity read for polling. Only preparation and apply require
+	// the installed binary to inspect the database.
+	CurrentRelease func() (ReleaseIdentity, error)
+	Now            func() time.Time
 
 	prepareMu  sync.Mutex
 	sequenceMu sync.Mutex
@@ -61,6 +67,8 @@ type ControlService struct {
 	transfer   *TaskTransferProgress
 
 	workerMu       sync.Mutex
+	preparingID    string
+	cancelInFlight context.CancelFunc
 	prepareCancel  context.CancelFunc
 	prepareWake    chan struct{}
 	preparePending map[string]struct{}
@@ -84,6 +92,7 @@ type ControlCheckResult struct {
 }
 
 type ControlStatus struct {
+	RollbackTaskID          string       `json:"rollback_task_id,omitempty"`
 	CurrentVersion          string       `json:"current_version,omitempty"`
 	CurrentBuildID          string       `json:"current_build_id,omitempty"`
 	Deployment              string       `json:"deployment"`
@@ -234,9 +243,9 @@ func (s *ControlService) Status(ctx context.Context) (ControlStatus, error) {
 			status.UpdateCheck = &snapshot
 		}
 	}
-	if s != nil && s.Preflight != nil {
-		if snapshot, preflightErr := s.Preflight(ctx); preflightErr == nil {
-			status.CurrentVersion, status.CurrentBuildID = snapshot.CurrentVersion, snapshot.CurrentBuildID
+	if s != nil && s.CurrentRelease != nil {
+		if release, err := s.CurrentRelease(); err == nil {
+			status.CurrentVersion, status.CurrentBuildID = release.Version, release.BuildID
 		}
 	}
 	return status, nil
@@ -365,7 +374,7 @@ func (s *ControlService) importArchive(ctx context.Context, token string, preser
 	if err != nil {
 		return StagedArtifact{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if err := os.MkdirAll(s.StagingRoot, 0700); err != nil {
 		return StagedArtifact{}, fmt.Errorf("create helper staging root: %w", err)
 	}
@@ -436,7 +445,7 @@ func (s *ControlService) prepareImport(ctx context.Context, importID string) {
 	}
 	staged, err := s.importArchive(ctx, record.InboxToken, true)
 	if err != nil {
-		if controlWorkerCanceled(ctx, err) {
+		if ctx.Err() != nil {
 			return
 		}
 		failed, updateErr := s.ImportStore.Update(importID, func(current *ImportRecord) error {
@@ -490,6 +499,21 @@ func (s *ControlService) CreateTask(ctx context.Context, request ControlCreateTa
 	if !validProtocolText(request.IdempotencyKey, 256) || !validProtocolText(request.Actor, 128) || !validDigest(request.TargetDigest) {
 		return TaskRecord{}, errors.New("upgrade task request is invalid")
 	}
+	// An earlier submission may already have been accepted even if its
+	// response was lost. The store enforces the same binding on concurrent Submit.
+	records, err := s.Store.List()
+	if err != nil {
+		return TaskRecord{}, err
+	}
+	for _, r := range records {
+		if r.IdempotencyKey != request.IdempotencyKey {
+			continue
+		}
+		if r.Actor != request.Actor || !strings.EqualFold(r.TargetDigest, request.TargetDigest) {
+			return TaskRecord{}, ErrIdempotencyConflict
+		}
+		return r, nil
+	}
 	preflight, err := s.collectPreflight(ctx)
 	if err != nil {
 		return TaskRecord{}, err
@@ -542,7 +566,11 @@ func (s *ControlService) PrepareTask(ctx context.Context, request PrepareTaskReq
 	if record.Phase != PhaseFetching {
 		return record, nil
 	}
-	return s.persistPreparedTask(ctx, record.TaskID, staged, request.Source, preflight)
+	prepared, err := s.persistPreparedTask(ctx, record.TaskID, staged, request.Source, preflight)
+	if err != nil && ctx.Err() == nil {
+		s.failPendingTask(record.TaskID, err)
+	}
+	return prepared, err
 }
 
 func (s *ControlService) GetTask(ctx context.Context, taskID string) (TaskRecord, error) {
@@ -565,6 +593,13 @@ func (s *ControlService) CancelTask(ctx context.Context, taskID string) (TaskRec
 	if err := s.Store.Cancel(taskID); err != nil {
 		return TaskRecord{}, err
 	}
+	// Persist cancellation first. A late response must never revive this task.
+	s.workerMu.Lock()
+	delete(s.preparePending, taskID)
+	if s.preparingID == taskID && s.cancelInFlight != nil {
+		s.cancelInFlight()
+	}
+	s.workerMu.Unlock()
 	return s.Store.Get(taskID)
 }
 
@@ -574,26 +609,46 @@ func (s *ControlService) prepareCreatedTask(ctx context.Context, taskID string) 
 	}
 	s.prepareMu.Lock()
 	defer s.prepareMu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	s.workerMu.Lock()
+	s.preparingID, s.cancelInFlight = taskID, cancel
+	s.workerMu.Unlock()
+	defer func() {
+		cancel()
+		s.workerMu.Lock()
+		s.preparingID, s.cancelInFlight = "", nil
+		s.workerMu.Unlock()
+	}()
 	record, err := s.Store.Get(taskID)
 	if err != nil || !isControlPreparationPhase(record.Phase) {
 		return
 	}
 	preflight, err := s.collectPreflight(ctx)
 	if err != nil {
-		if !controlWorkerCanceled(ctx, err) {
+		if ctx.Err() == nil {
 			s.failPendingTask(taskID, err)
 		}
 		return
 	}
 	staged, source, err := s.prepareArtifact(ctx, taskID, record.TargetDigest, preflight)
+	// Retry a transient network timeout once. Never retry a bad signature,
+	// an incompatible package, or a cancellation of the preparation itself.
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+		staged, source, err = s.prepareArtifact(ctx, taskID, record.TargetDigest, preflight)
+	}
 	if err != nil {
-		if !controlWorkerCanceled(ctx, err) {
+		if ctx.Err() == nil {
 			s.failPendingTask(taskID, err)
 		}
 		return
 	}
 	if _, err := s.persistPreparedTask(ctx, taskID, staged, source, preflight); err != nil {
-		if !controlWorkerCanceled(ctx, err) {
+		if ctx.Err() == nil {
 			s.failPendingTask(taskID, err)
 		}
 	}
@@ -628,6 +683,18 @@ func (s *ControlService) persistPreparedTask(ctx context.Context, taskID string,
 			if err := s.persistPreparationMetadata(taskID, staged, source, preflight); err != nil {
 				return TaskRecord{}, err
 			}
+			if s.CheckPrerequisites != nil {
+				record, err = s.Store.Get(taskID)
+				if err != nil {
+					return TaskRecord{}, err
+				}
+				if record.Phase != PhasePreparing {
+					return TaskRecord{}, errors.New("upgrade preparation was cancelled")
+				}
+				if err := s.CheckPrerequisites(ctx, record); err != nil {
+					return TaskRecord{}, fmt.Errorf("升级准备未通过，未停服: %w", err)
+				}
+			}
 			if err := s.Store.MarkPhase(taskID, PhaseAwaitingConfirmation); err != nil {
 				return TaskRecord{}, err
 			}
@@ -647,6 +714,9 @@ func (s *ControlService) persistPreparedTask(ctx context.Context, taskID string,
 
 func (s *ControlService) persistPreparationMetadata(taskID string, staged StagedArtifact, source string, preflight PreflightSnapshot) error {
 	return s.Store.UpdateMetadata(taskID, func(record *TaskRecord) error {
+		if record.Phase != PhaseVerifying && record.Phase != PhasePreparing {
+			return errors.New("task is no longer being prepared")
+		}
 		record.Source = source
 		record.StagingPath = staged.Path
 		record.Version = staged.Version
@@ -861,7 +931,7 @@ func (s *ControlService) loadStagedArtifact(path, root string) (StagedArtifact, 
 	if err != nil {
 		return StagedArtifact{}, err
 	}
-	defer metadata.Close()
+	defer func() { _ = metadata.Close() }()
 	data, err := io.ReadAll(io.LimitReader(metadata, 2*maxManifestEnvelopeSize+1))
 	if err != nil {
 		return StagedArtifact{}, err
@@ -945,7 +1015,7 @@ func verifyControlStagedFile(staged StagedArtifact, root string) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		return errors.New("staged artifact changed while opening")
@@ -1109,13 +1179,7 @@ func (s *ControlService) failPendingTask(taskID string, cause error) {
 	if s == nil || s.Store == nil || taskID == "" || cause == nil {
 		return
 	}
-	if err := s.Store.Cancel(taskID); err != nil {
-		return
-	}
-	_ = s.Store.UpdateMetadata(taskID, func(record *TaskRecord) error {
-		record.Error = cause.Error()
-		return nil
-	})
+	_ = s.Store.FailPreparation(taskID, cause)
 }
 
 func (s *ControlService) inboxPath(token string) (string, error) {
@@ -1197,20 +1261,11 @@ func validInboxToken(value string) bool {
 		return false
 	}
 	for _, char := range value {
-		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
 			return false
 		}
 	}
 	return true
-}
-
-func isControlPendingPhase(phase TaskPhase) bool {
-	switch phase {
-	case PhaseFetching, PhaseVerifying, PhasePreparing, PhaseAwaitingConfirmation:
-		return true
-	default:
-		return false
-	}
 }
 
 func isControlPreparationPhase(phase TaskPhase) bool {
@@ -1220,10 +1275,6 @@ func isControlPreparationPhase(phase TaskPhase) bool {
 	default:
 		return false
 	}
-}
-
-func controlWorkerCanceled(ctx context.Context, err error) bool {
-	return (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func isNewerRelease(manifest Manifest, current string) bool {

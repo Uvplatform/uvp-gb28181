@@ -32,6 +32,7 @@ func TestRetentionPreservesCurrentRollbackAndRecoveryArtifacts(t *testing.T) {
 		record.Phase = PhaseSucceeded
 		record.UpdatedAt = time.Date(2026, 10, 16, i, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 		record.StagingPath = filepath.Join(layout.State, "verified", record.TaskID+".tar")
+		store.publishBackup(BackupReport{TaskID: record.TaskID, Stage: "complete"}, true)
 		for _, dir := range []string{
 			filepath.Join(layout.Releases, record.TaskID),
 			filepath.Join(layout.State, "backups", record.TaskID),
@@ -73,11 +74,17 @@ func TestRetentionPreservesCurrentRollbackAndRecoveryArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, i := range []int{1, 3, 4} {
+		if _, err := os.Stat(filepath.Join(layout.State, "backup-reports", records[i].TaskID+".json")); err != nil {
+			t.Fatalf("removed protected report %d: %v", i, err)
+		}
 		if _, err := os.Stat(filepath.Join(layout.Releases, records[i].TaskID)); err != nil {
 			t.Fatalf("removed protected release %d: %v", i, err)
 		}
 	}
 	for _, i := range []int{0, 2} {
+		if _, err := os.Stat(filepath.Join(layout.State, "backup-reports", records[i].TaskID+".json")); !os.IsNotExist(err) {
+			t.Fatalf("retained old report %d: %v", i, err)
+		}
 		if _, err := os.Stat(filepath.Join(layout.Releases, records[i].TaskID)); !os.IsNotExist(err) {
 			t.Fatalf("retained expired release %d: %v", i, err)
 		}
@@ -295,7 +302,7 @@ func TestRetentionRejectsAncestorSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dir, err := openCleanupRoot(filepath.Join(link, "backups")); err == nil {
-		dir.Close()
+		_ = dir.Close()
 		t.Fatal("followed ancestor symlink")
 	}
 }

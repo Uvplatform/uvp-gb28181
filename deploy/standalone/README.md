@@ -227,21 +227,44 @@ echo 'net.ipv4.ip_local_reserved_ports = 51000-51064' \
 
 ## 六、备份 / 迁移 / 升级
 
-**备份只需拷两个目录**：
+### 升级前先备份
 
+先核对独立备份是否覆盖必要数据、经过恢复验证，且备份时间满足可接受的数据损失范围。满足这些条件的日常备份可复用。缺少可靠备份、迁机或涉及不可逆迁移时，应在维护窗口停服，确认写入已停止后备份整个安装目录。保留权限、符号链接和隐藏文件。至少核对 `config/`（含 `config.env`、密钥及 `zlm.ini`）、`data/`、`resource/public/uploads/`、`resource/public/gb-channel-snapshot/` 和 `vendor/nginx/conf/uvp.crt`、`uvp.key`。单独备份外置数据库、外接 Redis、自定义录像与快照目录。如为备份停过服，验证备份后按原方式启动平台与升级助手。
+
+包含 `upgrade storage` 的版本可在不停服时查看 SQLite 主文件、WAL、可复用空闲页、常用日志和备份目录的大小。此命令不清理数据。在线、离线和手动升级均在停写后建立恢复点，按数据库大小与空闲比例选择分页复制或紧凑备份。默认录像和快照目录 `data/zlm-recordings/`、`data/zlm-snapshots/` 原地保留，请另外保护这些文件。备份进度和用时可在升级页或 `upgrade status TASK_ID` 查看。
+
+下列步骤适用于原地升级。迁机或重建实例前应先停止旧实例，核实进程授权域与数据库的绑定、密钥、外部挂载、路径和端口。若提示 `database_domain_mismatch`，停止切换，保留原安装与完整备份，按迁移流程核对授权。请勿删除或改写数据库中的授权记录。
+
+### 在线、离线和手动升级
+
+- **在线**。进入「系统管理 → 服务升级」，选择「检查在线更新」，核对目标版本和更新说明，点击「准备升级包」。
+- **离线**。在同一页面选择「导入离线升级包」，上传与本机匹配的 `uvp-版本-linux-amd64.upgrade.tar` 或 `uvp-版本-linux-arm64.upgrade.tar`，校验成功后准备升级包。
+- **手动**。在安装根目录用启动平台的账号执行下方命令。使用签名的 `.upgrade.tar`，可从其他目录传入绝对或相对路径。不要用 `.tar.gz` 全量包覆盖旧目录，不要自行修改 `current`、`releases/` 或任务文件。已经升级过的安装可能从 `current` 指向的版本运行。
+
+页面准备完成后服务仍在运行。进入维护窗口再点击「立即升级」并确认，视频和录像会短暂中断。离开页面、刷新或关闭浏览器都不会代替确认。
+
+```bash
+./uvp-gb28181-ctl.sh upgrade help
+./uvp-gb28181-ctl.sh upgrade storage
+./uvp-gb28181-ctl.sh upgrade status
+# 将路径换成实际下载的、版本高于当前实例的签名升级包
+./uvp-gb28181-ctl.sh upgrade "/path/to/uvp-版本-linux-amd64.upgrade.tar"
 ```
-data/      数据库（uvp.db）+ Redis AOF + 云端录像（zlm-recordings/）+ 运行期状态
-config/    全部配置（config.yml + config.env，含密钥）
+
+命令会显示任务 ID、目标版本、构建号和摘要。核对后在 5 分钟内输入提示中的版本号并回车，才会提交停服。其他输入或超时会保留待确认任务。也可以分步操作，将 `TASK_ID` 替换成实际任务 ID。
+
+```bash
+./uvp-gb28181-ctl.sh upgrade prepare "/path/to/uvp-版本-linux-amd64.upgrade.tar"
+./uvp-gb28181-ctl.sh upgrade status TASK_ID
+./uvp-gb28181-ctl.sh upgrade apply TASK_ID
 ```
 
-停服后 `tar -czf uvp-backup-$(date +%F).tar.gz data config` 即可。
+- 如果准备时提示磁盘空间不足，先扩容或释放非业务文件占用的空间，再重新准备。请保留升级状态、备份和版本目录。确认时还会复查空间。
+- 暂不升级时可在准备阶段或等待确认时执行 `./uvp-gb28181-ctl.sh upgrade cancel TASK_ID`。断线或 Ctrl+C 后后台任务可能仍在运行，先用 `upgrade status TASK_ID` 查询，避免重复提交。
+- `succeeded` 且已提交才算升级成功。再用 `upgrade status` 核对当前版本和构建，并验证登录、播放和录像。`rolled_back` 代表已经退回，需排查原因。`failed` 应先处理诊断信息。
+- 仅当 `upgrade status` 明确提示当前任务需要人工恢复，才执行 `./uvp-gb28181-ctl.sh upgrade rollback TASK_ID`，核对备份后输入 `ROLLBACK`。这可能恢复旧 SQLite 快照。外置数据库不会由该命令自动还原。已提交版本和历史失败记录不可通过此命令降级。
 
-- **迁移到另一台机器**：拷 `data/` + `config/` 过去，装同版本包，`./uvp-gb28181-ctl.sh start`。
-  ⚠️ 端口段跨平台不同（Linux 51000 段、Windows 15500 段），跨平台迁移要改 `config.env`。
-- **升级**：解压新包覆盖原目录（`data/`、`config/` 会保留），再 `restart`。
-  新包解压出来固定叫 `uvp-gb28181`，把它的内容覆盖到**老安装目录**即可 ——
-  老目录哪怕还叫 `uvp-gb28181-linux-amd64-1.2.1` 也不用改名，目录名不参与版本判定。
-  ⚠️ 不要删 `data/` 和 `config/`。
+**存量安装**。先看已安装控制脚本是否支持 `upgrade help`。已发布的原版 1.2.14 没有这个子命令。旧版请在「服务升级」页使用匹配的签名升级包升级到带新助手的版本，确认助手已切换后再使用命令。若助手不可用，先检查 `status` 和 `logs/updater.log`，不要跳过验签或覆盖程序。Docker 采用拉取指定镜像并重建容器的流程。
 
 ### 使用外接 Redis
 
@@ -251,18 +274,24 @@ config/    全部配置（config.yml + config.env，含密钥）
 外接 Redis 由管理员独立管理，UVP 启停及在线升级期间保持其运行，连接配置保存在 `config/`。
 切回内置模式时先停止 UVP，将 `UVP_REDIS_MODE` 改为 `bundled`，并将 Redis 连接配置恢复为本机内置实例。
 
-如果使用 MySQL 或 PostgreSQL，升级助手会按 `config/config.yml` 生成外置数据库备份注册；备份口令不会写入注册文件。请在 `config/config.env` 或 systemd 的 `EnvironmentFile` 中显式设置
+### 外置数据库的升级准备
+
+MySQL 需在升级助手所在机器安装 `mysqldump`，PostgreSQL 需安装与数据库版本匹配的 `pg_dump`。请确认启动助手的账号可通过 `PATH` 找到相应工具，写库账号有导出权限。升级助手按 `config/config.yml` 登记写库信息，备份口令不会写入注册文件。请在 `config/config.env` 或 systemd 的 `EnvironmentFile` 中显式设置
 `UVP_UPGRADE_DB_PASSWORD=<数据库备份账号口令>`，也可以用
 `UVP_UPGRADE_DB_PASSWORD_ENV=<自定义变量名>` 指定变量名。口令缺失时升级会在停服前阻断，SQLite 不需要该变量。外置备份默认最多 8 GiB；数据库更大时由管理员显式设置
 `UVP_UPGRADE_EXTERNAL_BACKUP_MAX_BYTES=<正整数字节数>`，容量预检会按该上限保留空间。SQL Server 可以正常启动，但当前版本不自动执行其备份或在线升级，会在停服前给出受控维护升级提示。
 
-更换数据库连接配置后，需要重启升级助手以更新备份登记。可先执行 `./uvp-gb28181-ctl.sh stop-updater`，再执行 `./uvp-gb28181-ctl.sh start-updater`。升级前会检查备份登记与当前数据库一致。
+修改数据库连接、口令或工具路径后，需要重启升级助手以更新备份登记。没有任务在执行时，可先执行 `./uvp-gb28181-ctl.sh stop-updater`，再执行 `./uvp-gb28181-ctl.sh start-updater`。准备阶段会核对备份登记、口令是否已设置、工具路径和空间。确认后停服前再次检查，停写后才真正导出。口令正确性、导出权限和实际备份大小需在维护前自行验证。
+
+助手使用 MySQL 的 SQL 文本格式或 PostgreSQL 的自定义归档格式。保留独立备份，先在独立空库中演练还原。请勿将恢复命令直接指向运行库。
+
+### 录像目录
 
 ZLM 的录像默认保存在 `data/zlm-recordings`（启动时由 `uvp-setup zlm-record-path` 写进
 `config/zlm.ini` 的 `[protocol] mp4_save_path`），既不在版本目录里、也不随升级变化 ⇒
 **升级后旧录像照样能播、也不会被清理旧版本时连带删掉**。现场的独立绝对录像目录继续使用，
 同时会被自动收进 `[api] downloadRoot`（ZLM 的下载接口只肯读这个根下的文件）。
-在线升级保留录像目录，数据库升级备份不重复拷贝其中的大文件。
+升级助手会跳过默认录像目录。将自定义录像目录放在 `data/` 内的其他位置时，目录仍可能计入升级备份。
 
 ### 更换录像和抓图缓存目录
 
@@ -305,9 +334,7 @@ resource/               前端产物 + 建库脚本（baseline.sql）+ 内置证
 
 **登录页报 `no such table`**
 
-库里没建好（多半是首次启动中途被打断）。先直接重跑 `./uvp-gb28181-ctl.sh start`
-（脚本检测到库不完整会自动重建）；仍不行就停服后删掉 `data/uvp.db` 再 `start`
-（**只在还没录入业务数据时**这么做 —— 删库等于清空业务数据）。
+先核对 `config/config.yml` 中的数据库类型和路径、启动日志及迁移记录。若是在升级中遇到，先用 `./uvp-gb28181-ctl.sh upgrade status` 检查任务和恢复提示，保留原数据库、备份和日志。请勿删除数据库或重新初始化已有实例。
 
 **提示 `bin/uvp-setup 没有执行权限` / `Permission denied`**
 

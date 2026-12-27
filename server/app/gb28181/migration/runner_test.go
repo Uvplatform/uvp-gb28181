@@ -3,6 +3,7 @@ package migration
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -414,28 +415,23 @@ func TestRunEmptyLedgerAppliesOnlyMissingMediaNetworkColumn(t *testing.T) {
 }
 
 func TestUpSQLiteMigratesMediaColumnsFromEmptyLedger(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 
-	for _, table := range baselineRequiredTables {
-		require.NoError(t, db.Exec(`CREATE TABLE "`+table+`" (id INTEGER)`).Error)
+	raw, err := db.DB()
+	require.NoError(t, err)
+	raw.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = raw.Close() })
+	baseline, err := os.ReadFile("../../../resource/database/sqlitebaseline/baseline.sql")
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(string(baseline)).Error)
+	for _, sql := range []string{
+		"ALTER TABLE gb_sip_config DROP COLUMN hook_ip",
+		"ALTER TABLE gb_sip_config DROP COLUMN stream_ip",
+		"ALTER TABLE sys_job_results DROP COLUMN summary",
+	} {
+		require.NoError(t, db.Exec(sql).Error)
 	}
-	require.NoError(t, db.Exec(`CREATE TABLE "gb_sip_config" (
-		id INTEGER PRIMARY KEY,
-		advertise_ip_inferred INTEGER NOT NULL DEFAULT 0
-	)`).Error)
-	require.NoError(t, db.Exec(`CREATE TABLE "meta_node" (
-		id INTEGER PRIMARY KEY,
-		host TEXT NOT NULL DEFAULT ''
-	)`).Error)
-	require.NoError(t, db.Exec(`CREATE TABLE "sys_users" (
-		id INTEGER PRIMARY KEY,
-		must_change_password INTEGER NOT NULL DEFAULT 0
-	)`).Error)
-	require.NoError(t, db.Exec(`CREATE TABLE "sys_job_results" (
-		id INTEGER PRIMARY KEY,
-		status TEXT NOT NULL
-	)`).Error)
 
 	require.NoError(t, Up(db, DialectSQLite))
 	require.True(t, db.Migrator().HasColumn("gb_sip_config", "hook_ip"))

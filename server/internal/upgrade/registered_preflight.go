@@ -3,6 +3,7 @@ package upgrade
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -84,6 +85,76 @@ func validateRegisteredDatabase(registration Registration, dialect string) error
 	return nil
 }
 
+func registeredReleaseRoot(layout RegisteredLayout, deployment string) (string, error) {
+	sourceRoot := layout.Current
+	if deployment == "standalone" {
+		if _, statErr := os.Lstat(sourceRoot); errors.Is(statErr, os.ErrNotExist) {
+			// First-generation managed packages retain the original flat
+			// source until their first successful release switch.
+			sourceRoot = layout.Root
+		} else if statErr != nil {
+			return "", statErr
+		}
+	}
+	if sourceRoot != layout.Root {
+		resolved, resolveErr := filepath.EvalSymlinks(sourceRoot)
+		if resolveErr != nil {
+			return "", fmt.Errorf("resolve current preflight release: %w", resolveErr)
+		}
+		releases, resolveErr := filepath.EvalSymlinks(layout.Releases)
+		if resolveErr != nil || !isWithin(releases, resolved) {
+			return "", errors.New("current preflight executable is outside registered releases")
+		}
+	}
+
+	return sourceRoot, nil
+}
+
+// RegisteredRelease reads the active package version without spawning the
+// server, connecting to a database, or taking a migration lock.
+func RegisteredRelease(registration Registration) func() (ReleaseIdentity, error) {
+	return func() (ReleaseIdentity, error) {
+		layout := registration.Standalone
+		if registration.Deployment == "compose" {
+			return ReleaseIdentity{}, errors.New("image version is supplied by the container")
+		}
+		if err := layout.validate(); err != nil {
+			return ReleaseIdentity{}, err
+		}
+		root, err := registeredReleaseRoot(layout, registration.Deployment)
+		if err != nil {
+			return ReleaseIdentity{}, err
+		}
+		if registration.Deployment == "systemd" {
+			root = filepath.Join(root, "backend")
+		}
+		return readInstalledIdentity(root)
+	}
+}
+
+func readInstalledIdentity(root string) (ReleaseIdentity, error) {
+	path := filepath.Join(root, "version.json")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ReleaseIdentity{}, err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxRuntimeIdentityPayload {
+		return ReleaseIdentity{}, errors.New("invalid installed version file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ReleaseIdentity{}, err
+	}
+	var identity ReleaseIdentity
+	if err := json.Unmarshal(data, &identity); err != nil {
+		return ReleaseIdentity{}, err
+	}
+	if identity.Version == "" || identity.BuildID == "" {
+		return ReleaseIdentity{}, errors.New("incomplete installed version identity")
+	}
+	return identity, nil
+}
+
 func (p registeredPreflight) read(ctx context.Context) (PreflightSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -102,25 +173,9 @@ func (p registeredPreflight) read(ctx context.Context) (PreflightSnapshot, error
 	var err error
 	switch p.registration.Deployment {
 	case "standalone", "systemd":
-		sourceRoot := layout.Current
-		if p.registration.Deployment == "standalone" {
-			if _, statErr := os.Lstat(sourceRoot); errors.Is(statErr, os.ErrNotExist) {
-				// First-generation managed packages retain the original flat
-				// source until their first successful release switch.
-				sourceRoot = layout.Root
-			} else if statErr != nil {
-				return PreflightSnapshot{}, statErr
-			}
-		}
-		if sourceRoot != layout.Root {
-			resolved, resolveErr := filepath.EvalSymlinks(sourceRoot)
-			if resolveErr != nil {
-				return PreflightSnapshot{}, fmt.Errorf("resolve current preflight release: %w", resolveErr)
-			}
-			releases, resolveErr := filepath.EvalSymlinks(layout.Releases)
-			if resolveErr != nil || !isWithin(releases, resolved) {
-				return PreflightSnapshot{}, errors.New("current preflight executable is outside registered releases")
-			}
+		sourceRoot, rootErr := registeredReleaseRoot(layout, p.registration.Deployment)
+		if rootErr != nil {
+			return PreflightSnapshot{}, rootErr
 		}
 		dir, binary := layout.Root, filepath.Join(sourceRoot, "bin", serverBinaryFile)
 		if p.registration.Deployment == "systemd" {

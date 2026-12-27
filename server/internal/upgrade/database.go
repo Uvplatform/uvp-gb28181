@@ -84,7 +84,15 @@ type MigrationPlan struct {
 }
 
 func BuildMigrationPlan(dialect string, applied, available, destructive []string) MigrationPlan {
-	plan := MigrationPlan{Dialect: strings.TrimSpace(dialect), Applied: append([]string(nil), applied...)}
+	// These lists are part of the public migration-plan response. Empty
+	// lists must remain JSON arrays even when the database is up-to-date.
+	plan := MigrationPlan{
+		Dialect:     strings.TrimSpace(dialect),
+		Applied:     append([]string{}, applied...),
+		Pending:     []string{},
+		Unknown:     []string{},
+		Destructive: append([]string{}, destructive...),
+	}
 	seenApplied := make(map[string]struct{}, len(applied))
 	for _, name := range applied {
 		seenApplied[name] = struct{}{}
@@ -101,7 +109,6 @@ func BuildMigrationPlan(dialect string, applied, available, destructive []string
 			plan.Unknown = append(plan.Unknown, name)
 		}
 	}
-	plan.Destructive = append([]string(nil), destructive...)
 	plan.CanApply = plan.Dialect != "" && len(plan.Unknown) == 0 && len(plan.Destructive) == 0
 	if !plan.CanApply {
 		switch {
@@ -124,6 +131,10 @@ func BuildMigrationPlan(dialect string, applied, available, destructive []string
 // let VerifyPendingBackupSnapshots finish the scan once the new release is
 // already serving.
 func SQLiteSnapshot(ctx context.Context, source, destination string) error {
+	return writeSQLiteSnapshot(ctx, source, destination, nil)
+}
+
+func writeSQLiteSnapshot(ctx context.Context, source, destination string, update sqliteCopyProgress) (err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -146,16 +157,61 @@ func SQLiteSnapshot(ctx context.Context, source, destination string) error {
 	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
 		return err
 	}
-	db, err := sql.Open("sqlite", source+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	stats, err := inspectSQLite(ctx, source)
 	if err != nil {
-		return fmt.Errorf("open sqlite database: %w", err)
+		return err
+	}
+	if err = reserveSQLiteSnapshot(destination); err != nil {
+		return fmt.Errorf("reserve sqlite snapshot: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			for _, suffix := range []string{"", "-journal", "-shm", "-wal"} {
+				_ = os.Remove(destination + suffix)
+			}
+		}
+	}()
+	if stats.usePages() {
+		if update != nil {
+			update("pages", 0, stats.logicalBytes())
+		}
+		if err = sqlitePageBackup(ctx, source, destination, stats.pageSize, update); err != nil {
+			return err
+		}
+	} else {
+		if update != nil {
+			update("compact", 0, stats.logicalBytes()-stats.reusableBytes())
+		}
+		if err = sqliteCompactSnapshot(ctx, source, destination); err != nil {
+			return err
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	info, err := os.Stat(destination)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() < 512 {
+		return errors.New("sqlite backup produced no complete pages")
+	}
+	if err = syncFile(destination); err != nil {
+		return fmt.Errorf("sync sqlite snapshot: %w", err)
+	}
+	return syncDirectory(filepath.Dir(destination))
+}
+
+func sqliteCompactSnapshot(ctx context.Context, source, destination string) error {
+	db, err := sql.Open("sqlite", sqliteFileURI(source))
+	if err != nil {
+		return err
 	}
 	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		return fmt.Errorf("ping sqlite database: %w", err)
-	}
-	// VACUUM INTO accepts a bound string in SQLite and safely copies WAL data.
-	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", destination); err != nil {
+	if _, err = db.ExecContext(ctx, "VACUUM INTO ?", destination); err != nil {
 		return fmt.Errorf("create sqlite consistent backup: %w", err)
 	}
 	return nil
@@ -227,7 +283,7 @@ func SQLiteRestore(ctx context.Context, source, destination string) error {
 	if err != nil {
 		return fmt.Errorf("create sqlite restore staging: %w", err)
 	}
-	defer os.RemoveAll(staging)
+	defer func() { _ = os.RemoveAll(staging) }()
 	staged := filepath.Join(staging, "snapshot.db")
 	if err := SQLiteBackup(ctx, source, staged); err != nil {
 		return fmt.Errorf("prepare sqlite restore snapshot: %w", err)
@@ -260,11 +316,13 @@ func SQLiteRestore(ctx context.Context, source, destination string) error {
 }
 
 func checkSQLiteIntegrity(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	// A WAL-format snapshot opened read-only can leave empty -wal/-shm
+	// files behind. Let SQLite close its own journal, never create a missing DB.
+	db, err := sql.Open("sqlite", sqliteURI(path, "rw"))
 	if err != nil {
 		return fmt.Errorf("open sqlite database: %w", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var result string
 	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
 		return err

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SNumberField from "@/components/s-number-field/index.vue";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { CircleStop, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
@@ -276,6 +277,9 @@ const form = reactive({
 });
 
 /** 厂家模板下拆开填的几项；切换厂家时保留，只换路径。 */
+const portField = ref<InstanceType<typeof SNumberField>>();
+const channelField = ref<InstanceType<typeof SNumberField>>();
+const timeoutField = ref<InstanceType<typeof SNumberField>>();
 const endpoint = reactive({
   ip: "",
   port: 554 as number | undefined,
@@ -424,7 +428,11 @@ function validateForm(): string | null {
   if ([...form.name.trim()].length > 64) return "名称不能超过 64 个字符";
   if (!form.editing) {
     if (!form.nodeId) return "请选择媒体节点";
-    if (activeTemplate.value.path && !endpoint.ip.trim()) return "请填写设备 IP";
+    if (activeTemplate.value.path) {
+      if (!endpoint.ip.trim()) return "请填写设备 IP";
+      if (portField.value?.error) return "端口必须在 1-65535 之间";
+      if (channelField.value?.error) return "通道号必须在 1-64 之间";
+    }
     // 雄迈这类凭据写在地址参数里：& ? # 会截断地址，且设备不认编码后的写法，只能让用户改密码
     if (activeTemplate.value.authInPath && /[&?#]/.test(endpoint.username + endpoint.password)) {
       return "该厂家的账号密码写在地址里，不能含 & ? # 字符，请先改设备密码";
@@ -433,7 +441,8 @@ function validateForm(): string | null {
     if (!url) return "请填写拉流地址";
     if (!/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(url)) return "拉流地址必须以 rtsp:// 等协议开头且不能含空格";
   }
-  if (form.timeoutSec < 1 || form.timeoutSec > 60) return "超时时间必须在 1-60 秒之间";
+  if (timeoutField.value?.error || !Number.isInteger(form.timeoutSec) || form.timeoutSec < 1 || form.timeoutSec > 60)
+    return "超时时间必须在 1-60 秒之间";
   if (form.retryCount < -1 || form.retryCount > 100) return "重试次数必须在 -1（无限）到 100 之间";
   return null;
 }
@@ -944,7 +953,7 @@ onBeforeUnmount(clearPollTimer);
         :current="page.current"
         :page-size="page.pageSize"
         :total="data?.total ?? 0"
-        :page-size-options="[10, 20, 50]"
+        :page-size-options="[10, 20, 50, 100]"
         show-total
         show-page-size
         @change="changePage"
@@ -994,7 +1003,7 @@ onBeforeUnmount(clearPollTimer);
 
         <!-- 编辑：源地址不可改 -->
         <a-form-item v-if="form.editing" label="拉流地址">
-          <a-input :model-value="form.sourceUrl" readonly />
+          <a-input allow-clear :model-value="form.sourceUrl" readonly />
         </a-form-item>
 
         <!-- 自定义：直接填完整地址 -->
@@ -1006,13 +1015,13 @@ onBeforeUnmount(clearPollTimer);
         <template v-else>
           <div class="pull-proxy-form__row" :class="hostRowClass">
             <a-form-item label="设备 IP">
-              <a-input v-model="endpoint.ip" placeholder="192.168.1.64" />
+              <a-input allow-clear v-model="endpoint.ip" placeholder="192.168.1.64" />
             </a-form-item>
             <a-form-item label="端口">
-              <a-input-number v-model="endpoint.port" :min="1" :max="65535" hide-button placeholder="554" />
+              <s-number-field ref="portField" v-model="endpoint.port" required :min="1" :max="65535" placeholder="554" />
             </a-form-item>
             <a-form-item v-if="activeTemplate.channel !== false" label="通道号">
-              <a-input-number v-model="endpoint.channel" :min="1" :max="64" />
+              <s-number-field ref="channelField" v-model="endpoint.channel" required :min="1" :max="64" />
             </a-form-item>
             <!-- 只有内置了子码流路径的厂家才给这档，避免选到拉不出流的分支 -->
             <a-form-item v-if="activeTemplate.subPath" label="码流">
@@ -1022,14 +1031,14 @@ onBeforeUnmount(clearPollTimer);
           <div class="pull-proxy-form__note">{{ streamNote }}</div>
           <div class="pull-proxy-form__row">
             <a-form-item label="用户名">
-              <a-input v-model="endpoint.username" placeholder="admin" />
+              <a-input allow-clear v-model="endpoint.username" placeholder="admin" />
             </a-form-item>
             <a-form-item label="密码">
-              <a-input-password v-model="endpoint.password" placeholder="设备登录密码" />
+              <a-input-password allow-clear v-model="endpoint.password" placeholder="设备登录密码" />
             </a-form-item>
           </div>
           <a-form-item label="生成的拉流地址">
-            <a-input :model-value="builtSourceUrl" readonly placeholder="填写设备 IP 后自动生成">
+            <a-input allow-clear :model-value="builtSourceUrl" readonly placeholder="填写设备 IP 后自动生成">
               <template #suffix>
                 <a-link v-if="builtSourceUrl" class="pull-proxy-form__copy" @click="copyText(builtSourceUrl)">复制</a-link>
               </template>
@@ -1039,10 +1048,10 @@ onBeforeUnmount(clearPollTimer);
 
         <div v-if="form.editing" class="pull-proxy-form__row">
           <a-form-item label="应用名">
-            <a-input model-value="pull" readonly />
+            <a-input allow-clear model-value="pull" readonly />
           </a-form-item>
           <a-form-item label="流 ID">
-            <a-input :model-value="generatedStream" readonly />
+            <a-input allow-clear :model-value="generatedStream" readonly />
           </a-form-item>
         </div>
 
@@ -1051,7 +1060,7 @@ onBeforeUnmount(clearPollTimer);
             <a-select v-model="form.nodeId" placeholder="选择节点" :options="nodeOptions" :disabled="Boolean(form.editing)" />
           </a-form-item>
           <a-form-item label="超时时间（秒）">
-            <a-input-number v-model="form.timeoutSec" :min="1" :max="60" />
+            <s-number-field ref="timeoutField" v-model="form.timeoutSec" required :min="1" :max="60" />
           </a-form-item>
         </div>
 

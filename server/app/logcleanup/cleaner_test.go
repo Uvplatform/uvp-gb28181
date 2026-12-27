@@ -170,7 +170,7 @@ func TestCleanReturnsCommittedBatchCountWhenLaterBatchFails(t *testing.T) {
 	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:fail_second_cleaner_batch", func(tx *gorm.DB) {
 		deleteCalls++
 		if deleteCalls == 2 {
-			tx.AddError(errors.New("injected second batch failure"))
+			_ = tx.AddError(errors.New("injected second batch failure"))
 		}
 	}))
 
@@ -370,7 +370,7 @@ func TestSQLiteSIPCleanupStartsAtOldestTimestampInsteadOfRandomUUID(t *testing.T
 	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:stop-after-first", func(tx *gorm.DB) {
 		batches++
 		if batches == 2 {
-			tx.AddError(errors.New("stop after first"))
+			_ = tx.AddError(errors.New("stop after first"))
 		}
 	}))
 	n, err := Clean(context.Background(), db, SIP, cutoff, 1)

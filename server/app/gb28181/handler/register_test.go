@@ -3,13 +3,13 @@ package handler_test
 import (
 	"context"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
+	"github.com/glebarez/sqlite"
 	"github.com/icholy/digest"
 	"github.com/stretchr/testify/require"
 
@@ -17,11 +17,12 @@ import (
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	gbsip "uvplatform.com/uvp-gb28181/app/gb28181/sip"
 	"uvplatform.com/uvp-gb28181/app/global/app"
+	sysmodels "uvplatform.com/uvp-gb28181/app/models"
 	"uvplatform.com/uvp-gb28181/app/utils/ymlconfig"
 
 	"go.uber.org/zap"
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const (
@@ -30,52 +31,28 @@ const (
 	testDeviceID = "34020000001320000088"
 )
 
-// setupEnv 初始化 ConfigYml / DB / Redis / ZapLog(连真实 222)
+// setupEnv 为本次 SIP 测试创建独立的设备库。
 func setupEnv(t *testing.T) {
-	if app.ZapLog == nil {
-		app.ZapLog = zap.NewNop()
-	}
-	_, thisFile, _, _ := runtime.Caller(0)
-	configDir := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "config")
-	if app.ConfigYml == nil {
-		app.ConfigYml = ymlconfig.CreateYamlFactory(configDir)
-	}
-	c := app.ConfigYml
-	if app.GormDbMysql == nil {
-		dsn := c.GetString("gormv2.mysql.write.user") + ":" + c.GetString("gormv2.mysql.write.pass") +
-			"@tcp(" + c.GetString("gormv2.mysql.write.host") + ":" + strconv.Itoa(c.GetInt("gormv2.mysql.write.port")) + ")/" +
-			// timeout: 不加的话开发库不可达时 SYN 会一直挂起，整个包要跑满 10 分钟
-			// 测试超时才 FAIL；加了之后 t.Skipf 能立刻生效（正常连通时无影响）。
-			c.GetString("gormv2.mysql.write.database") + "?charset=utf8mb4&parseTime=True&loc=Local&timeout=3s"
-		db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
-		if err != nil {
-			t.Skipf("跳过(无法连接 MySQL): %v", err)
-		}
-		_ = db.Callback().Query().Before("gorm:query").Register("disable_raise_record_not_found", func(g *gorm.DB) { g.Statement.RaiseErrorOnNotFound = false })
-		app.GormDbMysql = db
-	}
-	// Keep this package independently runnable against the shared development
-	// database. The handler tests use a real legacy schema and do not execute
-	// the feature migration as part of package setup.
-	for _, field := range []string{
-		"ReportedVersion", "ReportedVersionAt", "ProtocolOverride",
-		"EffectiveVersion", "EffectiveVersionSource", "EffectiveVersionAt",
-	} {
-		if app.GormDbMysql.Migrator().HasColumn(&gbmodels.GbDevice{}, field) {
-			continue
-		}
-		if err := app.GormDbMysql.Migrator().AddColumn(&gbmodels.GbDevice{}, field); err != nil {
-			t.Fatalf("测试库补充 GbDevice.%s 失败: %v", field, err)
-		}
-	}
-	// A1 加了 subscribe_* 列;dev MySQL 未跑新 migration 时跳过
-	// 跑了 server/resource/database/gb28181/migrations/2026-06-26-catalog-b-plus.sql 即可解除
-	if !app.GormDbMysql.Migrator().HasColumn(&gbmodels.GbDevice{}, "subscribe_capability") {
-		t.Skipf("跳过(MySQL gb_device 缺 subscribe_capability 列,请先跑 migration 2026-06-26-catalog-b-plus.sql)")
-	}
-	if !app.GormDbMysql.Migrator().HasColumn(&gbmodels.GbDevice{}, "owner_dept_id") {
-		t.Skipf("跳过(MySQL gb_device 缺 owner_dept_id 列,请先跑 Phase 1/2 去租户迁移)")
-	}
+	t.Helper()
+	config, err := ymlconfig.LoadYamlFactory("../../../config", "config.example")
+	require.NoError(t, err)
+	config.Set("gormv2.usedbtype", "sqlite")
+
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "register.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	raw, err := db.DB()
+	require.NoError(t, err)
+	raw.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	require.NoError(t, db.AutoMigrate(
+		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbDeviceStatusEvent{},
+		&gbmodels.GbDeviceVideoSharePolicy{}, &gbmodels.GbChannelVideoShare{}, &sysmodels.SysDepartment{},
+	))
+	require.NoError(t, db.Exec("INSERT INTO sys_department (id) VALUES (1)").Error)
+
+	previousConfig, previousDB, previousLog := app.ConfigYml, app.GormDbSqlite, app.ZapLog
+	app.ConfigYml, app.GormDbSqlite, app.ZapLog = config, db, zap.NewNop()
+	t.Cleanup(func() { app.ConfigYml, app.GormDbSqlite, app.ZapLog = previousConfig, previousDB, previousLog })
 }
 
 func testCfg() gbconfig.Config {
@@ -236,8 +213,6 @@ func TestRegisterAcceptsEmptyRealm(t *testing.T) {
 	setupEnv(t)
 	stop := startTestServer(t, testCfg())
 	defer stop()
-	cleanupDevice(testDeviceID)
-	defer cleanupDevice(testDeviceID)
 
 	if got := doRegisterWithRealm(t, testDeviceID, "34020000002000000001", testPassword, ""); got != 200 {
 		t.Fatalf("空 realm + 正确密码应注册成功, got %d", got)
@@ -249,17 +224,9 @@ func TestRegisterRejectsForeignRealm(t *testing.T) {
 	setupEnv(t)
 	stop := startTestServer(t, testCfg())
 	defer stop()
-	cleanupDevice(testDeviceID)
-	defer cleanupDevice(testDeviceID)
 
 	if got := doRegisterWithRealm(t, testDeviceID, "34020000002000000001", testPassword, "3402000009"); got != 401 {
 		t.Fatalf("异域 realm 应被拒(401), got %d", got)
-	}
-}
-
-func cleanupDevice(id string) {
-	if app.GormDbMysql != nil {
-		app.GormDbMysql.Unscoped().Where("device_id = ?", id).Delete(&gbmodels.GbDevice{})
 	}
 }
 
@@ -294,8 +261,6 @@ func TestRegisterChallenge(t *testing.T) {
 func TestRegisterWrongServerID(t *testing.T) {
 	setupEnv(t)
 	const did = "34020000001320000090"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
 	stop := startTestServer(t, testCfg())
 	defer stop()
 
@@ -311,11 +276,9 @@ func TestRegisterWrongServerID(t *testing.T) {
 	}
 }
 
-// TestRegisterSuccess T4-测2/4(AC-1/2/3): 正确密码 → 200 + 自动建档 + Redis 在线
+// TestRegisterSuccess T4-测2/4(AC-1/2/3): 正确密码 → 200 + 自动建档 + 在线
 func TestRegisterSuccess(t *testing.T) {
 	setupEnv(t)
-	cleanupDevice(testDeviceID)
-	defer cleanupDevice(testDeviceID)
 	stop := startTestServer(t, testCfg())
 	defer stop()
 
@@ -344,8 +307,6 @@ func TestRegisterSuccess(t *testing.T) {
 func TestRegisterWrongPassword(t *testing.T) {
 	setupEnv(t)
 	const did = "34020000001320000087"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
 	stop := startTestServer(t, testCfg())
 	defer stop()
 
@@ -362,8 +323,6 @@ func TestRegisterWrongPassword(t *testing.T) {
 // TestRegisterRefresh T4-测5(AC-7): 重复注册 → 更新不重复建档
 func TestRegisterRefresh(t *testing.T) {
 	setupEnv(t)
-	cleanupDevice(testDeviceID)
-	defer cleanupDevice(testDeviceID)
 	stop := startTestServer(t, testCfg())
 	defer stop()
 
@@ -373,7 +332,7 @@ func TestRegisterRefresh(t *testing.T) {
 		t.Fatalf("二次注册期望 200,实际 %d", code)
 	}
 	var count int64
-	app.GormDbMysql.Model(&gbmodels.GbDevice{}).Where("device_id = ?", testDeviceID).Count(&count)
+	app.GormDbSqlite.Model(&gbmodels.GbDevice{}).Where("device_id = ?", testDeviceID).Count(&count)
 	if count != 1 {
 		t.Errorf("期望 1 条记录,实际 %d", count)
 	}
@@ -398,16 +357,6 @@ func sendKeepalive(t *testing.T, deviceID string) int {
 	req.AppendHeader(sip.NewHeader("Content-Type", "Application/MANSCDP+xml"))
 	req.SetTransport("UDP")
 
-	// Legacy MySQL DATETIME rounds registration to a whole second, sometimes
-	// ahead of the local clock. Send only after that stored registration fact.
-	registered, err := gbmodels.FindByDeviceID(context.Background(), deviceID)
-	require.NoError(t, err)
-	if registered != nil && registered.RegisterTime != nil {
-		if delay := time.Until(*registered.RegisterTime); delay > 0 {
-			require.LessOrEqual(t, delay, 1100*time.Millisecond, "测试注册时间超前，无法模拟有效心跳时序")
-			time.Sleep(delay)
-		}
-	}
 	tx, err := client.TransactionRequest(context.Background(), req)
 	if err != nil {
 		t.Fatalf("发心跳事务: %v", err)
@@ -420,11 +369,9 @@ func sendKeepalive(t *testing.T, deviceID string) int {
 	return int(res.StatusCode)
 }
 
-// TestKeepalive T5-测1(AC-4): 注册后发心跳 → 200 + Redis 在线态刷新 + keepalive_time 更新
+// TestKeepalive T5-测1(AC-4): 注册后发心跳 → 200 + 在线态刷新 + keepalive_time 更新
 func TestKeepalive(t *testing.T) {
 	setupEnv(t)
-	cleanupDevice(testDeviceID)
-	defer cleanupDevice(testDeviceID)
 	stop := startTestServer(t, testCfg())
 	defer stop()
 
@@ -433,7 +380,7 @@ func TestKeepalive(t *testing.T) {
 		t.Fatalf("前置注册失败: %d", code)
 	}
 	// 先把 keepalive_time 人为改旧,验证心跳能刷新它
-	app.GormDbMysql.Model(&gbmodels.GbDevice{}).Where("device_id = ?", testDeviceID).
+	app.GormDbSqlite.Model(&gbmodels.GbDevice{}).Where("device_id = ?", testDeviceID).
 		Update("keepalive_time", time.Now().Add(-10*time.Minute))
 	before, _ := gbmodels.FindByDeviceID(context.Background(), testDeviceID)
 

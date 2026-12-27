@@ -10,9 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,14 +18,16 @@ import (
 	upgrade "uvplatform.com/uvp-gb28181/internal/upgrade"
 )
 
-// ⛔ macOS 上 t.TempDir() 的完整路径本身就有 100+ 字节，超过 AF_UNIX 的
-//    sun_path 上限；这些用例只构造 runtime、不真的监听，但生产侧的
-//    ValidateSocketPath 会如实拒绝。统一用 os.TempDir() 下的短路径，
-//    别让 fixture 自己变成一条不可能 bind 的路径。
-var testSocketCounter atomic.Uint64
-
-func shortSocketPath() string {
-	return filepath.Join(os.TempDir(), "uvp-m-"+strconv.FormatUint(testSocketCounter.Add(1), 10)+".sock")
+// Linux 的公共临时目录不满足助手对套接字父目录的权限要求。
+// 使用独立短目录，避免 macOS 上 t.TempDir() 附带的测试名超过 AF_UNIX 路径上限。
+func shortSocketPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "uvp-m-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "m.sock")
 }
 
 func TestWriteRegistrationIsPrivateAndDoesNotContainPassword(t *testing.T) {
@@ -122,7 +122,7 @@ func TestBuildServeRuntimeUsesRegisteredStateAndRejectsConflict(t *testing.T) {
 	}
 	wantState := filepath.Join(root, "updater-state")
 	assembly, err := buildServeRuntime(serveOptions{
-		SocketPath:       shortSocketPath(),
+		SocketPath:       shortSocketPath(t),
 		RegistrationPath: registrationPath,
 	})
 	if err != nil {
@@ -132,7 +132,7 @@ func TestBuildServeRuntimeUsesRegisteredStateAndRejectsConflict(t *testing.T) {
 		t.Fatalf("state = %q, want %q", assembly.state, wantState)
 	}
 	if _, err := buildServeRuntime(serveOptions{
-		SocketPath:       shortSocketPath(),
+		SocketPath:       shortSocketPath(t),
 		StatePath:        filepath.Join(root, "other-state"),
 		RegistrationPath: registrationPath,
 	}); err == nil || !strings.Contains(err.Error(), "does not match") {
@@ -175,12 +175,37 @@ func TestBuildServeRuntimeRejectsBlankSocketPath(t *testing.T) {
 }
 
 // ⛔ 助手必须在建目录/开监听之前拒绝超限路径，否则现场只看到
-//    "bind: invalid argument"，排查要绕一大圈（222 上踩过）。
+//
+//	"bind: invalid argument"，排查要绕一大圈（222 上踩过）。
 func TestBuildServeRuntimeRejectsOverlongSocketPath(t *testing.T) {
 	long := strings.Repeat("a", upgrade.MaxSocketPathBytes+1)
 	_, err := buildServeRuntime(serveOptions{SocketPath: long, StatePath: t.TempDir()})
 	if err == nil || !strings.Contains(err.Error(), "107-byte") {
 		t.Fatalf("overlong socket error = %v", err)
+	}
+}
+
+func TestBuildServeRuntimeComposeSkipsPeriodicUpdates(t *testing.T) {
+	root := t.TempDir()
+	path := secureRegistrationPath(t)
+	if err := writeRegistration(path, upgrade.Registration{
+		Deployment: "compose",
+		Compose:    upgrade.RegisteredLayout{Root: root},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assembly, err := buildServeRuntime(serveOptions{SocketPath: shortSocketPath(t), RegistrationPath: path})
+	if runtime.GOOS == "windows" {
+		if err == nil || !strings.Contains(err.Error(), "unsupported on windows") {
+			t.Fatalf("Windows must reject the Compose adapter, got %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assembly.watcher != nil {
+		t.Fatal("Compose must not check for releases in the background")
 	}
 }
 
@@ -202,11 +227,14 @@ func TestBuildServeRuntimeWiresRegisteredControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	assembly, err := buildServeRuntime(serveOptions{
-		SocketPath:       shortSocketPath(),
+		SocketPath:       shortSocketPath(t),
 		RegistrationPath: registrationPath,
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if assembly.watcher == nil {
+		t.Fatal("standalone helper must retain its periodic release check")
 	}
 	if assembly.progress == nil {
 		t.Fatal("registered helper did not initialize independent progress")
@@ -224,6 +252,9 @@ func TestBuildServeRuntimeWiresRegisteredControl(t *testing.T) {
 	}
 	if control.ImportStore == nil {
 		t.Fatal("control import status is not persisted by the updater")
+	}
+	if control.CheckPrerequisites == nil || assembly.workflow.Prepare == nil {
+		t.Fatal("check capacity and backup prerequisites before confirmation and before stopping")
 	}
 	if control.ReleaseSource != "https://updates.example.test/uvp-gb28181/channels/stable/manifest.json" {
 		t.Fatalf("release source = %q", control.ReleaseSource)

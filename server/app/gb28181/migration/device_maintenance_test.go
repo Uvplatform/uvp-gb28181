@@ -2,10 +2,10 @@ package migration
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -15,7 +15,7 @@ import (
 func TestDeviceMaintenancePermissionsAreScopedAndIdempotent(t *testing.T) {
 	for _, suffix := range []string{"", "-postgresql", "-sqlserver"} {
 		t.Run(suffix, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-05-device-maintenance-permissions"+suffix+".sql"))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-05-device-maintenance-permissions"+suffix+".sql"))
 			require.NoError(t, err)
 			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 			require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestDeviceMaintenancePermissionsAreScopedAndIdempotent(t *testing.T) {
 			var invalid int64
 			require.NoError(t, db.Raw("SELECT COUNT(*) FROM sys_menu_api ma JOIN sys_menu m ON m.id=ma.menu_id JOIN sys_api a ON a.id=ma.api_id WHERE (m.permission='gb28181:device:maintenance:view' AND a.method<>'GET') OR (m.permission='gb28181:device:reboot' AND a.method<>'POST')").Scan(&invalid).Error)
 			require.Zero(t, invalid)
-			down, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-05-device-maintenance-permissions"+suffix+"-down.sql"))
+			down, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", "2026-09-05-device-maintenance-permissions"+suffix+"-down.sql"))
 			require.NoError(t, err)
 			for _, statement := range strings.Split(strings.ReplaceAll(string(down), "N'", "'"), ";") {
 				if strings.TrimSpace(statement) != "" {
@@ -83,9 +83,9 @@ func TestDeviceMaintenancePermissionsAreScopedAndIdempotent(t *testing.T) {
 
 func TestDeviceMaintenancePermissionsIncludedInFreshSchemas(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		body, err := os.ReadFile(filepath.Join("../../../resource/database", name))
+		body, err := testsql.ReadFile(filepath.Join("../../../resource/database", name))
 		require.NoError(t, err)
-		for _, token := range []string{"device-maintenance:start", "gb28181:device:maintenance:view", "gb28181:device:reboot", "/device/:id/maintenance-operations", "/device/:id/reboot"} {
+		for _, token := range []string{"gb28181:device:maintenance:view", "gb28181:device:reboot", "/device/:id/maintenance-operations", "/device/:id/reboot"} {
 			require.Contains(t, string(body), token, fmt.Sprintf("%s missing %s", name, token))
 		}
 	}

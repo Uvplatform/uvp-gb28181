@@ -16,15 +16,15 @@ func TestSinglePortReceiverUsesSharedListenerAndCanonicalSSRC(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/index/api/getServerConfig":
-			fmt.Fprint(w, `{"code":0,"data":[{"rtp_proxy.port":"10000"}]}`)
+			_, _ = fmt.Fprint(w, `{"code":0,"data":[{"rtp_proxy.port":"10000"}]}`)
 		case "/index/api/close_streams":
 			require.Equal(t, "rtp", r.URL.Query().Get("app"))
 			require.Equal(t, "__defaultVhost__", r.URL.Query().Get("vhost"))
 			require.Equal(t, "1", r.URL.Query().Get("force"))
 			closed = append(closed, r.URL.Query().Get("stream"))
-			fmt.Fprint(w, `{"code":0,"count_hit":1,"count_closed":1}`)
+			_, _ = fmt.Fprint(w, `{"code":0,"count_hit":1,"count_closed":1}`)
 		case "/index/api/getRtpInfo":
-			fmt.Fprint(w, `{"code":0,"exist":false}`)
+			_, _ = fmt.Fprint(w, `{"code":0,"exist":false}`)
 		default:
 			t.Errorf("shared receiver must not allocate or close a listener: %s", r.URL.Path)
 			http.Error(w, "unexpected", 500)
@@ -52,7 +52,7 @@ func TestSinglePortReceiverRejectsInvalidSSRCAndListenerMismatch(t *testing.T) {
 		t.Run(actual, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				require.True(t, strings.HasSuffix(r.URL.Path, "getServerConfig"))
-				fmt.Fprintf(w, `{"code":0,"data":[{"rtp_proxy.port":%q}]}`, actual)
+				_, _ = fmt.Fprintf(w, `{"code":0,"data":[{"rtp_proxy.port":%q}]}`, actual)
 			}))
 			defer srv.Close()
 			_, err := (&Client{baseURL: srv.URL + "/index/api", secret: "fixture", http: srv.Client()}).OpenSinglePortReceiver(context.Background(), "1000000001", 10000)
@@ -66,10 +66,10 @@ func TestSinglePortCleanupRejectsUnconfirmedReadback(t *testing.T) {
 		t.Run(response, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "close_streams") {
-					fmt.Fprint(w, `{"code":0,"count_closed":1}`)
+					_, _ = fmt.Fprint(w, `{"code":0,"count_closed":1}`)
 					return
 				}
-				fmt.Fprint(w, response)
+				_, _ = fmt.Fprint(w, response)
 			}))
 			defer srv.Close()
 			c := &Client{baseURL: srv.URL + "/index/api", secret: "fixture", http: srv.Client()}

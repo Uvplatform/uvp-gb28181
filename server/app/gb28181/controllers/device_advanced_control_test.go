@@ -59,10 +59,10 @@ func seedAdvancedAlarmTarget(t *testing.T, db *gorm.DB, channel *gbmodels.GbChan
 	var device gbmodels.GbDevice
 	require.NoError(t, db.Where("device_id = ?", channel.DeviceID).First(&device).Error)
 	alarm := &gbmodels.GbChannel{
-		ChannelType: "134",
-		ChannelID: code,
-		DeviceID: device.DeviceID,
-		Name: code,
+		ChannelType:    "134",
+		ChannelID:      code,
+		DeviceID:       device.DeviceID,
+		Name:           code,
 		CatalogPresent: true,
 	}
 	require.NoError(t, db.Create(alarm).Error)

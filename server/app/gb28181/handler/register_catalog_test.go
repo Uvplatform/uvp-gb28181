@@ -65,8 +65,6 @@ func startServerWithRecoveryTrigger(t *testing.T, ft handler.CatalogTrigger, wak
 func TestRegisterFirstTriggersCatalog(t *testing.T) {
 	setupEnv(t)
 	const did = "34020000001320000091"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
 
 	ft := &fakeTrigger{}
 	stop := startServerWithTrigger(t, ft)
@@ -87,8 +85,6 @@ func TestRegisterFirstTriggersCatalog(t *testing.T) {
 func TestRegisterRefreshSkipsCatalog(t *testing.T) {
 	setupEnv(t)
 	const did = "34020000001320000092"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
 
 	ft := &fakeTrigger{}
 	stop := startServerWithTrigger(t, ft)
@@ -114,8 +110,6 @@ func TestRegisterRefreshSkipsCatalog(t *testing.T) {
 func TestRegisterReOnlineTriggersCatalog(t *testing.T) {
 	setupEnv(t)
 	const did = "34020000001320000093"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
 
 	ft := &fakeTrigger{}
 	stop := startServerWithTrigger(t, ft)
@@ -143,8 +137,6 @@ func TestRegisterReOnlineTriggersCatalog(t *testing.T) {
 func TestRegisterReOnlineWakesSubscriptions(t *testing.T) {
 	setupEnv(t)
 	const did = "34020000001320000096"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
 
 	ft := &fakeTrigger{}
 	waker := &fakeSubscriptionWaker{}
@@ -182,22 +174,9 @@ func TestRegisterReOnlineWakesSubscriptions(t *testing.T) {
 
 // TestKeepaliveReOnlineTriggersCatalog 离线设备仅靠 Keepalive 恢复在线时,
 // 也必须重新拉 Catalog,不能只恢复设备状态而让通道永远停在离线。
-// skipIfChannelSnapshotStale 通道快照 T5 加:测试库缺 snapshot_url 列时 skip
-// (共享测试库 schema 落后代码时的兜底,pending 跑 migration 2026-07-20-channel-snapshot.sql)
-func skipIfChannelSnapshotStale(t *testing.T) {
-	t.Helper()
-	if app.GormDbMysql != nil && !app.GormDbMysql.Migrator().HasColumn(&gbmodels.GbChannel{}, "snapshot_url") {
-		t.Skip("跳过(MySQL gb_channel 缺 snapshot_url 列,请先跑 migration 2026-07-20-channel-snapshot.sql)")
-	}
-}
-
 func TestKeepaliveReOnlineTriggersCatalog(t *testing.T) {
-	skipIfChannelSnapshotStale(t)
 	setupEnv(t)
 	const did = "34020000001320000094"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
-	defer app.GormDbMysql.Unscoped().Where("device_id = ?", did).Delete(&gbmodels.GbChannel{})
 
 	ft := &fakeTrigger{}
 	stop := startServerWithTrigger(t, ft)
@@ -209,7 +188,7 @@ func TestKeepaliveReOnlineTriggersCatalog(t *testing.T) {
 	if !waitCalls(&ft.calls, 1, 1500*time.Millisecond) {
 		t.Fatalf("首次应触发 1 次,实际 %d", ft.calls.Load())
 	}
-	if err := app.GormDbMysql.Create(&gbmodels.GbChannel{
+	if err := app.GormDbSqlite.Create(&gbmodels.GbChannel{
 		DeviceID: did, ChannelID: "34020000001310000094", Name: "测试通道",
 		Status: gbmodels.ChannelStatusOnline,
 	}).Error; err != nil {
@@ -220,7 +199,7 @@ func TestKeepaliveReOnlineTriggersCatalog(t *testing.T) {
 	}
 
 	var channel gbmodels.GbChannel
-	if err := app.GormDbMysql.Where("device_id = ?", did).First(&channel).Error; err != nil {
+	if err := app.GormDbSqlite.Where("device_id = ?", did).First(&channel).Error; err != nil {
 		t.Fatalf("查询测试通道失败: %v", err)
 	}
 	if channel.Status != gbmodels.ChannelStatusOffline {
@@ -234,7 +213,7 @@ func TestKeepaliveReOnlineTriggersCatalog(t *testing.T) {
 		t.Fatalf("离线后心跳恢复应再次触发 Catalog,实际 %d", ft.calls.Load())
 	}
 
-	if err := app.GormDbMysql.First(&channel, channel.ID).Error; err != nil {
+	if err := app.GormDbSqlite.First(&channel, channel.ID).Error; err != nil {
 		t.Fatalf("重新查询测试通道失败: %v", err)
 	}
 	if channel.Status != gbmodels.ChannelStatusOffline {
@@ -245,8 +224,6 @@ func TestKeepaliveReOnlineTriggersCatalog(t *testing.T) {
 func TestKeepaliveReOnlineWakesSubscriptions(t *testing.T) {
 	setupEnv(t)
 	const did = "34020000001320000097"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
 
 	ft := &fakeTrigger{}
 	waker := &fakeSubscriptionWaker{}
@@ -281,19 +258,15 @@ func TestKeepaliveReOnlineWakesSubscriptions(t *testing.T) {
 
 // TestRegisterUnregisterMarksDeviceOffline REGISTER Expires=0 后设备与通道都应立即离线。
 func TestRegisterUnregisterMarksDeviceOffline(t *testing.T) {
-	skipIfChannelSnapshotStale(t)
 	setupEnv(t)
 	const did = "34020000001320000095"
-	cleanupDevice(did)
-	defer cleanupDevice(did)
-	defer app.GormDbMysql.Unscoped().Where("device_id = ?", did).Delete(&gbmodels.GbChannel{})
 
 	stop := startTestServer(t, testCfg())
 	defer stop()
 	if code := doRegister(t, did, testPassword, 3600); code != 200 {
 		t.Fatalf("首次注册失败: %d", code)
 	}
-	if err := app.GormDbMysql.Create(&gbmodels.GbChannel{
+	if err := app.GormDbSqlite.Create(&gbmodels.GbChannel{
 		DeviceID: did, ChannelID: "34020000001310000095", Name: "测试通道",
 		Status: gbmodels.ChannelStatusOnline,
 	}).Error; err != nil {
@@ -311,7 +284,7 @@ func TestRegisterUnregisterMarksDeviceOffline(t *testing.T) {
 		t.Fatalf("注销后设备应为离线,实际 status=%d", d.Status)
 	}
 	var channel gbmodels.GbChannel
-	if err := app.GormDbMysql.Where("device_id = ?", did).First(&channel).Error; err != nil {
+	if err := app.GormDbSqlite.Where("device_id = ?", did).First(&channel).Error; err != nil {
 		t.Fatalf("查询注销后的通道失败: %v", err)
 	}
 	if channel.Status != gbmodels.ChannelStatusOffline {

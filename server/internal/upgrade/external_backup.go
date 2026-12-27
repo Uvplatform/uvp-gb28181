@@ -171,6 +171,9 @@ func (r *ExternalBackupRegistration) spec(output string) (ExternalBackupSpec, er
 		return ExternalBackupSpec{}, errors.New("external backup password_env is invalid")
 	}
 	spec := ExternalBackupSpec{Dialect: r.Dialect, Host: r.Host, Port: r.Port, Database: r.Database, User: r.User, Password: os.Getenv(r.PasswordEnv), Output: output, MaxBytes: r.MaxBackupBytes}
+	if spec.Password == "" {
+		return ExternalBackupSpec{}, fmt.Errorf("缺少外置数据库备份口令，请设置环境变量 %s 后重启升级助手", r.PasswordEnv)
+	}
 	if err := validateExternalBackupSpec(spec); err != nil {
 		return ExternalBackupSpec{}, err
 	}

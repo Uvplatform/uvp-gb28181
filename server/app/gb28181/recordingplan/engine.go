@@ -84,7 +84,7 @@ func logRecordingAction(ctx context.Context, action, result string, err error, f
 		zap.String("result", result),
 	}, fields...)
 	if err != nil {
-		fields = append(fields, logging.Error(err))
+		fields = append(fields, logging.ErrorMetadata(err))
 	}
 	if result == "success" {
 		logger.Info("recording plan action completed", fields...)

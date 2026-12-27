@@ -112,7 +112,7 @@ func newCascadeRecordInfoHandler(store *repository.GormRepository, clients *casc
 				zap.String("peer", cascadePeerLabel(req)),
 				zap.String("device_id", strings.TrimSpace(query.DeviceID)),
 			)
-			app.Log(ctx).Warn("级联录像查询被拒绝: "+reason, append(fields, details...)...)
+			app.Log(ctx).Warn("级联录像查询被拒绝", append(fields, details...)...)
 			_ = tx.Respond(sip.NewResponseFromRequest(req, code, "Record query rejected", nil))
 			return true
 		}

@@ -965,7 +965,7 @@ func isTrustedLoggingFieldFunction(function *types.Func) bool {
 	case loggingPackagePath:
 		// This is the shared typed error bridge. Its implementation may live in
 		// a package dependency that is not part of the current syntax package.
-		return name == "Error"
+		return name == "Error" || name == "ErrorMetadata"
 	default:
 		return false
 	}
@@ -1094,6 +1094,14 @@ func likelyUnresolvedLoggerCall(call *ast.CallExpr, info *types.Info) bool {
 	function, ok := object.(*types.Func)
 	if !ok || function.Pkg() == nil {
 		return !isErrorStringMethod(function)
+	}
+	// Command runners expose Output(ctx, name, args...) ([]byte, error).
+	// A method that returns command bytes is distinct from log.Logger.Output.
+	if function.Name() == "Output" {
+		signature := function.Type().(*types.Signature)
+		if signature.Results().Len() == 2 && types.Identical(signature.Results().At(0).Type(), types.NewSlice(types.Typ[types.Byte])) {
+			return false
+		}
 	}
 	path := function.Pkg().Path()
 	return path != zapPackagePath && path != slogPackagePath && path != logPackagePath

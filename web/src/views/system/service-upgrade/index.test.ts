@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getStatus: vi.fn(),
+  getEnvironment: vi.fn(),
   getProgress: vi.fn(),
   getMigrationPlan: vi.fn(),
   check: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("@/hooks/usePermission", () => ({
 
 vi.mock("@/api/service-upgrade", () => ({
   getServiceUpgradeStatus: api.getStatus,
+  getSystemEnvironment: api.getEnvironment,
   getServiceUpgradeProgress: api.getProgress,
   getServiceUpgradeMigrationPlan: api.getMigrationPlan,
   checkServiceUpgrade: api.check,
@@ -140,6 +142,7 @@ describe("service upgrade page", () => {
     // 上一个用例留下的「落地自动检查」信号不能漏到这个用例里。
     consumeUpgradeAutoCheck();
     api.getStatus.mockReset().mockResolvedValue({ code: 0, data: status() });
+    api.getEnvironment.mockReset().mockResolvedValue({ data: { deployment: "systemd" } });
     api.getProgress.mockReset().mockRejectedValue(new Error("进度不可用"));
     api.getMigrationPlan.mockReset().mockResolvedValue({
       code: 0,
@@ -165,17 +168,51 @@ describe("service upgrade page", () => {
     vi.unstubAllGlobals();
   });
 
+  it("停服期间只显示助手的备份计时，旧助手仍按阶段计时", async () => {
+    const task = {
+      task_id: "upgrade-backup",
+      phase: "backing_up",
+      version: "1.2.15",
+      committed: false,
+      updated_at: new Date().toISOString()
+    };
+    const progress = { task_id: task.task_id, url: "/api/system/upgrade/progress/" + "a".repeat(64) + ".json" };
+    const backup = {
+      task_id: task.task_id,
+      stage: "database",
+      method: "pages",
+      planned_files: 2,
+      planned_file_bytes: 200,
+      planned_database_bytes: 2048,
+      files: 2,
+      file_bytes: 200,
+      database_bytes: 1024,
+      database_ms: 2900,
+      elapsed_ms: 3200
+    };
+    api.getStatus.mockResolvedValue({ data: { ...status(), activeTask: task, tasks: [task], progress } });
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.text()).toContain("本阶段已用时");
+    api.getProgress.mockResolvedValue({ task: { ...task, backup }, observed_at: new Date().toISOString() });
+    await (wrapper.vm as any).refreshProgress();
+    await flushPromises();
+    expect(wrapper.text()).toContain("3.2 秒");
+    expect(wrapper.text()).not.toContain("本阶段已用时");
+    expect(wrapper.get('[aria-label="SQLite 快照复制进度"]').attributes("aria-valuenow")).toBe("50");
+    wrapper.unmount();
+  });
   it("后端停机时独立进度继续推进，抽屉同步且不会将助手结果当成运行版本", async () => {
     const task = { task_id: "upgrade-1", phase: "stopping", version: "1.2.0", build_id: "new-build", committed: false };
     const progress = { task_id: task.task_id, url: `/api/system/upgrade/progress/${"a".repeat(64)}.json` };
     api.getStatus.mockResolvedValue({ data: { ...status(), activeTask: task, tasks: [task], progress } });
     api.getProgress.mockResolvedValue({ task: { ...task, phase: "backing_up" }, observed_at: new Date().toISOString() });
-    const wrapper = mountPage();
+    const wrapper = mountPage(false, true);
     await flushPromises();
     const vm = wrapper.vm as any;
     vm.showTaskDetails(task.task_id);
-    api.getStatus.mockRejectedValue({ response: { status: 502 } });
-    api.getMigrationPlan.mockRejectedValue({ response: { status: 502 } });
+    api.getStatus.mockRejectedValue({ response: { status: 503 } });
+    api.getMigrationPlan.mockRejectedValue({ response: { status: 503 } });
     await vm.loadStatus();
     api.getProgress.mockResolvedValue({
       task: { ...task, phase: "migrating" },
@@ -187,6 +224,10 @@ describe("service upgrade page", () => {
     expect(wrapper.get('[data-testid="task-progress"]').text()).not.toContain("正在重连");
     expect(wrapper.get('[data-testid="task-detail-progress"]').text()).toContain("执行迁移");
     expect(wrapper.text()).toContain("升级进度正常更新");
+    expect(wrapper.text()).not.toContain("升级助手未运行");
+    expect(wrapper.get('[data-testid="upgrade-history"]').text()).toContain("执行迁移");
+    expect(vm.historyTasks[0].phase).toBe("migrating");
+    expect(vm.status.activeTask.phase).toBe("stopping");
     expect(vm.statusError).toBeTruthy();
     api.getProgress.mockResolvedValue({
       task: { ...task, phase: "succeeded", committed: true },
@@ -238,7 +279,7 @@ describe("service upgrade page", () => {
   });
 
   it.each([
-    ["failed", "任务失败或已取消"],
+    ["failed", "任务失败"],
     ["rolled_back", "已恢复旧版本"],
     ["recovery_required", "需要恢复处理"]
   ])("停服期间独立进度如实展示 %s 终态", async (phase, label) => {
@@ -540,7 +581,7 @@ describe("service upgrade page", () => {
     ["succeeded", "升级成功", 4],
     ["rolled_back", "已恢复旧版本", 3],
     ["recovery_required", "需要恢复处理", 3],
-    ["failed", "任务失败或已取消", 3],
+    ["failed", "任务失败", 3],
     ["future-phase", "未知阶段（future-phase）", -1]
   ])("升级阶段 %s 如实显示且不会自动授权", async (phase, label, index) => {
     const task = { task_id: "current", phase, version: "1.2.0", failure_phase: "validating", committed: phase === "succeeded" };
@@ -627,7 +668,8 @@ describe("service upgrade page", () => {
     wrapper.unmount();
   });
 
-  it("开始升级先确认业务中断风险，任务准备完成后自动应用", async () => {
+  it("准备完成后等待管理员当场确认，轮询和跨天重进均不触发停服", async () => {
+    vi.useFakeTimers();
     const task = {
       task_id: "ready",
       version: "1.2.0",
@@ -640,32 +682,106 @@ describe("service upgrade page", () => {
     await flushPromises();
     const vm = wrapper.vm as any;
     vm.update = {
-      manifest: { version: "1.2.0", build_id: "build-ready" },
-      artifact: { sha256: "a".repeat(64) },
+      manifest: { version: "1.2.0", build_id: task.build_id },
+      artifact: { sha256: task.target_digest },
       hasUpdate: true
     };
     await flushPromises();
-    const start = wrapper.findAll("button").find(button => button.text() === "开始升级");
-    expect(start).toBeDefined();
-    await start!.trigger("click");
-    const confirmation = modal.confirm.mock.calls.at(-1)?.[0];
-    expect(confirmation.content).toContain("短暂中断");
-    expect(confirmation.content).toContain("不能撤销");
-    expect(confirmation.content).toContain("build-ready");
-    expect(api.createTask).not.toHaveBeenCalled();
+    const button = wrapper.findAll("button").find(b => b.text() === "准备升级包");
+    expect(button).toBeDefined();
     api.getStatus.mockResolvedValue({
       data: { ...status(), activeTask: { ...task, phase: "preparing" }, tasks: [{ ...task, phase: "preparing" }] }
     });
-    await confirmation.onOk();
+    await button!.trigger("click");
+    await flushPromises();
     expect(api.createTask).toHaveBeenCalledOnce();
     expect(api.applyTask).not.toHaveBeenCalled();
-    expect(window.sessionStorage.getItem("uvp.service-upgrade.auto-apply")).toContain("ready");
+    expect(sessionStorage.getItem("uvp.service-upgrade.auto-apply")).toBeNull();
+    wrapper.unmount();
+    vi.setSystemTime(new Date(Date.now() + 86400000));
     api.getStatus.mockResolvedValue({ data: { ...status(), activeTask: task, tasks: [task] } });
-    await vm.loadStatus();
+    const reopened = mountPage();
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(api.applyTask).not.toHaveBeenCalled();
+    const applyButton = reopened.findAll("button").find(b => b.text() === "立即升级");
+    expect(applyButton).toBeDefined();
+    await applyButton!.trigger("click");
+    const confirmation = modal.confirm.mock.calls.at(-1)?.[0];
+    expect(confirmation.content).toContain("短暂中断");
+    expect(confirmation.content).toContain(task.build_id);
+    expect(api.applyTask).not.toHaveBeenCalled();
+    await confirmation.onOk();
+    await vi.advanceTimersByTimeAsync(5000);
     expect(api.applyTask).toHaveBeenCalledExactlyOnceWith("ready");
-    expect(window.sessionStorage.getItem("uvp.service-upgrade.auto-apply")).toBeNull();
-    await vm.loadStatus();
-    expect(api.applyTask).toHaveBeenCalledTimes(1);
+    reopened.unmount();
+  });
+
+  it("旧版浏览器遗留的确认记录不会阻挡新任务", async () => {
+    sessionStorage.setItem(
+      "uvp.service-upgrade.auto-apply",
+      JSON.stringify({ taskID: "gone", digest: "a".repeat(64), buildID: "old" })
+    );
+    const wrapper = mountPage();
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    vm.update = { manifest: { version: "1.2.0", build_id: "new" }, artifact: { sha256: "f".repeat(64) }, hasUpdate: true };
+    await vm.submitTask();
+    expect(api.createTask).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem("uvp.service-upgrade.auto-apply")).toBeNull();
+    wrapper.unmount();
+  });
+
+  it.each([404, 403, 410])("恢复导入收到 %i 时释放上传入口并清理旧任务", async code => {
+    vi.useFakeTimers();
+    localStorage.setItem("uvp.service-upgrade.import-job", "old");
+    api.importStatus.mockRejectedValue({ response: { status: code } });
+    const wrapper = mountPage();
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(api.importStatus).toHaveBeenCalledOnce();
+    expect((wrapper.vm as any).importing).toBe(false);
+    expect(localStorage.getItem("uvp.service-upgrade.import-job")).toBeNull();
+    expect(wrapper.text()).toContain(code === 403 ? "权限" : "重新导入");
+    wrapper.unmount();
+  });
+
+  it("临时查询错误保留导入 ID，连续失败后允许手动重试", async () => {
+    vi.useFakeTimers();
+    localStorage.setItem("uvp.service-upgrade.import-job", "pending");
+    api.importStatus.mockRejectedValue({ response: { status: 503 } });
+    const wrapper = mountPage();
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(api.importStatus.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(localStorage.getItem("uvp.service-upgrade.import-job")).toBe("pending");
+    expect(wrapper.find('[data-testid="retry-import"]').exists()).toBe(true);
+    api.importStatus.mockResolvedValue({
+      data: {
+        job_id: "pending",
+        phase: "succeeded",
+        filename: "release.tar",
+        sha256: "b".repeat(64),
+        version: "1.3.0",
+        build_id: "build-3"
+      }
+    });
+    await wrapper.get('[data-testid="retry-import"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("待升级版本 v1.3.0");
+    wrapper.unmount();
+  });
+
+  it("预检失败和较早的恢复任务没有回退入口", async () => {
+    const old = { task_id: "stale", phase: "recovery_required", failure_phase: "validating", committed: false };
+    const failed = { task_id: "not-stopped", phase: "failed", failure_phase: "stopping", committed: false };
+    api.getStatus.mockResolvedValue({ data: { ...status(), tasks: [old, failed], rollbackTaskId: "" } });
+    const wrapper = mountPage(false, true);
+    await flushPromises();
+    expect(wrapper.find(".uvp-table-action--scope").exists()).toBe(false);
+    (wrapper.vm as any).confirmRollback("stale");
+    (wrapper.vm as any).confirmRollback("not-stopped");
+    expect(modal.confirm).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
@@ -687,7 +803,7 @@ describe("service upgrade page", () => {
       expect(action.text()).toBe(label);
       expect(action.find(icon).exists()).toBe(true);
     }
-    expect(actions[1].get(".uvp-table-action--scope").find("icon-undo-stub").exists()).toBe(true);
+    expect(actions[1].find(".uvp-table-action--scope").exists()).toBe(false);
     await actions[0].get(".uvp-table-action--logs").trigger("click");
     expect(wrapper.get("aside").text()).toContain("更新内容");
     (wrapper.vm as any).releaseNotesVisible = false;
@@ -696,18 +812,28 @@ describe("service upgrade page", () => {
     wrapper.unmount();
   });
 
-  it("弹窗期间更换升级包后不会沿用旧确认创建新任务", async () => {
+  it.each(["build", "digest", "expired", "unmounted"])("应用弹窗不接受失效的停服授权 %s", async reason => {
+    vi.useFakeTimers();
+    const task = {
+      task_id: "ready",
+      phase: "awaiting_confirmation",
+      version: "1.2.0",
+      build_id: "old",
+      target_digest: "a".repeat(64)
+    };
+    api.getStatus.mockResolvedValue({ data: { ...status(), tasks: [task], activeTask: task } });
     const wrapper = mountPage();
     await flushPromises();
     const vm = wrapper.vm as any;
-    vm.update = { manifest: { version: "1.2.0", build_id: "build-a" }, artifact: { sha256: "a".repeat(64) }, hasUpdate: true };
-    vm.confirmStartUpgrade();
+    vm.confirmApply("ready");
     const confirmation = modal.confirm.mock.calls.at(-1)?.[0];
-    vm.update = { manifest: { version: "1.3.0", build_id: "build-b" }, artifact: { sha256: "b".repeat(64) }, hasUpdate: true };
+    if (reason === "unmounted") wrapper.unmount();
+    if (reason === "build") vm.status.tasks[0].build_id = "changed";
+    if (reason === "digest") vm.status.tasks[0].target_digest = "d".repeat(64);
+    if (reason === "expired") vi.setSystemTime(new Date(Date.now() + 3600000));
     await confirmation.onOk();
-    expect(api.createTask).not.toHaveBeenCalled();
     expect(api.applyTask).not.toHaveBeenCalled();
-    wrapper.unmount();
+    if (reason !== "unmounted") wrapper.unmount();
   });
 
   it("创建响应缺少任务 ID 时明确提示而不自动应用", async () => {
@@ -745,7 +871,7 @@ describe("service upgrade page", () => {
     wrapper.unmount();
   });
 
-  it("准备过程中刷新页面，只恢复本次明确授权的任务", async () => {
+  it("准备过程中刷新页面，只恢复进度并丢弃旧版自动应用授权", async () => {
     const task = { task_id: "restore", phase: "preparing", target_digest: "a".repeat(64), build_id: "build-ready" };
     window.sessionStorage.setItem(
       "uvp.service-upgrade.auto-apply",
@@ -763,7 +889,7 @@ describe("service upgrade page", () => {
       }
     });
     await (wrapper.vm as any).loadStatus();
-    expect(api.applyTask).toHaveBeenCalledExactlyOnceWith("restore");
+    expect(api.applyTask).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
@@ -801,6 +927,9 @@ describe("service upgrade page", () => {
     api.applyTask.mockRejectedValue(new Error("连接断开"));
     const wrapper = mountPage();
     await flushPromises();
+    expect(api.applyTask).not.toHaveBeenCalled();
+    (wrapper.vm as any).confirmApply("restore");
+    await modal.confirm.mock.calls.at(-1)?.[0].onOk();
     await (wrapper.vm as any).loadStatus();
     expect(api.applyTask).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain("连接断开");
@@ -815,7 +944,7 @@ describe("service upgrade page", () => {
     const wrapper = mountPage();
     await flushPromises();
     const vm = wrapper.vm as any;
-    const button = () => wrapper.findAll("button").find(button => button.text() === "开始升级");
+    const button = () => wrapper.findAll("button").find(button => button.text() === "准备升级包");
     await vm.check();
     expect(button()).toBeDefined();
     vm.statusError = "blocked";
@@ -832,7 +961,7 @@ describe("service upgrade page", () => {
     permissions.value = ["system:upgrade:read"];
     const readonly = mountPage();
     await flushPromises();
-    expect(readonly.findAll("button").some(item => item.text() === "开始升级")).toBe(false);
+    expect(readonly.findAll("button").some(item => item.text() === "准备升级包")).toBe(false);
     readonly.unmount();
   });
 
@@ -950,7 +1079,7 @@ describe("service upgrade page", () => {
     api.importStatus.mockResolvedValueOnce({ data: { upload_id: "job", phase: "succeeded", version: "1.2.0" } });
     await vm.refreshImportJob();
     expect(vm.update).toBeUndefined();
-    expect(wrapper.get('[data-testid="import-progress"]').text()).not.toContain("升级包已就绪 · v1.2.0");
+    expect(wrapper.get('[data-testid="import-progress"]').text()).not.toContain("已校验并暂存 · v1.2.0");
     wrapper.unmount();
   });
 
@@ -1266,7 +1395,9 @@ describe("service upgrade page", () => {
     await vm.loadStatus();
     await flushPromises();
     expect(wrapper.findAll(".upgrade-progress-panel")).toHaveLength(1);
-    expect(wrapper.get('[data-testid="import-progress"]').text()).toContain("v1.3.0");
+    const imported = wrapper.get('[data-testid="import-progress"]').text();
+    expect(imported).toContain("已校验并暂存 · v1.3.0");
+    expect(imported).not.toContain("升级包已就绪");
     expect(wrapper.text()).toContain("待升级版本 v1.3.0");
     expect(storage.get("uvp.service-upgrade.import-job")).toBe("next-import");
     wrapper.unmount();
@@ -1309,6 +1440,19 @@ describe("service upgrade page", () => {
     await flushPromises();
     await (wrapper.vm as any).importOffline(new File(["package"], "release.tar"));
     expect((wrapper.vm as any).update.hasUpdate).toBe(expected);
+    wrapper.unmount();
+  });
+
+  it("旧助手在数据库没有待迁移项时返回 null，仍可打开环境详情", async () => {
+    api.getMigrationPlan.mockResolvedValueOnce({
+      code: 0,
+      data: { dialect: "sqlite", can_apply: true, applied: [], pending: null, unknown: null, destructive: null }
+    });
+    const wrapper = mountPage();
+    await flushPromises();
+    (wrapper.vm as any).environmentExpanded = true;
+    await flushPromises();
+    expect(wrapper.get(".environment-details").text()).toContain("待迁移 0 项");
     wrapper.unmount();
   });
 
@@ -1380,6 +1524,8 @@ describe("service upgrade page", () => {
     const vm = wrapper.vm as any;
     vm.status.tasks = [{ task_id: "task-1", phase: "recovery_required", failure_phase: "validating", committed: false }];
 
+    vm.status.activeTask = vm.status.tasks[0];
+    vm.status.rollbackTaskId = "task-1";
     vm.confirmRollback("task-1");
 
     const confirmation = modal.confirm.mock.calls.at(-1)?.[0];
@@ -1479,6 +1625,31 @@ describe("service upgrade page", () => {
     wrapper.unmount();
   });
 
+  it("准备请求的响应丢失后重试复用同一个幂等键，仍然需要确认", async () => {
+    api.createTask.mockRejectedValueOnce({ code: "ECONNABORTED" }).mockResolvedValueOnce({ data: { task_id: "continued" } });
+    const wrapper = mountPage();
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    vm.update = { manifest: { version: "1.2.0", build_id: "target" }, artifact: { sha256: "a".repeat(64) }, hasUpdate: true };
+    await vm.submitTask();
+    expect(wrapper.text()).toContain("尚未确认任务是否创建成功");
+    await vm.submitTask();
+    expect(api.createTask).toHaveBeenCalledTimes(2);
+    expect(api.createTask.mock.calls[0]).toEqual(api.createTask.mock.calls[1]);
+    expect(api.applyTask).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("取消和准备失败显示不同的结果", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    expect(vm.phaseLabel("cancelled")).toBe("已取消");
+    expect(vm.phaseLabel("failed")).toBe("任务失败");
+    expect(vm.phaseColor("cancelled")).not.toBe("red");
+    wrapper.unmount();
+  });
+
   it("重复创建点击在首次请求完成前只提交一次", async () => {
     let resolveCreate!: (value: unknown) => void;
     api.createTask.mockReturnValueOnce(
@@ -1570,6 +1741,49 @@ describe("service upgrade page", () => {
     );
     expect(vm.eventColor({ event: "blocked" })).toBe("orange");
     expect(vm.eventColor({ event: "downloaded" })).toBe("blue");
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["docker", "Docker 单镜像部署", "docker pull uvplatform/uvp-gb28181:版本号"],
+    ["compose", "Docker Compose 部署", "docker compose -p uvp-gb28181 up -d"]
+  ])("%s 仅展示手动换镜像说明，不恢复旧任务或触发更新", async (deployment, label, command) => {
+    vi.useFakeTimers();
+    api.getStatus.mockResolvedValue({ data: { ...status(), deployment } });
+    sessionStorage.setItem("uvp.service-upgrade.import-job", "previous-job");
+    requestUpgradeAutoCheck();
+    const wrapper = mountPage();
+    await flushPromises();
+    const text = wrapper.text();
+    expect(text).toContain("v1.0.0");
+    expect(text).toContain(label);
+    expect(text).toContain("Docker 部署不支持在页面内在线升级或导入离线升级包");
+    expect(text).toContain(command);
+    expect(text).toContain("备份数据卷");
+    expect(text).not.toContain("检查在线更新");
+    expect(text).not.toContain("定时检查");
+    expect(text).not.toContain("正在重连");
+    expect(wrapper.find("button").exists()).toBe(false);
+    expect(wrapper.find('[data-testid="upgrade-history"]').exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(api.getStatus).toHaveBeenCalledTimes(1);
+    expect(api.getMigrationPlan).not.toHaveBeenCalled();
+    expect(api.importStatus).not.toHaveBeenCalled();
+    expect(api.check).not.toHaveBeenCalled();
+    expect(consumeUpgradeAutoCheck()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("旧版容器升级助手返回 503 时根据运行环境提示手动升级", async () => {
+    api.getStatus.mockRejectedValue({ response: { status: 503 } });
+    api.getEnvironment.mockResolvedValue({ data: { deployment: "compose" } });
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.text()).toContain("手动升级");
+    expect(wrapper.text()).toContain("docker pull");
+    expect(wrapper.text()).not.toContain("正在重连");
+    expect(wrapper.text()).not.toContain("HTTP 503");
+    expect(api.getMigrationPlan).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
@@ -1750,6 +1964,24 @@ describe("service upgrade page", () => {
     await flushPromises();
 
     expect(api.getStatus).toHaveBeenLastCalledWith({ page: 3, pageSize: 10 });
+    wrapper.unmount();
+  });
+
+  it("历史接口短暂中断后重新读取同一页，保留说明并按时间选取最新任务", async () => {
+    const earlier = { task_id: "old", phase: "cancelled", committed: false, updated_at: "2026-12-27T12:00:00Z" };
+    const newer = { task_id: "new", phase: "succeeded", committed: true, updated_at: "2026-12-27T12:00:00.1Z" };
+    const data = { ...status(), taskTotal: 2, tasks: [earlier, newer] };
+    const history = { page: 1, pageSize: 10, total: 2, tasks: [{ ...newer, release_notes: "已恢复" }, earlier] };
+    api.getStatus.mockResolvedValueOnce({ data }).mockRejectedValueOnce(new Error("临时断线"));
+    const wrapper = mountPage();
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    expect(vm.historyTasks[0].task_id).toBe("new");
+    api.getStatus.mockResolvedValueOnce({ data }).mockResolvedValueOnce({ data: { ...data, history } });
+    await vm.loadStatus();
+    await flushPromises();
+    expect(vm.historyTasks[0].release_notes).toBe("已恢复");
+    expect(vm.historyTablePagination.pageSizeOptions.at(-1)).toBe(50);
     wrapper.unmount();
   });
 

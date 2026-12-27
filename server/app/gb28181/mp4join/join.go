@@ -94,19 +94,19 @@ func copyFile(dst, src string) error {
 	if err != nil {
 		return fmt.Errorf("mp4join: 打开分片失败: %w", err)
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	tmp := dst + ".tmp"
 	out, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(tmp)
+		_ = out.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, dst)
@@ -124,14 +124,14 @@ func scanTopBoxes(f *os.File, size int64) ([]topBox, error) {
 		sz := uint64(binary.BigEndian.Uint32(hdr[0:4]))
 		typ := string(hdr[4:8])
 		hlen := int64(8)
-		switch {
-		case sz == 1:
+		switch sz {
+		case 1:
 			if _, err := f.ReadAt(hdr[:16], off); err != nil {
 				return nil, err
 			}
 			sz = binary.BigEndian.Uint64(hdr[8:16])
 			hlen = 16
-		case sz == 0:
+		case 0:
 			sz = uint64(size - off)
 		}
 		if int64(sz) < hlen || off+int64(sz) > size {
@@ -151,7 +151,7 @@ func scanFragment(path string) (*fragment, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mp4join: 打开分片 %s 失败: %w", path, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -280,13 +280,13 @@ func validate(metas []*fragment) error {
 
 // mergedTrack 是多片合并后的单条轨道。
 type mergedTrack struct {
-	handler     string
-	timescale   uint32
-	stsd        []byte
-	co64        bool
-	hasCtts     bool
-	cttsVer     byte
-	hasStss     bool
+	handler   string
+	timescale uint32
+	stsd      []byte
+	co64      bool
+	hasCtts   bool
+	cttsVer   byte
+	hasStss   bool
 
 	// 合并后的表
 	stts        []sttsEntry
@@ -408,8 +408,8 @@ func writeJoined(dst string, metas []*fragment) error {
 		return err
 	}
 	discard := func(err error) error {
-		out.Close()
-		os.Remove(tmp)
+		_ = out.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if _, err := out.Write(template.ftyp); err != nil {
@@ -424,21 +424,21 @@ func writeJoined(dst string, metas []*fragment) error {
 			return discard(err)
 		}
 		if _, err := src.Seek(m.mdatDataStart, io.SeekStart); err != nil {
-			src.Close()
+			_ = src.Close()
 			return discard(err)
 		}
 		// 流式拷贝数据区：单片几十 MB，不整个读进内存。
 		if _, err := io.CopyN(out, src, m.mdatDataSize); err != nil {
-			src.Close()
+			_ = src.Close()
 			return discard(err)
 		}
-		src.Close()
+		_ = src.Close()
 	}
 	if _, err := out.Write(template.moov.encode()); err != nil {
 		return discard(err)
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, dst)

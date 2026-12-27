@@ -43,7 +43,7 @@ func TestPipelineIngestRollsBackFailedItemAndContinuesBatch(t *testing.T) {
 		}
 		channel, ok := tx.Statement.Dest.(*gbmodels.GbChannel)
 		if ok && channel.ChannelID == failed {
-			tx.AddError(injected)
+			_ = tx.AddError(injected)
 		}
 	}))
 

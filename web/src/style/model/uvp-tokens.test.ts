@@ -72,7 +72,7 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const SOURCE_FILES = walk(SRC_DIR);
+const SOURCE_FILES = walk(SRC_DIR).filter(file => !/\.test\.[jt]s$/.test(file));
 
 function read(file: string) {
   return stripComments(readFileSync(file, "utf8"));
@@ -85,7 +85,6 @@ const REFERENCE_PATTERN = /var\(\s*(--uvp-[a-z0-9-]+)\s*(,)?/g;
 function definedTokens() {
   const names = new Set<string>();
   for (const file of SOURCE_FILES) {
-    if (file.endsWith(".test.ts") || file.endsWith(".test.js")) continue;
     for (const match of read(file).matchAll(DEFINITION_PATTERN)) names.add(match[1]);
   }
   return names;

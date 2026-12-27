@@ -430,7 +430,7 @@ func (s *Service) readEventPage(ctx context.Context, request Request, kind Event
 	if err != nil {
 		return EventPage{}, err
 	}
-	checkpoint := lastID
+	var checkpoint uint64
 	if more && len(items) > 0 {
 		checkpoint, err = strconv.ParseUint(items[len(items)-1].ID, 10, 64)
 		if err != nil {

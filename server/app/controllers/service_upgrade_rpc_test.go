@@ -24,12 +24,13 @@ import (
 )
 
 type recordingUpgradeRPC struct {
-	requests     []upgrade.ProtocolRequest
-	task         upgrade.TaskRecord
-	staged       *upgrade.StagedArtifact
-	imported     *upgrade.ImportRecord
-	importErr    error
-	getImportErr error
+	requests         []upgrade.ProtocolRequest
+	task             upgrade.TaskRecord
+	staged           *upgrade.StagedArtifact
+	imported         *upgrade.ImportRecord
+	importErr        error
+	getImportErr     error
+	getImportMessage string
 	// watch is returned by the status action so the notice handler can be
 	// exercised without a real helper.
 	watch       *upgrade.UpdateWatchState
@@ -79,6 +80,9 @@ func (f *recordingUpgradeRPC) Call(_ context.Context, _ string, request upgrade.
 		} else {
 			response.OK = false
 			response.Error = "import not found"
+			if f.getImportMessage != "" {
+				response.Error = f.getImportMessage
+			}
 		}
 	}
 	return response, nil
@@ -344,6 +348,7 @@ func TestProductionUpgradeControllerRoutesStateOperationsToHelperRPC(t *testing.
 	controller.CancelTask(ctx)
 	ctx, _ = newContext(http.MethodPost, "/api/system/upgrade/tasks/"+fixture.task.TaskID+"/apply", nil, fixture.task.TaskID)
 	controller.ApplyTask(ctx)
+	fixture.task.Phase, fixture.task.FailurePhase = upgrade.PhaseRecoveryRequired, upgrade.PhaseValidating
 	ctx, _ = newContext(http.MethodPost, "/api/system/upgrade/tasks/"+fixture.task.TaskID+"/rollback", nil, fixture.task.TaskID)
 	controller.RollbackTask(ctx)
 
@@ -463,4 +468,46 @@ func TestProductionUpgradeStatusForwardsIndependentProgressCapability(t *testing
 			require.NotContains(t, recorder.Body.String(), `"progress"`)
 		}
 	}
+}
+
+func TestProductionUpgradeImportDistinguishesGoneFromUnavailable(t *testing.T) {
+	id := strings.Repeat("f", 32)
+	oldResponse, oldLog := app.Response, app.ZapLog
+	app.Response, app.ZapLog = response.NewResponseHandler(), zap.NewNop()
+	t.Cleanup(func() { app.Response, app.ZapLog = oldResponse, oldLog })
+	for _, tc := range []struct {
+		name, reason string
+		rpcErr       error
+		status       int
+	}{
+		{"legacy missing", "import not found", nil, http.StatusNotFound},
+		{"missing", "import \"" + id + "\" not found", nil, http.StatusNotFound},
+		{"corrupt index", "failed to open import index: file not found", nil, http.StatusBadGateway},
+		{"timeout", "", context.DeadlineExceeded, http.StatusGatewayTimeout},
+		{"disconnected", "", io.ErrUnexpectedEOF, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := &recordingUpgradeRPC{getImportErr: tc.rpcErr, getImportMessage: tc.reason}
+			controller := newServiceUpgradeController(serviceUpgradeOptions{VersionPath: filepath.Join(t.TempDir(), "version.json"), RPC: fixture})
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/system/upgrade/import/"+id, nil)
+			ctx.Params = gin.Params{{Key: "upload_id", Value: id}}
+			func() { defer func() { _ = recover() }(); controller.GetImport(ctx) }()
+			require.Equal(t, tc.status, recorder.Code, recorder.Body.String())
+			require.Len(t, fixture.requests, 1)
+		})
+	}
+}
+
+func TestPublicUpgradeTaskReportsOperatorCancellation(t *testing.T) {
+	store, err := upgrade.OpenTaskStore(t.TempDir())
+	require.NoError(t, err)
+	task, err := store.Submit(upgrade.TaskRequest{Actor: "admin", IdempotencyKey: "cancel", TargetDigest: strings.Repeat("f", 64)})
+	require.NoError(t, err)
+	require.NoError(t, store.Cancel(task.TaskID))
+	task, err = store.Get(task.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, upgrade.TaskPhase("cancelled"), publicUpgradeTask(&task).Phase)
+	require.Nil(t, activeTask([]upgrade.TaskRecord{task}))
 }

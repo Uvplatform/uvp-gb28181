@@ -115,10 +115,10 @@ func TestRunDueKeepsConvergingAfterAnEarlierStepFails(t *testing.T) {
 		"device_id": 1, "device_code": "D", "channel_id": 1, "channel_code": "C",
 		"cmd_type": "HomePositionQuery", "action": "refresh_home_position", "payload_json": "{}", "sn": 42,
 		"status": gbmodels.PTZOperationQueued, "attempt": 1, "response_required": true, "max_attempts": 3,
-		"queue_deadline_at":      now.Add(time.Minute),
-		"transport_deadline_at":  now.Add(-time.Minute),
-		"dispatch_started_at":    now.Add(-2 * time.Minute),
-		"created_at":             now,
+		"queue_deadline_at":     now.Add(time.Minute),
+		"transport_deadline_at": now.Add(-time.Minute),
+		"dispatch_started_at":   now.Add(-2 * time.Minute),
+		"created_at":            now,
 	}).Error)
 
 	require.Error(t, f.scheduler.runDue(context.Background(), now),
@@ -173,8 +173,8 @@ func seedDispatchingAttempt(t *testing.T, db *gorm.DB, now time.Time) gbmodels.G
 
 	require.NoError(t, db.Model(&gbmodels.GbPTZOperationAttempt{}).Create(map[string]interface{}{
 		"operation_id": operation.ID, "attempt_no": 1, "sn": 1,
-		"status":      gbmodels.PTZOperationAttemptDispatching,
-		"started_at":  now, "lease_until": now.Add(time.Minute), "created_at": now,
+		"status":     gbmodels.PTZOperationAttemptDispatching,
+		"started_at": now, "lease_until": now.Add(time.Minute), "created_at": now,
 	}).Error)
 	var attempt gbmodels.GbPTZOperationAttempt
 	require.NoError(t, db.Where("operation_id = ? AND attempt_no = ?", operation.ID, 1).First(&attempt).Error)

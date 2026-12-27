@@ -3,11 +3,14 @@
 package upgrade
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // 重启脚本是在助手已经退出之后才跑的：语法错一个字符，现场就是「助手被停掉、
@@ -65,4 +68,20 @@ func TestControlScriptAgreesOnHelperUnitName(t *testing.T) {
 	if !containsLine(string(script), want) {
 		t.Fatalf("control script must declare %s", want)
 	}
+}
+
+func TestFailedCandidateCannotReplaceInstalledHelperOnRestart(t *testing.T) {
+	root := t.TempDir()
+	payload := filepath.Join(root, "upgrade.tar")
+	a := &StandaloneAdapter{Layout: RegisteredLayout{Root: root, Control: filepath.Join(root, "ctl")}}
+	record := TaskRecord{TaskID: strings.Repeat("a", 32), StagingPath: payload, Phase: PhaseActivating}
+	writeTestFile(t, filepath.Join(root, HelperEntryDir, HelperUnixImage), "old", 0755)
+	sidecar := filepath.Join(root, HelperEntryDir, HelperUnixImage+HelperStagedSuffix)
+	writeTestFile(t, sidecar, "previously-committed", 0755)
+	require.NoError(t, os.WriteFile(payload, buildTar(t, map[string][]byte{"release/updater/uvp-updater": []byte("candidate"), "release/version.json": []byte("{}")}), 0600))
+	require.NoError(t, a.Activate(context.Background(), record))
+	require.Equal(t, "previously-committed", readTestFile(t, sidecar))
+	_, err := a.SyncHelper(context.Background(), record)
+	require.Error(t, err)
+	require.Equal(t, "previously-committed", readTestFile(t, sidecar))
 }

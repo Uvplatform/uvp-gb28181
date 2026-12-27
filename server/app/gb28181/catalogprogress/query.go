@@ -70,7 +70,7 @@ func (t *Tracker) TryBeginQuery(deviceID string, sn int, operationID string) boo
 		if previous.operationID == operationID {
 			previous.close()
 		} else {
-			t.endQueryLocked(previous, StatusFailed, errors.New("Catalog 查询已被新的查询替代"))
+			t.endQueryLocked(previous, StatusFailed, errors.New("本次目录查询已被新的查询替代"))
 		}
 	}
 	query := &catalogQuery{sn: sn, operationID: operationID, pending: true}
@@ -106,7 +106,7 @@ func (t *Tracker) pendingQueryLocked(deviceID string) *catalogQuery {
 		return nil
 	}
 	if !query.expiresAt.IsZero() && !time.Now().Before(query.expiresAt) {
-		t.endQueryLocked(query, StatusTimeout, errors.New("Catalog 查询超时"))
+		t.endQueryLocked(query, StatusTimeout, errors.New("设备目录查询超时"))
 		return nil
 	}
 	return query

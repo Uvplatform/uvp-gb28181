@@ -1,11 +1,11 @@
 package routes
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -40,7 +40,7 @@ func TestAlarmPermissionMigrationSeparatesViewAndDelete(t *testing.T) {
 		"resource/database/gb28181/migrations/2026-08-04-alarm-management-postgresql.sql",
 		"resource/database/gb28181/migrations/2026-08-04-alarm-management-sqlserver.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, path))
+		body, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err)
 		text := strings.NewReplacer("`", "", "[", "", "]", "").Replace(strings.ToLower(string(body)))
 		require.Contains(t, text, "gb28181:alarm:view")

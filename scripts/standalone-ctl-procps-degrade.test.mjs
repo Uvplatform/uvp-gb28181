@@ -40,6 +40,7 @@ function fn(name) {
 
 const HELPERS = [
   fn('has_pgrep'),
+  fn('is_updater_cli'),
   fn('proc_pids_by_exe'),
   fn('proc_alive_by_exe'),
   fn('nginx_running_exe'),
@@ -164,6 +165,22 @@ test('没有 pgrep 时：端口不通 ⇒ 判不健康（进程在也一样）',
     assert.equal(rc(r.stdout, 'ZLM'), 1, `端口不通时必须为 1，实际输出：\n${r.stdout}`);
   } finally {
     fake.kill('SIGKILL');
+  }
+});
+
+test('没有 pgrep 时：其他实例只有同名 argv[0]，不可作为本包判活或停服的依据', { skip: !isLinux }, async () => {
+  const other = spawn('/bin/sleep', ['30'], { argv0: 'MediaServer', stdio: 'ignore' });
+  const ours = spawn('/bin/sleep', ['30'], { argv0: FAKE_ZLM, stdio: 'ignore' });
+  try {
+    assert.ok(ours.pid && other.pid);
+    const r = runCtl({ path: EMPTY_PATH, zlmPort: 1, nginxPort: 1, zlmBin: FAKE_ZLM });
+    assert.equal(r.status, 0, r.stderr);
+    const pids = r.stdout.split('PIDS=')[1].split('ZLM_RC=')[0].split(/\s+/);
+    assert.ok(pids.includes(String(ours.pid)), r.stdout);
+    assert.ok(!pids.includes(String(other.pid)), r.stdout);
+  } finally {
+    ours.kill('SIGKILL');
+    other.kill('SIGKILL');
   }
 });
 

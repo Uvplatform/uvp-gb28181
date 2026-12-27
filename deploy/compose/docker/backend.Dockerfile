@@ -13,7 +13,7 @@ FROM alpine:3.22.1
 RUN apk add --no-cache ca-certificates tzdata
 
 WORKDIR /app
-ENV TZ=Asia/Shanghai
+ENV TZ=Asia/Shanghai UVP_UPGRADE_DEPLOYMENT=compose
 
 # ⛔ resource/database 必须进镜像：首次启动要靠它建库（SQLite 基线 / 迁移脚本）。
 #   缺了它的症状是「容器起来了、日志在刷，但页面一登录就报未知表」。

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -41,8 +42,12 @@ const legacyINI = "[rtc]\r\nport=51008\r\nexternIP=62.234.152.39\r\n"
 const shippedINI = "[rtc]\r\nport=51008\r\nexternIP=\r\n"
 
 // ⛔⛔ 回归用例（2026-11-20）：升级不能把现场设在 vendor/zlm/config.ini 里的
-//   值重置掉 —— 客户抱怨的正是「每次在线升级 rtc.externIP 都被清空」。
+//
+//	值重置掉 —— 客户抱怨的正是「每次在线升级 rtc.externIP 都被清空」。
 func TestStandaloneActivatePreservesOperatorZLMConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX current symlink. Windows uses TestWindowsActivationRetainsOperatorDataUntilCommit")
+	}
 	root := t.TempDir()
 	oldRelease := filepath.Join(root, "releases", "old")
 	if err := os.MkdirAll(filepath.Join(oldRelease, "vendor", "zlm"), 0755); err != nil {

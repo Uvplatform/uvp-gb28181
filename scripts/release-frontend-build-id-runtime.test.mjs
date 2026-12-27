@@ -39,10 +39,11 @@ test("a real Vite build retains its injected build identity in compiled JavaScri
   const buildID = "build-20261016-vite-runtime";
   try {
     await copyWebForBuild(webRoot);
-    await execFileAsync(process.execPath, [path.join(webRoot, "node_modules", "vite", "bin", "vite.js"), "build", "--mode", "production", "--outDir", output], {
+    await execFileAsync(process.execPath, [path.join(webRoot, "node_modules", "vite", "bin", "vite.js"), "build", "--mode", "production", "--minify", "false", "--outDir", output], {
       cwd: webRoot,
       env: { ...process.env, VITE_BUILD_ID: buildID },
-      maxBuffer: 8 * 1024 * 1024
+      maxBuffer: 8 * 1024 * 1024,
+      signal: t.signal
     });
 
     const result = await checkFrontendBuildIdentity(root, buildID, output);

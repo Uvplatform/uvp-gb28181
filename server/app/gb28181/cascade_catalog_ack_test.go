@@ -112,7 +112,7 @@ func TestCascadeCatalogAcknowledgesBeforeSnapshot(t *testing.T) {
 				// Check ordering at the database boundary, without a wall-clock deadline.
 				require.Equal(t, []int{sip.StatusOK}, tx.statuses, "SIP 200 must precede catalog projection reads")
 				if tc.snapshotErr != nil {
-					query.AddError(tc.snapshotErr)
+					_ = query.AddError(tc.snapshotErr)
 				}
 			}))
 			transport := &catalogBusinessTransport{}

@@ -113,6 +113,23 @@ func TestReportedAreaCatalogToChannelList(t *testing.T) {
 		}
 	}
 	walk(res.Data.List)
+	// 地图点位按通道主键反查挂载区划，再仅展开该节点直属的通道。
+	var target gbmodels.GbChannel
+	require.NoError(t, db.Where("channel_id = ?", channels[1]).First(&target).Error)
+	var parent struct{ Data struct{ Key string } }
+	query(fmt.Sprintf("/tree?view=administrative&channelParentId=%d", target.ID), &parent)
+	community := nodes[areas[5][0]]
+	require.Equal(t, community.Key, parent.Data.Key)
+	var branch struct {
+		Data struct {
+			List  []struct{ ID uint }
+			Total int
+		}
+	}
+	query("/api/gb28181/device-mgmt/map/channel-tree?branch=1&directoryView=administrative&directoryKey="+community.Meta["directKey"], &branch)
+	require.Equal(t, 2, branch.Data.Total)
+	require.Len(t, branch.Data.List, 2)
+	require.Equal(t, target.ID, branch.Data.List[0].ID)
 	require.Len(t, nodes, 11)
 	for _, a := range areas[1:] {
 		parent := a[1]

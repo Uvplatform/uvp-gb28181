@@ -49,7 +49,7 @@ func TestCatalogNodeSourceColumnAndIndexExistInFreshBaselines(t *testing.T) {
 	for _, file := range []struct{ name, column string }{
 		{"uvp-gb28181.sql", "`source_device_id` varchar(20) not null default ''"},
 		{"postgresql_converted.sql", `"source_device_id" varchar(20) not null default ''`},
-		{"sqlserver_converted.sql", `[source_device_id] nvarchar(20) not null constraint [df_gb_catalog_node_source_device_id] default n''`},
+		{"sqlserver_converted.sql", `[source_device_id] nvarchar(20) not null default n''`},
 	} {
 		t.Run(file.name, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join("../../../resource/database", file.name))

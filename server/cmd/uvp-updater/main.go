@@ -22,6 +22,7 @@ import (
 	"syscall"
 
 	"uvplatform.com/uvp-gb28181/app/utils/ymlconfig"
+	"uvplatform.com/uvp-gb28181/internal/resources"
 	upgrade "uvplatform.com/uvp-gb28181/internal/upgrade"
 )
 
@@ -44,10 +45,12 @@ type backgroundRunner interface {
 }
 
 type serveRuntime struct {
-	state    string
-	server   updaterServer
-	workflow *upgrade.WorkflowExecutor
-	control  *upgrade.ControlService
+	monitor     *resources.Monitor
+	composeRoot string
+	state       string
+	server      updaterServer
+	workflow    *upgrade.WorkflowExecutor
+	control     *upgrade.ControlService
 	// watcher performs the periodic release check. It only reads the release
 	// source: it never downloads, stages, or applies anything.
 	watcher backgroundRunner
@@ -71,6 +74,15 @@ func (v snapshotVerifier) Run(ctx context.Context) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "upgrade" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := runManualUpgrade(ctx, os.Args[2:], os.Stdin, os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "register" {
 		runRegistration(os.Args[2:])
 		return
@@ -123,6 +135,11 @@ func runServe(ctx context.Context, args []string, getenv func(string) string) er
 			return fmt.Errorf("start upgrade control: %w", err)
 		}
 		defer assembly.control.Close()
+	}
+	if assembly.monitor != nil {
+		monitorCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go assembly.monitor.Run(monitorCtx, resources.Source{ComposeRoot: assembly.composeRoot})
 	}
 	return runServeLifecycle(ctx, assembly.server, assembly.watcher)
 }
@@ -197,6 +214,10 @@ func buildServeRuntime(options serveOptions) (*serveRuntime, error) {
 		if err != nil {
 			return nil, err
 		}
+		if registration.Deployment == "compose" {
+			assembly.monitor = &resources.Monitor{}
+			assembly.composeRoot = layout.Root
+		}
 		assembly.progress, err = store.EnableProgress(filepath.Join(layout.Root, "updater-progress"))
 		if err != nil {
 			// Observability must not disable the helper's recovery authority.
@@ -260,30 +281,33 @@ func buildServeRuntime(options serveOptions) (*serveRuntime, error) {
 			return nil, err
 		}
 		assembly.control = &upgrade.ControlService{
-			Store:         store,
-			ImportStore:   imports,
-			EventLog:      events,
-			UpdateWatch:   watchStore,
-			InboxRoot:     inbox,
-			StagingRoot:   verifiedRoot,
-			SequencePath:  filepath.Join(state, "sequences.json"),
-			Target:        target,
-			TrustedKeys:   keys,
-			ReleaseSource: registration.ReleaseSource,
-			Preflight:     preflight,
+			CurrentRelease: upgrade.RegisteredRelease(*registration),
+			Store:          store,
+			ImportStore:    imports,
+			EventLog:       events,
+			UpdateWatch:    watchStore,
+			InboxRoot:      inbox,
+			StagingRoot:    verifiedRoot,
+			SequencePath:   filepath.Join(state, "sequences.json"),
+			Target:         target,
+			TrustedKeys:    keys,
+			ReleaseSource:  registration.ReleaseSource,
+			Preflight:      preflight,
 		}
-		assembly.watcher = &upgrade.UpdateWatcher{
-			Service: assembly.control,
-			Store:   watchStore,
-			// The business process writes this switch when an administrator
-			// turns scheduled checks off; the helper only reads it.
-			PreferencePath: filepath.Join(state, upgrade.AutoCheckPreferenceFilename),
+		// Compose retains its startup gate and resource monitor, but images are updated manually.
+		if registration.Deployment != "compose" {
+			assembly.control.CheckPrerequisites = workflow.CheckPrerequisites
+			assembly.watcher = &upgrade.UpdateWatcher{
+				Service:        assembly.control,
+				Store:          watchStore,
+				PreferencePath: filepath.Join(state, upgrade.AutoCheckPreferenceFilename),
+			}
 		}
 		executor = workflow
 		assembly.workflow = workflow
 		assembly.verifier = snapshotVerifier{store: store, layout: layout, events: events}
 	}
-	server := &upgrade.UnixServer{SocketPath: filepath.Clean(socketPath), Store: store, Executor: executor, Control: assembly.control, SocketGroupID: socketGroupID, SocketGroupSet: socketGroupID >= 0}
+	server := &upgrade.UnixServer{Resources: assembly.monitor, SocketPath: filepath.Clean(socketPath), Store: store, Executor: executor, Control: assembly.control, SocketGroupID: socketGroupID, SocketGroupSet: socketGroupID >= 0}
 	if registration != nil {
 		server.PeerAuthorizer = upgrade.NewUnixPeerAuthorizer(registration.AllowedUIDs)
 	}
@@ -333,14 +357,6 @@ func resolveServeState(statePath string, adapter upgrade.DeploymentAdapter) (str
 
 func loadRegisteredRegistration(registrationPath string) (upgrade.Registration, error) {
 	return upgrade.ReadRegistration(registrationPath)
-}
-
-func loadRegisteredAdapter(registrationPath string) (upgrade.DeploymentAdapter, error) {
-	registration, err := loadRegisteredRegistration(registrationPath)
-	if err != nil {
-		return nil, err
-	}
-	return upgrade.NewRegisteredAdapter(registration)
 }
 
 func registeredState(adapter upgrade.DeploymentAdapter) (string, error) {

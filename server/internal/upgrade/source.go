@@ -90,7 +90,7 @@ func FetchSignedManifest(ctx context.Context, client *http.Client, source string
 	if err != nil {
 		return nil, fmt.Errorf("download manifest: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download manifest: unexpected HTTP status %s", resp.Status)
 	}
@@ -167,7 +167,7 @@ func DownloadArtifactWithRedirects(ctx context.Context, client *http.Client, art
 	if err != nil {
 		return 0, fmt.Errorf("download artifact: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("download artifact: unexpected HTTP status %s", resp.Status)
 	}

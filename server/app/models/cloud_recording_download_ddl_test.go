@@ -1,7 +1,6 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 )
 
 var cloudRecordingDownloadAPIs = []string{
@@ -27,7 +27,7 @@ func TestCloudRecordingDownloadPermissionMigrations(t *testing.T) {
 		"2026-08-12-cloud-recording-downloads-sqlserver.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			for _, path := range cloudRecordingDownloadAPIs {
@@ -52,7 +52,7 @@ func TestCloudRecordingDownloadPermissionDownMigrationsAreNonDestructive(t *test
 		"2026-08-12-cloud-recording-downloads-sqlserver-down.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "gb28181", "migrations", filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			require.Contains(t, sql, "forward-only")
@@ -69,19 +69,19 @@ func TestCloudRecordingDownloadFreshInstallSeeds(t *testing.T) {
 	serverRoot := cloudRecordingDownloadServerRoot(t)
 	for _, filename := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", filename))
+			body, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
-			for _, path := range cloudRecordingDownloadAPIs {
-				require.Contains(t, sql, path)
+			for _, route := range []struct{ path, method string }{
+				{cloudRecordingDownloadAPIs[0], "post"},
+				{cloudRecordingDownloadAPIs[1], "get"},
+				{cloudRecordingDownloadAPIs[1], "delete"},
+			} {
+				routePattern := "n?'" + regexp.QuoteMeta(route.path) + "', n?'" + route.method + "'"
+				require.Regexp(t, routePattern+", n?'云端录像'", sql)
+				require.Regexp(t, "n?'role_1', "+routePattern, sql,
+					"fresh installs must grant the download control APIs to admin")
 			}
-			for _, method := range []string{"'post'", "'get'", "'delete'"} {
-				require.Contains(t, sql, method)
-			}
-			require.Contains(t, sql, "sys_api")
-			require.Contains(t, sql, "sys_casbin_rule")
-			require.Contains(t, sql, "'role_1'", "fresh installs must grant the download control APIs to admin")
-			require.Contains(t, sql, cloudRecordingDownloadAPIGroup)
 			require.NotContains(t, sql, "/downloads/:taskid/content")
 		})
 	}
@@ -89,48 +89,44 @@ func TestCloudRecordingDownloadFreshInstallSeeds(t *testing.T) {
 
 func TestCloudRecordingDownloadFreshInstallIdentityWatermarks(t *testing.T) {
 	serverRoot := cloudRecordingDownloadServerRoot(t)
-	mysqlBody, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "uvp-gb28181.sql"))
+	mysqlBody, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "uvp-gb28181.sql"))
 	require.NoError(t, err)
 	mysql := strings.ToLower(string(mysqlBody))
-	requireMySQLIdentityWatermarkAfterSeed(t, mysql, "sys_api")
-	requireMySQLIdentityWatermarkAfterSeed(t, mysql, "sys_casbin_rule")
-
-	postgresBody, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "postgresql_converted.sql"))
+	postgresBody, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "postgresql_converted.sql"))
 	require.NoError(t, err)
 	postgres := strings.ToLower(string(postgresBody))
-	require.Contains(t, postgres, "setval('sys_api_id_seq',253,true)")
-	require.Contains(t, postgres, "setval('sys_casbin_rule_id_seq',7597,true)")
-
-	sqlServerBody, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", "sqlserver_converted.sql"))
+	sqlServerBody, err := testsql.ReadFile(filepath.Join(serverRoot, "resource", "database", "sqlserver_converted.sql"))
 	require.NoError(t, err)
 	sqlServer := strings.ToLower(string(sqlServerBody))
-	require.Contains(t, sqlServer, "set identity_insert [sys_api] on")
-	require.Contains(t, sqlServer, "set identity_insert [sys_casbin_rule] on")
-}
 
-func requireMySQLIdentityWatermarkAfterSeed(t *testing.T, sql, table string) {
-	t.Helper()
-	tablePattern := regexp.MustCompile(`(?s)create table ` + regexp.QuoteMeta("`"+table+"`") + `.*?auto_increment=(\d+).*?;`)
-	match := tablePattern.FindStringSubmatch(sql)
-	require.Len(t, match, 2, table)
-	nextID, err := strconv.Atoi(match[1])
-	require.NoError(t, err)
+	for _, table := range []string{"sys_api", "sys_casbin_rule"} {
+		// MySQL bumps AUTO_INCREMENT on explicit inserts; PostgreSQL requires
+		// setval with a value at or above the highest ID across all seed batches.
+		backtick := "`"
+		mysqlDDL := "create table " + backtick + table + backtick + " [(]\\s*" + backtick + "id" + backtick
+		require.Regexp(t, mysqlDDL+"[^,]*auto_increment", mysql, table)
 
-	seedStart := strings.Index(sql, "-- seed data for `"+table+"`")
-	require.NotEqual(t, -1, seedStart, table)
-	seed := sql[seedStart:]
-	if nextSeed := strings.Index(seed[1:], "-- seed data for `"); nextSeed >= 0 {
-		seed = seed[:nextSeed+1]
-	}
-	maxID := 0
-	for _, row := range regexp.MustCompile(`(?m)^\((\d+),`).FindAllStringSubmatch(seed, -1) {
-		id, parseErr := strconv.Atoi(row[1])
-		require.NoError(t, parseErr)
-		if id > maxID {
-			maxID = id
+		seedBatch := regexp.MustCompile("(?ms)^insert into \"" + table + "\" [(][^\n]* values\n(.*?);")
+		rowID := regexp.MustCompile("(?m)^[(]([0-9]+),")
+		maxID := 0
+		for _, batch := range seedBatch.FindAllStringSubmatch(postgres, -1) {
+			for _, row := range rowID.FindAllStringSubmatch(batch[1], -1) {
+				id, err := strconv.Atoi(row[1])
+				require.NoError(t, err)
+				maxID = max(maxID, id)
+			}
 		}
+		require.Positive(t, maxID, "%s has no seed IDs", table)
+		setval := regexp.MustCompile("setval[(]pg_get_serial_sequence[(]'" + table + "', 'id'[)], ([0-9]+), true[)]")
+		match := setval.FindStringSubmatch(postgres)
+		require.Len(t, match, 2, table)
+		sequence, err := strconv.Atoi(match[1])
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, sequence, maxID, table)
+
+		require.Contains(t, sqlServer, "set identity_insert ["+table+"] on")
+		require.Contains(t, sqlServer, "set identity_insert ["+table+"] off")
 	}
-	require.Greater(t, nextID, maxID, table)
 }
 
 func cloudRecordingDownloadServerRoot(t *testing.T) string {

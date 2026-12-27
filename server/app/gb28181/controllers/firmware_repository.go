@@ -96,7 +96,7 @@ func (ctrl *FirmwareRepositoryController) Upload(c *gin.Context) {
 		response.Fail(c, "文件读取失败")
 		return
 	}
-	defer src.Close()
+	defer func(closeResource func() error) { _ = closeResource() }(src.Close)
 
 	hash := sha256.New()
 	if _, err := io.Copy(hash, src); err != nil {
@@ -111,7 +111,7 @@ func (ctrl *FirmwareRepositoryController) Upload(c *gin.Context) {
 		response.Fail(c, "文件读取失败")
 		return
 	}
-	defer src.Close()
+	defer func(closeResource func() error) { _ = closeResource() }(src.Close)
 
 	// 保存文件到磁盘
 	targetDir := filepath.Join(ctrl.uploadBasePath, firmwareUploadPath)
@@ -129,10 +129,10 @@ func (ctrl *FirmwareRepositoryController) Upload(c *gin.Context) {
 		response.Fail(c, "文件保存失败")
 		return
 	}
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 
 	if _, err := io.Copy(dst, src); err != nil {
-		os.Remove(storagePath)
+		_ = os.Remove(storagePath)
 		response.Fail(c, "文件写入失败")
 		return
 	}
@@ -158,7 +158,7 @@ func (ctrl *FirmwareRepositoryController) Upload(c *gin.Context) {
 	})
 
 	if err != nil {
-		os.Remove(storagePath)
+		_ = os.Remove(storagePath)
 		response.Fail(c, "数据库保存失败: "+err.Error())
 		return
 	}
@@ -391,7 +391,7 @@ func (ctrl *FirmwareRepositoryController) Download(c *gin.Context) {
 		response.Fail(c, "文件读取失败")
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	fileInfo, err := file.Stat()
 	if err != nil {
@@ -404,5 +404,5 @@ func (ctrl *FirmwareRepositoryController) Download(c *gin.Context) {
 	c.Header("Content-Type", "application/octet-stream")
 	c.Header("Content-Length", strconv.FormatInt(fileInfo.Size(), 10))
 
-	io.Copy(c.Writer, file)
+	_, _ = io.Copy(c.Writer, file)
 }

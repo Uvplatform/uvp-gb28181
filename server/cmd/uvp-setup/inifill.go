@@ -141,7 +141,8 @@ func iniKeysIn(lines []string, s iniSpan) map[string]bool {
 
 // iniScalarLine 解析一行 `key=value`，返回**原样**键名与去空白后的值。
 // ⛔ 键名不能顺手小写：写回时要保持模板里的写法（ZLM 的 ini 是给现场看的，
-//   把 tcpPort 改成 tcpport 只会让人以为配置文件被谁动过）。
+//
+//	把 tcpPort 改成 tcpport 只会让人以为配置文件被谁动过）。
 func iniScalarLine(line string) (key, value string, ok bool) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {

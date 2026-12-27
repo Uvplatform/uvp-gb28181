@@ -79,7 +79,7 @@ func TestVideoShareCapacitySample(t *testing.T) {
 	durableSQL, openErr := durableDB.DB()
 	require.NoError(t, openErr)
 	durableSQL.SetMaxOpenConns(1)
-	defer durableSQL.Close()
+	defer func() { _ = durableSQL.Close() }()
 	service.db = durableDB
 	service.now = time.Now
 	// Keep the production random source behavior while reusing the existing DB
@@ -148,7 +148,7 @@ func TestVideoShareCapacitySample(t *testing.T) {
 					ready <- createErr
 					return
 				}
-				defer service.CloseViewer(viewer.Token)
+				defer func() { _ = service.CloseViewer(viewer.Token) }()
 				request, requestErr := http.NewRequestWithContext(roundCtx, http.MethodGet, backend.URL+viewer.HTTPFLVPath, nil)
 				if requestErr != nil {
 					result.err = requestErr
@@ -161,7 +161,7 @@ func TestVideoShareCapacitySample(t *testing.T) {
 					ready <- requestErr
 					return
 				}
-				defer response.Body.Close()
+				defer func() { _ = response.Body.Close() }()
 				if response.StatusCode != http.StatusOK {
 					result.err = fmt.Errorf("relay status %d", response.StatusCode)
 					ready <- result.err

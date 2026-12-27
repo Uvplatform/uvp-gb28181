@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { Camera, ChevronRight, Circle, Folder, FolderTree, MapPin, RefreshCcw, Search } from "@lucide/vue";
+import { Camera, ChevronRight, Folder, FolderTree, MapPin, RefreshCcw, Search } from "@lucide/vue";
 import { Message } from "@arco-design/web-vue";
-import { listDirectoryTree, type DirectoryNode, type DirectoryResourceFilter } from "../api";
+import { listDirectoryTree, type DirectoryNode, type DirectoryResourceFilter, type MapDirectoryChannel } from "../api";
+import { deviceTypeIcon } from "../deviceType";
+import { useMapDirectory, type MapChannelSelection } from "./useMapDirectory";
 import {
   isReportedArea,
   persistDirectoryDeviceNodesPreference,
@@ -20,12 +22,15 @@ const props = defineProps<{
   modelValue: DirectoryState;
   selectedDeviceId: number | null;
   resourceFilter?: DirectoryResourceFilter;
+  mapMode?: boolean;
+  canEditChannel?: boolean;
 }>();
 
 const emit = defineEmits<{
   "update:modelValue": [value: DirectoryState];
   select: [node: DirectoryNode];
   deviceSelect: [device: NonNullable<DirectoryNode["device"]>];
+  channelSelect: [channel: MapDirectoryChannel, parent: DirectoryNode, withinScope: boolean];
   viewChange: [view: DirectoryView];
   treeLoaded: [view: DirectoryView, tree: DirectoryNode[]];
 }>();
@@ -58,8 +63,7 @@ const pending = new Set<DirectoryView>();
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
 /**
- * ⛔ 只有「关键词 / 状态」会真正改变树的内容 —— 资源类型（assetKind）只在这两者非空时
- * 才参与后端过滤（`filterDirectoryResources` 在 q、status 都为空时直接原样返回整棵树）。
+ * 关键词、状态和定位开关会改变树的内容。只有关键词或状态非空时，资产类型才影响匹配结果。
  *
  * 之前直接拿 `JSON.stringify(resourceFilter)` 当 key，于是从设备列表点某台设备的「通道」
  * 进去（assetKind 由 device 变 channel、关键词和状态本来就是空的）也会重载整棵树：
@@ -70,8 +74,8 @@ const effectiveResourceFilter = computed(() => {
   const filter = props.resourceFilter || {};
   const q = (filter.q || "").trim();
   const status = filter.status || "";
-  if (!q && !status) return "";
-  return JSON.stringify({ assetKind: filter.assetKind || "", q, status });
+  if (!q && !status && !filter.locatedOnly) return "";
+  return JSON.stringify({ assetKind: q || status ? filter.assetKind : undefined, q, status, locatedOnly: filter.locatedOnly });
 });
 watch(
   effectiveResourceFilter,
@@ -122,7 +126,8 @@ const normalizedKeyword = computed(() => props.modelValue.treeKeyword.trim().toL
 const showDeviceNodes = ref(readDirectoryDeviceNodesPreference());
 
 function setShowDeviceNodes(value: boolean) {
-  if (value === showDeviceNodes.value) return;
+  if (value === showDeviceNodes.value && !revealKey.value) return;
+  clearMapSelection();
   showDeviceNodes.value = value;
   persistDirectoryDeviceNodesPreference(value);
 }
@@ -136,12 +141,50 @@ function withoutDeviceNodes(nodes: DirectoryNode[]): DirectoryNode[] {
   return nodes.filter(node => !node.device).map(node => ({ ...node, children: withoutDeviceNodes(node.children || []) }));
 }
 
-const displayTree = computed(() => (showDeviceNodes.value ? currentTree.value : withoutDeviceNodes(currentTree.value)));
+const {
+  treeEl,
+  branches,
+  selectedId,
+  revealKey,
+  clearSelection,
+  canLoad,
+  branchFor,
+  openBranch,
+  fetchPage,
+  refreshBranches,
+  chooseChannel,
+  chooseBusinessChannel,
+  revealChannel: revealInTree
+} = useMapDirectory(props, currentTree, effectiveResourceFilter, setExpanded, (channel, parent, withinScope) =>
+  emit("channelSelect", channel, parent, withinScope)
+);
+
+// 反向定位临时显示被隐藏的设备，不覆盖用户在列表中的设备开关偏好。
+const devicesVisible = computed(() => showDeviceNodes.value || Boolean(props.mapMode && revealKey.value));
+function isSelected(node: DirectoryNode) {
+  if (props.mapMode && selectedId.value != null) {
+    return Number(node.meta?.channelRowId) === selectedId.value && (!revealKey.value || revealKey.value === node.key);
+  }
+  return selectedKey.value === node.key || props.selectedDeviceId === node.device?.id;
+}
+function channelTitle(channel: MapDirectoryChannel) {
+  return [
+    channel.alias || channel.name,
+    channel.channelId,
+    channel.status === 1 ? "在线" : "离线",
+    channel.longitude && channel.latitude ? "定位到地图" : props.canEditChannel ? "未定位，点击设置位置" : "未定位"
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+const displayTree = computed(() => (devicesVisible.value ? currentTree.value : withoutDeviceNodes(currentTree.value)));
 
 // ⛔ 业务分组视图只展示设备**实际上报**的业务分组（国标附录 J），没上报的设备不属于本视图，
 // 所以「空」是正常状态而非故障 —— 文案必须说清楚，否则会被当成加载失败。
 const emptyHint = computed(() => {
   if (normalizedKeyword.value || props.resourceFilter?.q || props.resourceFilter?.status) return "暂无匹配目录或设备";
+  if (props.resourceFilter?.locatedOnly && !currentTree.value.length) return "暂无可定位设备";
   // 只有「本来有内容、被开关关掉后变空」才这么提示；树本身就是空的时候不许把锅推给开关。
   if (!showDeviceNodes.value && currentTree.value.length > 0) return "已隐藏设备节点";
   if (props.modelValue.view === "business") return "当前设备未上报业务分组";
@@ -160,17 +203,21 @@ function filterTree(nodes: DirectoryNode[], keyword: string): DirectoryNode[] {
   if (!keyword) return nodes;
   return nodes.flatMap(node => {
     const children = filterTree(node.children || [], keyword);
-    if (!nodeMatches(node, keyword) && children.length === 0) return [];
+    if (!nodeMatches(node, keyword) && children.length === 0 && revealKey.value !== node.key) return [];
     return [{ ...node, children }];
   });
 }
 
+function treeIndent(level: number) {
+  return `${8 + level * 14}px`;
+}
+
 const visibleRows = computed(() => {
-  const rows: Array<{ node: DirectoryNode; level: number }> = [];
+  const rows: Array<{ node: DirectoryNode; level: number; branch: ReturnType<typeof branchFor> }> = [];
   const keyword = normalizedKeyword.value;
   const walk = (nodes: DirectoryNode[], level: number) => {
     nodes.forEach(node => {
-      rows.push({ node, level });
+      rows.push({ node, level, branch: branchFor(node) });
       if (keyword || expandedKeys.value.includes(node.key)) walk(node.children || [], level + 1);
     });
   };
@@ -277,6 +324,14 @@ async function load(view: DirectoryView, force = false, background = false, minV
       }
     }
     treesInitialized.add(view);
+    if (activeView === view) {
+      refreshBranches(background);
+      if (pendingReveal) {
+        const target = pendingReveal;
+        pendingReveal = undefined;
+        void revealInTree(target);
+      }
+    }
   } catch (error: any) {
     if (!disposed && requestToken === requestTokens[view]) {
       delete revisions[view];
@@ -302,19 +357,48 @@ async function changeView(view: DirectoryView) {
 }
 
 function toggle(node: DirectoryNode) {
-  if (!node.children?.length) return;
-  if (expandedKeys.value.includes(node.key)) setExpanded(expandedKeys.value.filter(key => key !== node.key));
-  else setExpanded([...expandedKeys.value, node.key]);
+  if (expandedKeys.value.includes(node.key)) {
+    branches.delete(node.key);
+    setExpanded(expandedKeys.value.filter(key => key !== node.key));
+  } else if (canLoad(node)) openBranch(node);
+  else if (node.children?.length) setExpanded([...expandedKeys.value, node.key]);
 }
 
 function choose(node: DirectoryNode) {
+  clearMapSelection();
+  if (props.mapMode && node.meta?.channelRowId) {
+    void chooseBusinessChannel(node);
+    return;
+  }
   if (node.device) {
+    openBranch(node);
     emit("deviceSelect", node.device);
     return;
   }
   updateState(selectDirectory(props.modelValue, node.key));
   emit("select", node);
+  if (canLoad(node)) void nextTick(() => openBranch(node));
 }
+
+let pendingReveal: MapChannelSelection | undefined;
+function revealChannel(target: MapChannelSelection) {
+  if (!loaded.value[props.modelValue.view]) {
+    pendingReveal = target;
+    return;
+  }
+  return revealInTree(target);
+}
+function clearMapSelection() {
+  pendingReveal = undefined;
+  clearSelection();
+}
+watch(
+  [() => props.mapMode, () => props.modelValue.view, effectiveResourceFilter],
+  () => {
+    pendingReveal = undefined;
+  },
+  { flush: "sync" }
+);
 
 function nodeTitle(node: DirectoryNode) {
   // 悬浮提示只给「名称 (编码)」，设备节点再补上「在线状态 + 通道在线数/总数」——
@@ -323,6 +407,7 @@ function nodeTitle(node: DirectoryNode) {
   // 设备叶子挂在行政区划叶子下，depth = 区域层级 + 1，20 位国标编码天然四五层，
   // 每台设备都会命中，提示既不指向问题也不告诉用户做什么，纯噪音。
   const title = node.code ? `${node.name} (${node.code})` : node.name;
+  if (node.type === "channel") return `${title} · ${node.onlineCount > 0 ? "在线" : "离线"}`;
   const source = node.meta?.sourceName;
   if (isReportedArea(node) && source && !node.name.endsWith(`（${source}）`)) return `${title} · 来源：${source}`;
   if (!node.device) return title;
@@ -339,7 +424,7 @@ async function sync() {
   await load(props.modelValue.view, true, true);
 }
 
-defineExpose({ refresh, sync });
+defineExpose({ refresh, sync, clearMapSelection, revealChannel });
 onMounted(() => load(props.modelValue.view));
 </script>
 
@@ -351,15 +436,15 @@ onMounted(() => load(props.modelValue.view));
         <!-- 设备多了以后整棵树会被设备叶子淹掉，开关放标题行最省地方（左栏只有 240px，
              单独占一行会挤掉目录树的可视高度）。⛔ 不要用 <label> 包 a-switch：
              label 会把点击转发给内部控件，和开关自身的事件叠加成「点了没反应」。 -->
-        <a-tooltip :content="showDeviceNodes ? '隐藏设备节点，只看目录层级' : '显示设备节点，可直接点选设备'">
-          <span class="directory-device-switch" @click="setShowDeviceNodes(!showDeviceNodes)">
+        <a-tooltip :content="devicesVisible ? '隐藏设备节点，只看目录层级' : '显示设备节点，可直接点选设备'">
+          <span class="directory-device-switch" @click="setShowDeviceNodes(!devicesVisible)">
             <span class="directory-device-switch-label">设备</span>
             <!-- ⛔ @click.stop：点开关本体别再冒泡上去重复切换一次（两次 = 看起来「点了没反应」） -->
             <a-switch
               data-testid="directory-device-toggle"
               size="small"
               aria-label="显示设备节点"
-              :model-value="showDeviceNodes"
+              :model-value="devicesVisible"
               @click.stop
               @change="(value: boolean) => setShowDeviceNodes(value)"
             />
@@ -431,81 +516,168 @@ onMounted(() => load(props.modelValue.view));
     </label>
 
     <a-spin :loading="loading" class="directory-tree-wrap">
-      <div class="directory-tree" role="tree">
+      <div ref="treeEl" class="directory-tree" role="tree">
         <!-- ⛔ 提示必须走 a-tooltip：原生 title 的颜色/延迟/字体全由浏览器决定，
              暗色页面下会弹出刺眼的浅灰块，且任何 CSS 都改不动（见 style/model/uvp-tooltip.scss）。 -->
-        <a-tooltip v-for="{ node, level } in visibleRows" :key="node.key" :content="nodeTitle(node)" position="right">
-          <div
-            :data-node-key="node.key"
-            class="directory-row"
-            :class="{
-              active: selectedKey === node.key || selectedDeviceId === node.device?.id,
-              'directory-row-device': Boolean(node.device)
-            }"
-            :style="{ paddingLeft: `${8 + level * 14}px` }"
-            role="treeitem"
-            :aria-selected="selectedKey === node.key || selectedDeviceId === node.device?.id"
-          >
-            <button
-              class="twist-button"
-              :class="{ hidden: !node.children?.length, expanded: expandedKeys.includes(node.key) || normalizedKeyword }"
-              type="button"
-              :disabled="!node.children?.length"
-              aria-label="展开或收起"
-              @click.stop="toggle(node)"
+        <template v-for="{ node, level, branch } in visibleRows" :key="node.key">
+          <a-tooltip :content="nodeTitle(node)" position="right">
+            <div
+              :data-node-key="node.key"
+              :data-map-channel-id="mapMode ? node.meta?.channelRowId : undefined"
+              :aria-expanded="node.children?.length || canLoad(node) ? expandedKeys.includes(node.key) : undefined"
+              class="directory-row"
+              :class="{
+                active: isSelected(node),
+                'directory-row-device': Boolean(node.device)
+              }"
+              :style="{ paddingLeft: treeIndent(level) }"
+              role="treeitem"
+              :aria-level="level + 1"
+              :aria-selected="isSelected(node)"
             >
-              <ChevronRight :size="12" />
-            </button>
-            <button class="directory-node" :class="{ 'directory-device-node': node.device }" type="button" @click="choose(node)">
-              <template v-if="node.device">
-                <span class="device-node-icon" :class="{ online: node.device.online }"
-                  ><Circle :size="8" fill="currentColor"
-                /></span>
-                <span class="device-node-copy">
-                  <span class="node-name">{{ node.name }}</span>
-                  <span class="device-node-code">{{ node.device.deviceId }}</span>
-                </span>
-                <!-- 右侧不再重复「在线/离线」字样：行首圆点已经用它自己的颜色表达这件事，
+              <button
+                class="twist-button"
+                :class="{
+                  hidden: !node.children?.length && !canLoad(node),
+                  expanded: expandedKeys.includes(node.key) || (normalizedKeyword && node.children?.length)
+                }"
+                type="button"
+                :disabled="!node.children?.length && !canLoad(node)"
+                aria-label="展开或收起"
+                @click.stop="toggle(node)"
+              >
+                <ChevronRight :size="12" />
+              </button>
+              <button
+                class="directory-node"
+                :class="{ 'directory-device-node': node.device }"
+                type="button"
+                @click="choose(node)"
+              >
+                <template v-if="node.device">
+                  <component
+                    :is="deviceTypeIcon(node.device.deviceType)"
+                    class="resource-icon device-node-icon"
+                    :class="{ online: node.device.online }"
+                    :size="13"
+                    aria-hidden="true"
+                  />
+                  <span class="device-node-copy">
+                    <span class="node-name">{{ node.name }}</span>
+                    <span class="device-node-code">{{ node.device.deviceId }}</span>
+                  </span>
+                  <!-- 右侧不再重复「在线/离线」字样：行首设备图标的颜色已表示设备状态，
                      腾出来的位置显示「通道在线数/通道总数」（后端 fillDirectoryDeviceChannelCounts 回填）。
                      设备是否在线仍留在悬浮提示与 aria-label 里，别把这个语义弄丢。 -->
-                <span
-                  class="node-count device-node-count"
-                  :aria-label="`设备${node.device.online ? '在线' : '离线'}，在线通道 ${node.onlineCount} 个，共 ${node.count} 个`"
-                >
-                  <span class="node-online-count">{{ node.onlineCount }}</span
-                  ><span aria-hidden="true">/</span><span>{{ node.count }}</span>
+                  <span
+                    class="node-count device-node-count"
+                    :aria-label="`设备${node.device.online ? '在线' : '离线'}，在线通道 ${node.onlineCount} 个，共 ${node.count} 个`"
+                  >
+                    <span class="node-online-count">{{ node.onlineCount }}</span
+                    ><span aria-hidden="true">/</span><span>{{ node.count }}</span>
+                  </span>
+                </template>
+                <template v-else>
+                  <MapPin v-if="node.type === 'area' || node.type === 'unknown'" :size="13" />
+                  <Camera
+                    v-else-if="node.type === 'channel'"
+                    class="resource-icon channel-node-icon"
+                    :class="{ online: node.onlineCount > 0 }"
+                    :size="13"
+                    role="img"
+                    :aria-label="node.onlineCount > 0 ? '在线' : '离线'"
+                  />
+                  <FolderTree v-else-if="node.type === 'biz_group'" :size="13" />
+                  <Folder v-else :size="13" />
+                  <span class="node-name">{{ node.name }}</span>
+                  <span
+                    v-if="modelValue.view !== 'administrative' && node.meta?.sourceName && node.type !== 'channel'"
+                    class="node-source"
+                    >{{ node.meta.sourceName }}</span
+                  >
+                  <template v-if="mapMode && node.meta?.channelRowId">
+                    <MapPin v-if="node.meta.located === 'true'" :size="13" aria-label="已定位" />
+                    <span v-else class="unlocated">{{ canEditChannel ? "未定位 · 设置" : "未定位" }}</span>
+                  </template>
+                  <span
+                    v-else-if="node.type !== 'channel'"
+                    class="node-count"
+                    :aria-label="
+                      modelValue.view === 'business' || isReportedArea(node)
+                        ? `在线通道 ${node.onlineCount} 个，共 ${node.count} 个`
+                        : `在线设备 ${node.onlineCount} 台，共 ${node.count} 台`
+                    "
+                  >
+                    <span class="node-online-count">{{ node.onlineCount }}</span
+                    ><span aria-hidden="true">/</span><span>{{ node.count }}</span>
+                  </span>
+                </template>
+              </button>
+            </div>
+          </a-tooltip>
+          <div
+            v-if="branch"
+            class="map-branch"
+            role="group"
+            :aria-busy="branch.loading"
+            :style="{ marginLeft: treeIndent(level + 1) }"
+          >
+            <a-tooltip v-for="channel in branch.data?.list" :key="channel.id" :content="channelTitle(channel)" position="right">
+              <button
+                type="button"
+                role="treeitem"
+                class="directory-row directory-node map-channel-row"
+                :aria-level="level + 2"
+                :data-map-channel-id="channel.id"
+                :aria-selected="selectedId === channel.id"
+                :class="{ active: selectedId === channel.id }"
+                :aria-label="channelTitle(channel)"
+                @click="chooseChannel(channel, node)"
+              >
+                <Camera
+                  class="resource-icon channel-node-icon"
+                  :class="{ online: channel.status === 1 }"
+                  :size="13"
+                  aria-hidden="true"
+                />
+                <span class="device-node-copy">
+                  <span class="node-name">{{ channel.alias || channel.name || channel.channelId }}</span>
+                  <span class="device-node-code">{{ channel.channelId }}</span>
                 </span>
-              </template>
-              <template v-else>
-                <MapPin v-if="node.type === 'area' || node.type === 'unknown'" :size="13" />
-                <Camera v-else-if="node.type === 'channel'" :size="13" class="channel-node-icon" />
-                <FolderTree v-else-if="node.type === 'biz_group'" :size="13" />
-                <Folder v-else :size="13" />
-                <span class="node-name">{{ node.name }}</span>
-                <span
-                  v-if="modelValue.view !== 'administrative' && node.meta?.sourceName && node.type !== 'channel'"
-                  class="node-source"
-                  >{{ node.meta.sourceName }}</span
-                >
-                <span v-if="node.type === 'channel'" class="channel-status" :class="{ online: node.onlineCount > 0 }"
-                  ><Circle :size="8" fill="currentColor" />{{ node.onlineCount > 0 ? "在线" : "离线" }}</span
-                >
-                <span
-                  v-else
-                  class="node-count"
-                  :aria-label="
-                    modelValue.view === 'business' || isReportedArea(node)
-                      ? `在线通道 ${node.onlineCount} 个，共 ${node.count} 个`
-                      : `在线设备 ${node.onlineCount} 台，共 ${node.count} 台`
-                  "
-                >
-                  <span class="node-online-count">{{ node.onlineCount }}</span
-                  ><span aria-hidden="true">/</span><span>{{ node.count }}</span>
-                </span>
-              </template>
+                <MapPin v-if="channel.longitude && channel.latitude" :size="14" aria-label="已定位" />
+                <span v-else class="unlocated">{{ canEditChannel ? "未定位 · 设置" : "未定位" }}</span>
+              </button>
+            </a-tooltip>
+            <button
+              v-if="branch.retry"
+              class="branch-retry"
+              type="button"
+              @click="fetchPage(node, branch.retry.page, branch.retry.focusId)"
+            >
+              加载失败，点击重试
             </button>
+            <div v-else-if="!branch.data?.list.length" class="branch-hint">
+              {{ branch.loading ? "正在加载通道…" : "暂无匹配通道" }}
+            </div>
+            <div v-if="branch.data && branch.data.total > branch.data.pageSize" class="branch-pages">
+              <button
+                type="button"
+                :disabled="branch.loading || branch.data.page <= 1"
+                @click="fetchPage(node, branch.data.page - 1)"
+              >
+                上一页
+              </button>
+              <span>{{ branch.data.page }} / {{ Math.ceil(branch.data.total / branch.data.pageSize) }}</span>
+              <button
+                type="button"
+                :disabled="branch.loading || branch.data.page * branch.data.pageSize >= branch.data.total"
+                @click="fetchPage(node, branch.data.page + 1)"
+              >
+                下一页
+              </button>
+            </div>
           </div>
-        </a-tooltip>
+        </template>
         <div v-if="!loading && visibleRows.length === 0" class="directory-empty">{{ emptyHint }}</div>
       </div>
     </a-spin>
@@ -521,19 +693,6 @@ onMounted(() => load(props.modelValue.view));
   color: var(--color-text-3);
   white-space: nowrap;
 }
-.channel-status {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  margin-left: auto;
-  font-size: 11px;
-  color: #f53f3f;
-  white-space: nowrap;
-}
-.channel-status.online {
-  color: #00b42a;
-}
-
 .directory-panel {
   display: flex;
   flex-direction: column;
@@ -679,6 +838,8 @@ onMounted(() => load(props.modelValue.view));
   background-color: rgb(16 25 35 / 78%) !important;
 }
 .directory-tree {
+  --twist-width: 22px;
+
   box-sizing: border-box;
   height: 100%;
   padding: 2px 6px 10px;
@@ -701,8 +862,8 @@ onMounted(() => load(props.modelValue.view));
   background: var(--uvp-sidebar-active-bg);
 }
 .twist-button {
-  flex: 0 0 22px;
-  width: 22px;
+  flex: 0 0 var(--twist-width);
+  width: var(--twist-width);
   height: 22px;
   transition: transform 0.15s ease;
 }
@@ -731,17 +892,13 @@ onMounted(() => load(props.modelValue.view));
 .directory-device-node {
   gap: 7px;
 }
-.device-node-icon {
-  display: inline-grid;
-  flex: 0 0 16px;
-  place-items: center;
+
+/* 与多屏播放目录一致，只有设备和通道图标随状态变色，定位图钉保留主题色。 */
+.directory-node > .resource-icon {
   color: var(--uvp-danger);
 }
-.device-node-icon.online {
-  color: #158052;
-}
-:global(body[arco-theme="dark"] .directory-panel .device-node-icon.online) {
-  color: #86efac;
+.directory-node > .resource-icon.online {
+  color: var(--uvp-success);
 }
 .device-node-copy {
   display: flex;
@@ -788,6 +945,50 @@ onMounted(() => load(props.modelValue.view));
   flex: 0 0 auto;
   min-width: 26px;
   font-size: 10px;
+}
+.map-branch {
+  /* 通道没有展开按钮，仍保留和其他树节点相同的按钮列。 */
+  padding-left: var(--twist-width);
+}
+.map-channel-row {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding-right: 7px;
+}
+.map-channel-row.active {
+  box-shadow: inset 2px 0 var(--uvp-brand);
+}
+.unlocated,
+.branch-hint,
+.branch-pages {
+  font-size: 11px;
+  color: var(--uvp-text-tertiary);
+  white-space: nowrap;
+}
+.unlocated {
+  flex: none;
+}
+.branch-hint,
+.branch-pages {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+}
+.branch-retry,
+.branch-pages button {
+  padding: 6px 2px;
+  font-size: 12px;
+  color: var(--uvp-brand);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.branch-pages button:disabled {
+  color: var(--uvp-text-tertiary);
+  cursor: default;
 }
 .directory-empty {
   display: grid;

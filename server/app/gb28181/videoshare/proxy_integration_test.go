@@ -112,7 +112,7 @@ func TestProductionRelayBehindNginx(t *testing.T) {
 			defer transport.CloseIdleConnections()
 			response, err := (&http.Client{Transport: transport}).Do(request)
 			require.NoError(t, err)
-			defer response.Body.Close()
+			defer func() { _ = response.Body.Close() }()
 			require.Equal(t, http.StatusOK, response.StatusCode)
 			require.Equal(t, "video/x-flv", response.Header.Get("Content-Type"))
 			prefix := make([]byte, 13)

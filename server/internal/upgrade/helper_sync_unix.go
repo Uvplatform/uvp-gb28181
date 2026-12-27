@@ -33,13 +33,21 @@ func (a *StandaloneAdapter) SyncHelper(ctx context.Context, record TaskRecord) (
 	if control == "" {
 		return HelperSyncResult{}, errors.New("standalone control path is not registered")
 	}
-	staged := filepath.Join(a.Layout.Root, HelperEntryDir, HelperUnixImage+HelperStagedSuffix)
-	if _, err := os.Lstat(staged); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return HelperSyncResult{Reason: "release did not ship a newer helper"}, nil
-		}
-		return HelperSyncResult{}, fmt.Errorf("inspect staged helper: %w", err)
+	if !record.Committed || record.Phase != PhaseSucceeded || !validTaskID(record.TaskID) {
+		return HelperSyncResult{}, errors.New("cannot publish helper for an uncommitted release")
 	}
+	release, err := a.CurrentTarget()
+	if err != nil {
+		return HelperSyncResult{}, err
+	}
+	if release != filepath.Join(a.Layout.Releases, record.TaskID) {
+		return HelperSyncResult{}, errors.New("helper release is no longer current")
+	}
+	changed, err := stageHelperImage(release, a.Layout.Root, HelperUnixImage)
+	if err != nil || !changed {
+		return HelperSyncResult{}, err
+	}
+	staged := filepath.Join(a.Layout.Root, HelperEntryDir, HelperUnixImage+HelperStagedSuffix)
 	if err := a.scheduleHelperRestart(ctx, control, staged); err != nil {
 		return HelperSyncResult{Staged: true}, err
 	}

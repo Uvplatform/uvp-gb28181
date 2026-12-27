@@ -1,12 +1,12 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 )
 
 func TestOnlineUserSessionMigrationsDefinePortableSessionTable(t *testing.T) {
@@ -24,7 +24,7 @@ func TestOnlineUserSessionMigrationsDefinePortableSessionTable(t *testing.T) {
 	}
 	for _, filename := range files {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, filename))
+			body, err := testsql.ReadFile(filepath.Join(root, filename))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			for _, token := range wanted {
@@ -43,7 +43,7 @@ func TestOnlineUserSessionDownMigrationsAreExplicitlyScoped(t *testing.T) {
 		"2026-08-17-online-user-sessions-sqlserver-down.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, filename))
+			body, err := testsql.ReadFile(filepath.Join(root, filename))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			require.Contains(t, text, "sys_user_sessions")

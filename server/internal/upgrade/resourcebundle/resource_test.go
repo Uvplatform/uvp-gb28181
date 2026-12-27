@@ -376,3 +376,44 @@ func TestSyncFromCandidateTaskRecordVersionMismatchSkips(t *testing.T) {
 		t.Errorf("root resource must stay unchanged: %q", got)
 	}
 }
+
+func TestRuntimeFilesSurviveOlderPackagesAndInterruptedUpgrades(t *testing.T) {
+	for _, rel := range []string{"resource/public/gb-channel-snapshot/2026-12/channel.jpg", "resource/PUBLIC/GB-CHANNEL-SNAPSHOT/camera.jpg", "resource/public/Uploads/customer.txt"} {
+		t.Run(filepath.ToSlash(rel), func(t *testing.T) {
+			root, candidate, backup := t.TempDir(), t.TempDir(), t.TempDir()
+			writeFile(t, root, rel, "现场数据")
+			writeFile(t, candidate, rel, "旧包夹带的文件")
+			writeFile(t, root, "resource/public/index.html", "old")
+			writeFile(t, candidate, "resource/public/index.html", "new")
+			if err := Snapshot(root, backup); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(backup, rel)); !os.IsNotExist(err) {
+				t.Fatalf("runtime file in snapshot: %v", err)
+			}
+			if err := Activate(candidate, root); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, root, rel); got != "现场数据" {
+				t.Fatal(got)
+			}
+			writeFile(t, root, rel, "新快照")
+			writeFile(t, backup, rel, "旧助手留在备份里的文件")
+			if err := Restore(root, backup); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, root, rel); got != "新快照" {
+				t.Fatal(got)
+			}
+			if got := readFile(t, root, "resource/public/index.html"); got != "old" {
+				t.Fatal(got)
+			}
+			if err := copyActivate(candidate, root); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, root, rel); got != "新快照" {
+				t.Fatal(got)
+			}
+		})
+	}
+}

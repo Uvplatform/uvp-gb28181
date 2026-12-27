@@ -23,7 +23,7 @@ func TestRollbackRequiresOriginalRuntimeIdentity(t *testing.T) {
 		t.Fatalf("rollback identity: %#v", expected)
 	}
 	actual := expected
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(actual) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(actual) }))
 	defer server.Close()
 	layout := RegisteredLayout{Root: t.TempDir(), ReadinessURL: server.URL + RuntimeIdentityPath}
 	probe := RuntimeIdentityProbe{Attempts: 1, Timeout: time.Second}
@@ -108,7 +108,7 @@ func TestSQLiteRollbackRestoresVerifiedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restored.Close()
+	defer func() { _ = restored.Close() }()
 	var value string
 	if err := restored.QueryRow("SELECT value FROM proof").Scan(&value); err != nil {
 		t.Fatal(err)

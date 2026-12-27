@@ -122,7 +122,7 @@ func (c *ManagementController) ReplaceBusinessGroup(ctx *gin.Context) {
 	}
 	resourceMutation := req.ResourceChanges != nil || len(req.ShareChannelIDs) > 0 || publication.PublishGroup != nil
 	runtimeSyncErr := err
-	if err != nil && !(resourceMutation && errors.Is(err, service.ErrRuntimeSyncFailed)) {
+	if err != nil && (!resourceMutation || !errors.Is(err, service.ErrRuntimeSyncFailed)) {
 		c.fail(ctx, err)
 		return
 	}

@@ -607,4 +607,3 @@ func (dc *DeviceTrafficController) KickViewer(c *gin.Context) {
 		zap.String("device_id", scope.DeviceCode), zap.String("channel_id", scope.ChannelCode), zap.Int64("node_id", mediaNode.ID))
 	dc.Success(c, gin.H{"kicked": true})
 }
-

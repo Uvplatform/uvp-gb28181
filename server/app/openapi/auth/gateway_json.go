@@ -141,11 +141,12 @@ func (g *Gateway) dispatchCatalog(ctx context.Context, q gatewayRequest, clientI
 		return nil, adapters.ErrUnavailable
 	}
 	var value any
-	if q.scope == PlayLiveListScope {
+	switch q.scope {
+	case PlayLiveListScope:
 		value = PlayListRequest{PlayRequest: PlayRequest{ClientID: clientID, OwnerDeptID: metadata.owner, DataScope: metadata.dataScope, DeviceID: metadata.deviceID, ChannelID: metadata.channelID, ClientIP: q.source}, Page: metadata.page, PageSize: metadata.size}
-	} else if q.scope == PlayLiveScope || q.scope == PlayLiveStopScope || q.scope == PlayLiveReadScope {
+	case PlayLiveScope, PlayLiveStopScope, PlayLiveReadScope:
 		value = PlayRequest{ClientID: clientID, OwnerDeptID: metadata.owner, DataScope: metadata.dataScope, DeviceID: metadata.deviceID, ChannelID: metadata.channelID, ClientIP: q.source}
-	} else {
+	default:
 		value = adapters.Request{ClientID: clientID, IdempotencyKey: q.idempotencyKey, ResourceScope: resource.DepartmentScope{OwnerDeptID: metadata.owner, DataScope: metadata.dataScope}, DeviceID: metadata.deviceID, ChannelID: metadata.channelID, Cursor: metadata.cursor, Query: metadata.query, List: adapters.ListOptions{Page: metadata.page, PageSize: metadata.size, Keyword: metadata.keyword, Status: metadata.status}}
 	}
 	return g.catalog.Dispatch(ctx, q.scope, catalogruntime.Invocation{

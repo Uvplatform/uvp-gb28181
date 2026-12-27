@@ -148,7 +148,8 @@ func (s *Service) validateCascadeMaintenanceAuthorization(ctx context.Context, o
 	query = query.Where("platform.id=? AND platform.enabled=? AND platform.maintenance_enabled=? AND platform.deleted_at IS NULL AND platform.config_revision=? AND platform.projection_revision=?", a.PlatformID, true, true, a.ConfigRevision, a.ProjectionRevision).
 		Where("device.active=? AND device.source_device_id=?", true, operation.DeviceID).
 		Where("source_device.deleted_at IS NULL AND source_device.device_id=?", operation.DeviceCode)
-	if operation.Action == actionFormatStorageCard {
+	switch operation.Action {
+	case actionFormatStorageCard:
 		query = ptzWriter(s.db).WithContext(ctx).Table("gb_cascade_platform AS platform").
 			Joins("JOIN gb_cascade_channel_projection AS channel ON channel.platform_id=platform.id").
 			Joins("JOIN gb_cascade_device_projection AS device ON device.id=channel.device_projection_id AND device.platform_id=platform.id").
@@ -157,9 +158,9 @@ func (s *Service) validateCascadeMaintenanceAuthorization(ctx context.Context, o
 			Where("platform.id=? AND platform.enabled=? AND platform.maintenance_enabled=? AND platform.deleted_at IS NULL AND platform.config_revision=? AND platform.projection_revision=?", a.PlatformID, true, true, a.ConfigRevision, a.ProjectionRevision).
 			Where("channel.active=? AND device.active=? AND channel.published_channel_id=? AND device.source_device_id=? AND channel.source_channel_id=?", true, true, a.PublishedID, operation.DeviceID, operation.ChannelID).
 			Where("source_device.deleted_at IS NULL AND source_channel.deleted_at IS NULL AND source_device.device_id=? AND source_channel.channel_id=?", operation.DeviceCode, operation.ChannelCode)
-	} else if operation.Action == "teleboot" {
+	case "teleboot":
 		query = query.Where("device.published_device_id=? OR EXISTS (SELECT 1 FROM gb_cascade_channel_projection AS channel JOIN gb_channel AS source_channel ON source_channel.id=channel.source_channel_id AND source_channel.device_id=source_device.device_id AND source_channel.owner_dept_id=source_device.owner_dept_id WHERE channel.platform_id=platform.id AND channel.device_projection_id=device.id AND channel.active=? AND channel.published_channel_id=? AND source_channel.deleted_at IS NULL AND source_channel.catalog_present=?)", a.PublishedID, true, a.PublishedID, true)
-	} else {
+	default:
 		return fmt.Errorf("unsupported maintenance authorization action %q", operation.Action)
 	}
 	var count int64

@@ -1,10 +1,10 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -24,12 +24,12 @@ var channelPositionSourceDialects = []struct{ name, up, down string }{
 // MySQL 的反引号），好让"同一段语句在不在"用三份文件共用的一条断言表达。
 // ⛔ 只归一化这一层：断言的是"这条语句在不在"，不是"方言写得对不对"。
 func flatPositionSQL(text string) string {
-	return strings.NewReplacer("n'", "'", "[", "", "]", "", "`", "").Replace(strings.ToLower(text))
+	return strings.NewReplacer("n'", "'", "[", "", "]", "", "`", "", `"`, "").Replace(strings.ToLower(text))
 }
 
 func readPositionSourceFile(t *testing.T, name string) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", name))
+	body, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", name))
 	require.NoError(t, err, "迁移文件缺失: %s", name)
 	return flatPositionSQL(string(body))
 }
@@ -177,20 +177,29 @@ func TestChannelPositionSourceBaselinesCarryBothColumns(t *testing.T) {
 			"sqlserver":  "sqlserver_converted.sql",
 		}[dialect.name]
 		t.Run(snapshot, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database", snapshot))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database", snapshot))
 			require.NoError(t, err)
 			text := flatPositionSQL(string(body))
 
-			sourceClause, ok := columnClauseIn(text, "position_source")
+			sourceClause, ok := baselineColumn(text, "position_source")
 			require.Truef(t, ok, "%s 里找不到 position_source 的定义", snapshot)
 			require.Contains(t, sourceClause, "not null",
 				"%s: 快照里的 position_source 必须是 NOT NULL + 空串默认", snapshot)
 			require.Contains(t, sourceClause, "default ''", snapshot)
 
-			updatedClause, ok := columnClauseIn(text, "position_updated_at")
+			updatedClause, ok := baselineColumn(text, "position_updated_at")
 			require.Truef(t, ok, "%s 里找不到 position_updated_at 的定义", snapshot)
 			require.NotContains(t, updatedClause, "not null",
 				"%s: 快照里的 position_updated_at 必须可空", snapshot)
 		})
 	}
+}
+
+func baselineColumn(text, column string) (string, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), column+" ") {
+			return strings.TrimSpace(line), true
+		}
+	}
+	return columnClauseIn(text, column)
 }

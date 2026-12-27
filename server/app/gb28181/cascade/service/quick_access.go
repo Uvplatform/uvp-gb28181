@@ -70,7 +70,7 @@ func ResolveQuickAccess(ctx context.Context, link string) (*gbsetup.QRPayload, *
 			return nil, quickAccessFailure(http.StatusBadGateway, "无法连接上级平台，请检查接入地址与网络")
 		}
 	}
-	defer remote.Body.Close()
+	defer func() { _ = remote.Body.Close() }()
 	switch remote.StatusCode {
 	case http.StatusGone:
 		return nil, quickAccessFailure(http.StatusGone, "接入码已失效，请在上级平台重新复制接入链接")

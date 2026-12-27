@@ -267,10 +267,16 @@ func TestResetAdminMissingDatabaseFails(t *testing.T) {
 // 锁定键必须被清掉：现场"重置完登不进去"的头号原因就是它（连错 3 次锁 600 秒）。
 func TestResetAdminClearsRedisLoginLock(t *testing.T) {
 	mr := miniredis.RunT(t)
-	mr.DB(1).Set("account_locked:admin", "1")
-	mr.DB(1).Set("login_fail_count:admin", "3")
+	if err := mr.DB(1).Set("account_locked:admin", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mr.DB(1).Set("login_fail_count:admin", "3"); err != nil {
+		t.Fatal(err)
+	}
 	// 另一个账号的锁不能被连带清掉。
-	mr.DB(1).Set("account_locked:operator", "1")
+	if err := mr.DB(1).Set("account_locked:operator", "1"); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg := "server:\n  demoaccount:\n    defaultpassword: \"123456\"\n" +
 		"redis:\n  host: \"127.0.0.1\"\n  port: " + mr.Port() + "\n  password: \"\"\n  indexdb: 1\n"

@@ -120,15 +120,6 @@ func (r *BusinessLeafResolver) Resolve(node gbmodels.GbCatalogNode) (uint, bool)
 	return 0, false
 }
 
-// online 返回 device id → 是否在线(业务视图的在线数取这里)。
-func (r *BusinessLeafResolver) online() map[uint]bool {
-	out := make(map[uint]bool, len(r.devices))
-	for _, d := range r.devices {
-		out[d.ID] = d.Status == gbmodels.DeviceStatusOnline
-	}
-	return out
-}
-
 // BusinessAncestorIDs 沿 parent 链向上收集**全部**「业务分组/虚拟组织」祖先 id。
 //
 // ⛔ 不 break 是既有契约：一个物理设备可以被多个业务组织引用(业务分组套虚拟组织时两级都算)，

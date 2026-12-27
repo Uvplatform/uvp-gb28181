@@ -88,7 +88,7 @@ func TestReconcileChannelsRollsBackShareRevocationWhenWithdrawalFails(t *testing
 	f := newCatalogShareFixture(t)
 	require.NoError(t, f.db.Callback().Update().Before("gorm:update").Register("test:fail_withdrawal", func(tx *gorm.DB) {
 		if tx.Statement.Table == "gb_channel" {
-			tx.AddError(errors.New("injected withdrawal failure"))
+			_ = tx.AddError(errors.New("injected withdrawal failure"))
 		}
 	}))
 	_, err := f.pipeline.ReconcileChannels(t.Context(), f.sender, []string{f.channels[1].ChannelID})

@@ -46,8 +46,8 @@ const router = useRouter();
 
 const SNAPSHOT_POLL_INTERVAL_MS = 800;
 
-const snapshotCount = ref(1);
-const snapshotInterval = ref(1);
+const snapshotCount = ref("1");
+const snapshotInterval = ref("1");
 const pending = ref(false);
 const session = ref<DeviceSnapshotSession | null>(null);
 const error = ref("");
@@ -175,10 +175,10 @@ onBeforeUnmount(() => {
 const selectedChannel = computed(() => props.channelOptions.find(option => option.value === props.channelId) ?? null);
 const formValid = computed(
   () =>
-    Number.isInteger(snapshotCount.value) &&
+    Number.isInteger(Number(snapshotCount.value)) &&
     Number(snapshotCount.value) >= 1 &&
     Number(snapshotCount.value) <= 10 &&
-    Number.isInteger(snapshotInterval.value) &&
+    Number.isInteger(Number(snapshotInterval.value)) &&
     Number(snapshotInterval.value) >= 1 &&
     Number(snapshotInterval.value) <= 3600
 );
@@ -250,30 +250,26 @@ function openInLibrary() {
       <div class="snapshot-fields">
         <label>
           张数
-          <a-input-number
+          <a-input
             v-model="snapshotCount"
             :disabled="taskRunning"
             class="snapshot-input"
             data-testid="snapshot-count"
             size="small"
-            :min="1"
-            :max="10"
-            :step="1"
-            :precision="0"
+            allow-clear
+            inputmode="numeric"
           />
         </label>
         <label>
           间隔（秒）
-          <a-input-number
+          <a-input
             v-model="snapshotInterval"
             :disabled="taskRunning"
             class="snapshot-input"
             data-testid="snapshot-interval"
             size="small"
-            :min="1"
-            :max="3600"
-            :step="1"
-            :precision="0"
+            allow-clear
+            inputmode="numeric"
           />
         </label>
       </div>

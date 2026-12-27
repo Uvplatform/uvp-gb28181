@@ -40,19 +40,30 @@ func NewMapController() *MapController {
 
 func (mc *MapController) SetDB(p func() *gorm.DB) { mc.db = p }
 
+const mapLocatedCondition = "gb_channel.latitude != 0 AND gb_channel.longitude != 0"
+
 // applyMapFilters keeps map results consistent with the channel list filters.
 func applyMapFilters(c *gin.Context, db *gorm.DB, q *gorm.DB) *gorm.DB {
 	if deviceID := strings.TrimSpace(c.Query("deviceId")); deviceID != "" {
 		q = q.Where("gb_channel.device_id = ?", deviceID)
 	}
-	if s := c.Query("status"); s == "online" {
-		q = q.Where("gb_channel.status = ?", gbmodels.ChannelStatusOnline)
-	} else if s == "offline" {
-		q = q.Where("gb_channel.status = ?", gbmodels.ChannelStatusOffline)
-	}
-	if kw := strings.TrimSpace(c.Query("q")); kw != "" {
-		like := "%" + kw + "%"
-		q = q.Where("gb_channel.name LIKE ? OR gb_channel.alias LIKE ? OR gb_channel.channel_id LIKE ?", like, like, like)
+	// 从设备列表切入时，保留设备筛选的语义。未指定资产类型的旧客户端仍按通道查询。
+	if c.Query("assetKind") == "device" {
+		dt := strings.TrimSpace(c.Query("deviceType"))
+		if dt != "" || c.Query("status") != "" || strings.TrimSpace(c.Query("q")) != "" {
+			devices := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(visibleScope(c))
+			devices = filterDirectoryDevices(c, devices)
+			if dt != "" {
+				kind, valid := gbmodels.NormalizeDeviceType(dt)
+				if !valid {
+					return q.Where("1=0")
+				}
+				devices = devices.Where("device_type = ?", kind)
+			}
+			q = q.Where("gb_channel.device_id IN (?)", devices.Select("device_id"))
+		}
+	} else {
+		q = filterDirectoryChannels(c, q)
 	}
 	if nodeIDStr := c.Query("nodeId"); nodeIDStr != "" {
 		if id, err := strconv.ParseUint(nodeIDStr, 10, 64); err == nil {
@@ -176,7 +187,7 @@ func (mc *MapController) Markers(c *gin.Context) {
 	}
 
 	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(datascope.VisibilityScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id")).
-		Where("gb_channel.latitude != 0 AND gb_channel.longitude != 0")
+		Where(mapLocatedCondition)
 	q = applyMapFilters(c, db, q)
 	q, err := applyMapDirectoryFilter(c, db, q)
 	if err != nil {
@@ -228,10 +239,13 @@ func (mc *MapController) Markers(c *gin.Context) {
 // mapChannelTreeLimit 是「可定位通道树」单次返回的通道上限。
 //
 // ⛔ 为什么是"一次取上限"而不是分页：这棵树是**点位目录** —— 点一下就要飞到那个点，
-//   分页会让"某台设备在第 3 页"变成无法表达的状态（树没有页码这个位置）。
-//   而这个规模本来就有限：地图一次也只画得下几百个点（markers 默认 500 / 上限 1000）。
+//
+//	分页会让"某台设备在第 3 页"变成无法表达的状态（树没有页码这个位置）。
+//	而这个规模本来就有限：地图一次也只画得下几百个点（markers 默认 500 / 上限 1000）。
+//
 // ⛔ 超限必须回 `truncated=true` 让前端显式提示，**不能静默截断** —— 那等于
-//   "某台执法仪在地图上永远找不到"，且界面上看不出任何异常。
+//
+//	"某台执法仪在地图上永远找不到"，且界面上看不出任何异常。
 const mapChannelTreeLimit = 1000
 
 type mapTreeChannel struct {
@@ -256,7 +270,7 @@ type mapTreeDevice struct {
 	Channels []mapTreeChannel `json:"channels"`
 }
 
-// ChannelTree 返回「有坐标的通道」按设备分组的两级树（地图视角的左侧面板）。
+// ChannelTree 返回「有坐标的通道」按设备分组的两级树（供旧版地图面板使用）。
 //
 // ⛔ 必须来自库查询，不能拿 /map/markers 的结果反推：markers 是**按视野**过滤的，
 // 用它建树的话用户一拖地图，左侧就凭空出现/消失一批设备，树完全无法当索引用。
@@ -278,9 +292,15 @@ func (mc *MapController) ChannelTree(c *gin.Context) {
 		return
 	}
 
+	// 新目录按展开的分支分页读取，旧客户端未传 branch 时仍返回原有的可定位通道树。
+	if c.Query("branch") == "1" {
+		mc.channelBranch(c, base)
+		return
+	}
+
 	var channels []gbmodels.GbChannel
 	if err := base.Session(&gorm.Session{}).
-		Where("gb_channel.latitude != 0 AND gb_channel.longitude != 0").
+		Where(mapLocatedCondition).
 		Order("gb_channel.device_id ASC, gb_channel.name ASC, gb_channel.id ASC").
 		Limit(mapChannelTreeLimit + 1).Find(&channels).Error; err != nil {
 		mc.FailAndAbort(c, "查询可定位通道失败", err)
@@ -369,6 +389,47 @@ func (mc *MapController) ChannelTree(c *gin.Context) {
 	})
 }
 
+// channelBranch 只取一台设备或一个区划的直属通道。按主键稳定排序，点地图时可直接跳到目标页。
+func (mc *MapController) channelBranch(c *gin.Context, q *gorm.DB) {
+	if strings.TrimSpace(c.Query("deviceId")) == "" &&
+		(c.Query("directoryView") != "administrative" || !strings.HasPrefix(c.Query("directoryKey"), "administrative:direct:")) {
+		mc.Fail(c, "请选择设备或直属通道目录", nil, 400)
+		return
+	}
+	if c.Query("locatedOnly") == "1" {
+		q = q.Where(mapLocatedCondition)
+	}
+	const size = 50
+	page, _ := strconv.Atoi(c.Query("page"))
+	var total int64
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		mc.FailAndAbort(c, "统计目录通道失败", err)
+		return
+	}
+	if focus := c.Query("focusId"); focus != "" {
+		id, err := strconv.ParseUint(focus, 10, 64)
+		if err != nil || id == 0 {
+			mc.Fail(c, "通道编号无效", err, 400)
+			return
+		}
+		var before int64
+		if err := q.Session(&gorm.Session{}).Where("gb_channel.id < ?", id).Count(&before).Error; err != nil {
+			mc.FailAndAbort(c, "查询通道所在页失败", err)
+			return
+		}
+		page = int(before/size) + 1
+	}
+	page = max(1, min(page, int((total+size-1)/size)))
+	rows := make([]mapTreeChannel, 0, size)
+	err := q.Select("id, channel_id, device_id, name, alias, status, longitude, latitude, position_source").
+		Order("gb_channel.id ASC").Limit(size).Offset((page - 1) * size).Find(&rows).Error
+	if err != nil {
+		mc.FailAndAbort(c, "查询目录通道失败", err)
+		return
+	}
+	mc.Success(c, gin.H{"list": rows, "total": total, "page": page, "pageSize": size})
+}
+
 func mapTreeDeviceLabel(device mapTreeDevice) string {
 	if alias := strings.TrimSpace(device.Alias); alias != "" {
 		return alias
@@ -407,7 +468,7 @@ func (mc *MapController) Clusters(c *gin.Context) {
 	maxLng, _ := strconv.ParseFloat(c.Query("maxLng"), 64)
 
 	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(datascope.VisibilityScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id")).
-		Where("gb_channel.latitude != 0 AND gb_channel.longitude != 0")
+		Where(mapLocatedCondition)
 	q = applyMapFilters(c, db, q)
 	q, err := applyMapDirectoryFilter(c, db, q)
 	if err != nil {
@@ -500,26 +561,26 @@ func (mc *MapController) Clusters(c *gin.Context) {
 	mc.Success(c, gin.H{"clusters": clusters, "zoom": zoom, "gridSize": gridSize})
 }
 
-// NoCoordCount 当前过滤下无坐标 channel 数(banner 提示用)
+// NoCoordCount 按整个筛选范围统计，不受地图视野、点位上限影响。保留 count 兼容原接口。
 func (mc *MapController) NoCoordCount(c *gin.Context) {
 	db := mc.db()
 	if db == nil {
 		mc.FailAndAbort(c, "DB 未就绪", nil)
 		return
 	}
-	var count int64
 	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(datascope.VisibilityScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id"))
-	q = applyMapFilters(c, db, q).Where("(gb_channel.latitude = 0 OR gb_channel.longitude = 0)")
+	q = applyMapFilters(c, db, q)
 	q, err := applyMapDirectoryFilter(c, db, q)
 	if err != nil {
 		mc.Fail(c, "目录筛选参数错误", err, 400)
 		return
 	}
-	if err := q.Count(&count).Error; err != nil {
+	var stats struct{ Total, Located int64 }
+	if err := q.Select("COUNT(*) AS total, COUNT(CASE WHEN " + mapLocatedCondition + " THEN 1 END) AS located").Scan(&stats).Error; err != nil {
 		mc.FailAndAbort(c, "查询失败", err)
 		return
 	}
-	mc.Success(c, gin.H{"count": count})
+	mc.Success(c, gin.H{"count": stats.Total - stats.Located, "total": stats.Total, "located": stats.Located})
 }
 
 // ── 轨迹 ───────────────────────────────────────────────────────────────

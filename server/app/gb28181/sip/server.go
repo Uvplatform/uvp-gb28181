@@ -1086,7 +1086,8 @@ func (s *Server) serveUDP(ctx context.Context, network, addr string, logger *zap
 			zap.Int("target_bytes", targetBytes), logging.Error(err))
 	}
 	if warn := sipRecvBufferLimitWarning(targetBytes); warn != "" {
-		logger.Warn(warn,
+		logger.Warn("SIP UDP 接收缓冲受系统上限限制",
+			zap.String("detail", warn),
 			zap.String("event", "gb28181.sip.recvbuffer_limited"),
 			zap.Int("target_bytes", targetBytes))
 	} else {

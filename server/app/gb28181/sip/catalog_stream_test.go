@@ -31,7 +31,7 @@ func TestLargeCatalogOverTCP(t *testing.T) {
 	require.NoError(t, err)
 	pool, err := db.DB()
 	require.NoError(t, err)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 	pool.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&authoritytx.Gate{}, &gbmodels.GbChannelVideoShare{}, &gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}))
 	require.NoError(t, db.Create(&authoritytx.Gate{ID: 1}).Error)
@@ -57,11 +57,11 @@ func TestLargeCatalogOverTCP(t *testing.T) {
 	}()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	go func() { _ = srv.srv.ServeTCP(ln) }()
 	client, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
 	require.NoError(t, err)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	reader := bufio.NewReader(client)
 	// First send the channels, including a retransmitted batch. The directory arrives last.
 	const area = "34020000980030000001"

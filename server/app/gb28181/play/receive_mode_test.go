@@ -105,7 +105,8 @@ func TestSinglePortStopRetainsIdentityUntilCleanupConfirmed(t *testing.T) {
 	require.Empty(t, channels.c.StreamID)
 }
 
-func TestSinglePortRecoveryRestoresHexStreamAfterSwitchToMulti(t *testing.T) {	withFixedAddressPlaybackSettings(t, false, false)
+func TestSinglePortRecoveryRestoresHexStreamAfterSwitchToMulti(t *testing.T) {
+	withFixedAddressPlaybackSettings(t, false, false)
 	ch := aChannel()
 	ch.CurrentSSRC = "0200000007"
 	ch.StreamID, _ = zlm.SinglePortStreamID(ch.CurrentSSRC)

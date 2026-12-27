@@ -107,7 +107,7 @@ func (r *Registry) Prove(ctx context.Context, target Target, rawURL string, vali
 	if err != nil {
 		return "", ErrUnavailable
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	// A valid receipt never grants access. A node which serves the probe anyway
 	// has not enforced the expected hook contract and cannot establish a proof.
 	if response.StatusCode != http.StatusUnauthorized {

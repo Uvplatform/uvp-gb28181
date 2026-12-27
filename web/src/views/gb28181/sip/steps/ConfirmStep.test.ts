@@ -68,9 +68,10 @@ describe("ConfirmStep SIP domain", () => {
         network: null
       }
     });
+    expect(wrapper.text()).toContain("媒体网络默认地址");
     const rows = wrapper.findAll(".confirm-row");
-    const hookRow = rows.find(item => item.find(".confirm-row__label").text() === "平台回调地址（平台默认）");
-    const streamRow = rows.find(item => item.find(".confirm-row__label").text() === "播放地址（平台默认）");
+    const hookRow = rows.find(item => item.find(".confirm-row__label").text() === "平台回调地址");
+    const streamRow = rows.find(item => item.find(".confirm-row__label").text() === "播放地址");
     expect(hookRow?.find("code").text()).toBe("192.0.2.12");
     expect(streamRow?.find("code").text()).toBe("media.example.com");
     await streamRow?.find("button").trigger("click");

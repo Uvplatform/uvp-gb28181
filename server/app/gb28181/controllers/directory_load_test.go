@@ -113,7 +113,7 @@ func TestDirectoryLoad(t *testing.T) {
 			require.NoError(t, err)
 			sqlDB, err := db.DB()
 			require.NoError(t, err)
-			defer sqlDB.Close()
+			defer func() { _ = sqlDB.Close() }()
 			sqlDB.SetMaxOpenConns(50)
 			require.NoError(t, db.Exec("PRAGMA journal_mode=WAL").Error)
 			require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbCustomGroup{}, &gbmodels.GbCustomGroupDevice{}, &civilcode.SysCivilCode{}, &basemodels.SysDepartment{}))

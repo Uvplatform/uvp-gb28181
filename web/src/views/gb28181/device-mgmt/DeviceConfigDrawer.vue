@@ -2617,6 +2617,15 @@ onBeforeUnmount(() => {
                   <span class="dcg-empty-icon"><Video :size="18" aria-hidden="true" /></span>
                   <p>{{ emptyHintText }}</p>
                 </div>
+                <div
+                  v-if="activeReconcile?.state === 'type_absent' || activeReconcile?.derivedFromApply"
+                  class="dcg-reconcile dcg-reconcile-inline"
+                  :class="`is-${reconcileTone}`"
+                  data-testid="dcg-reconcile"
+                >
+                  <span class="dcg-reconcile-dot" />
+                  <span>{{ reconcileText }}</span>
+                </div>
               </div>
 
               <div v-else-if="!visibleVideoRows.length" class="dcg-empty" data-testid="dcg-empty">

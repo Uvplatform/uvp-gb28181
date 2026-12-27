@@ -180,7 +180,8 @@ func (m *cascadeCatalogSubscriptions) Handle(req *sip.Request, tx sip.ServerTran
 				}
 			}
 		}
-		app.Log(m.ctx).Warn("级联目录订阅被拒"+hint,
+		app.Log(m.ctx).Warn("级联目录订阅被拒",
+			zap.String("hint", hint),
 			zap.String("event", "cascade.subscription.rejected"),
 			zap.Int("status", code),
 			zap.String("reason", reason),

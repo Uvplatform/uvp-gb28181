@@ -33,9 +33,10 @@ func TestSQLiteBackupRequirementsFailBeforeServiceStop(t *testing.T) {
 				}
 				runner := &fakeCommandRunner{}
 				var adapter DeploymentAdapter = &StandaloneAdapter{Layout: layout, Runner: runner}
-				if deployment == "systemd" {
+				switch deployment {
+				case "systemd":
 					adapter = &SystemdAdapter{StandaloneAdapter: StandaloneAdapter{Layout: layout, Runner: runner}, Unit: "uvp.service"}
-				} else if deployment == "compose" {
+				case "compose":
 					file := filepath.Join(root, "compose.yml")
 					if err := os.WriteFile(file, []byte("services:\n  backend:\n    image: uvp:old\n"), 0600); err != nil {
 						t.Fatal(err)

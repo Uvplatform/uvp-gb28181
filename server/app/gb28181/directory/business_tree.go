@@ -180,6 +180,8 @@ func BuildBusinessTree(ctx context.Context, db *gorm.DB, ownerDeptID uint) ([]Di
 					Key: "business:catalog:" + fmt.Sprint(node.ID), Name: node.Name,
 					Type: string(node.NodeType), Code: node.Code, ReadOnly: true,
 					Count: 1, OnlineCount: boolCount(channel.Status == gbmodels.ChannelStatusOnline),
+					// 目录项 ID 与通道主键不同，同码通道也必须能精确反查。
+					Meta: map[string]string{"channelRowId": fmt.Sprint(channel.ID), "located": fmt.Sprint(channel.Longitude != 0 && channel.Latitude != 0)},
 				}
 			}
 		}

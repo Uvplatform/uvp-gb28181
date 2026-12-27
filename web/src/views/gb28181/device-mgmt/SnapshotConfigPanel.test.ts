@@ -395,7 +395,8 @@ describe("SnapshotConfigPanel", () => {
   it("抓拍参数使用 Arco 数字输入框，提交按钮复用控制面板按钮样式", () => {
     const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/device-mgmt/SnapshotConfigPanel.vue"), "utf8");
 
-    expect(source).toContain("<a-input-number");
+    expect(source).toContain('inputmode="numeric"');
+    expect(source).not.toContain("<a-input-number");
     expect(source).not.toMatch(/<input\s+v-model/);
     expect(source).toContain('class="control-action-button"');
     expect(source).toContain('html-type="button"');

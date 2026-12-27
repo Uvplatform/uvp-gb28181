@@ -1,10 +1,10 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -55,7 +55,7 @@ func TestGbSipTraceSessionDiagnosisMigrationDDLContract(t *testing.T) {
 	}
 	for _, name := range upFiles {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, name))
+			body, err := testsql.ReadFile(filepath.Join(root, name))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			require.Contains(t, text, "gb_sip_trace_session_diagnosis")
@@ -88,7 +88,7 @@ func TestGbSipTraceSessionDiagnosisDownProtectsNonEmptyTable(t *testing.T) {
 			if tt.name != "mysql" {
 				name = "2026-08-14-sip-trace-session-diagnosis-" + tt.name + "-down.sql"
 			}
-			body, err := os.ReadFile(filepath.Join(root, name))
+			body, err := testsql.ReadFile(filepath.Join(root, name))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			for _, token := range tt.contains {

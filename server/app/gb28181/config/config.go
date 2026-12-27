@@ -1340,7 +1340,7 @@ func validateDeviceTimeSyncNTPServer(server string) error {
 		}
 		return nil
 	}
-	if strings.Count(server, ":") > 1 && !(strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]")) {
+	if strings.Count(server, ":") > 1 && (!strings.HasPrefix(server, "[") || !strings.HasSuffix(server, "]")) {
 		return fmt.Errorf("校时服务器「%s」格式无效（IPv6 请写成 [地址]:端口）", server)
 	}
 	return nil

@@ -1,3 +1,5 @@
+//go:build windows
+
 package upgrade
 
 import "uvplatform.com/uvp-gb28181/internal/upgrade/resourcebundle"

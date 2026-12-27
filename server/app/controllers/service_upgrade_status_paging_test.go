@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,6 +92,49 @@ func decodeStatusPayload(t *testing.T, recorder *httptest.ResponseRecorder) map[
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
 	return envelope.Data
+}
+
+func TestDockerUpgradeIsManual(t *testing.T) {
+	for _, deployment := range []string{"docker", "compose"} {
+		t.Run(deployment, func(t *testing.T) {
+			t.Setenv("UVP_UPGRADE_DEPLOYMENT", deployment)
+			oldConfig := app.ConfigYml
+			app.ConfigYml = nil
+			t.Cleanup(func() { app.ConfigYml = oldConfig })
+			rpc := &statusPagingRPC{}
+			controller := newStatusPagingController(t, rpc)
+			require.NoError(t, os.WriteFile(controller.versionPath, []byte(`{"version":"1.2.14","build_id":"test-build"}`), 0600))
+			router := gin.New()
+			router.GET("/status", controller.Status)
+			router.GET("/notice", controller.Notice)
+			router.Use(controller.RequireUpgradeAssistant)
+			router.POST("/import", controller.Import)
+			router.POST("/check", controller.Check)
+			router.POST("/tasks", controller.CreateTask)
+			router.POST("/notice/auto-check", controller.SetAutoCheck)
+
+			status := httptest.NewRecorder()
+			router.ServeHTTP(status, httptest.NewRequest(http.MethodGet, "/status", nil))
+			payload := decodeStatusPayload(t, status)
+			require.Equal(t, deployment, payload["deployment"])
+			require.Equal(t, "1.2.14", payload["current"].(map[string]any)["version"])
+			for _, capability := range []string{"onlineCheck", "offlineImport", "apply", "rollback"} {
+				require.Equal(t, false, payload["capabilities"].(map[string]any)[capability])
+			}
+			notice := httptest.NewRecorder()
+			router.ServeHTTP(notice, httptest.NewRequest(http.MethodGet, "/notice", nil))
+			info := decodeStatusPayload(t, notice)
+			require.Equal(t, false, info["checkEnabled"])
+			require.Equal(t, false, info["autoCheck"])
+			for _, path := range []string{"/import", "/check", "/tasks", "/notice/auto-check"} {
+				result := httptest.NewRecorder()
+				router.ServeHTTP(result, httptest.NewRequest(http.MethodPost, path, nil))
+				require.Equal(t, http.StatusConflict, result.Code, path)
+				require.Contains(t, result.Body.String(), "重建容器")
+			}
+			require.Zero(t, rpc.statusCalls)
+		})
+	}
 }
 
 // 状态接口必须与历史条数无关：只回最近摘要、不带更新说明，条数另有 taskTotal。

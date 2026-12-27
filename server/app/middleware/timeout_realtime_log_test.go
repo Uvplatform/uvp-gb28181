@@ -51,9 +51,9 @@ type deadlineCaptureWriter struct {
 	writeDeadline time.Time
 }
 
-func (w *deadlineCaptureWriter) Header() http.Header { return make(http.Header) }
+func (w *deadlineCaptureWriter) Header() http.Header            { return make(http.Header) }
 func (w *deadlineCaptureWriter) Write(data []byte) (int, error) { return len(data), nil }
-func (w *deadlineCaptureWriter) WriteHeader(int) {}
+func (w *deadlineCaptureWriter) WriteHeader(int)                {}
 func (w *deadlineCaptureWriter) SetReadDeadline(deadline time.Time) error {
 	w.readDeadline = deadline
 	return nil

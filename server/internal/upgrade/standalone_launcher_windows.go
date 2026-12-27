@@ -14,6 +14,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const (
+	// upgradeLauncherControl 用来确认当前目录确实是绿色包安装根（而不是
+	// 开发目录或其它文件夹）。
+	upgradeLauncherControl = "uvp-gb28181-ctl.ps1"
+	// upgradeLauncherRespawnFlag 与 Windows ctl.ps1 的 $TrayRespawnFlag 同名。
+	upgradeLauncherRespawnFlag = "tray-respawn.flag"
+)
+
 // ReleaseUpgradeLauncherLock 在 -migrate-up（升级助手在替换程序之前调用的
 // 候选后端）里，退出仍占用安装根 UVP-GB28181.exe 的旧托盘进程，并落下
 // 「升级收尾把托盘拉回来」的标记。

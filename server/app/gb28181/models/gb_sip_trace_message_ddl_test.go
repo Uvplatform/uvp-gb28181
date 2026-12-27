@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +23,7 @@ func TestSIPTraceMessageMigrationsShareSchemaAndGuards(t *testing.T) {
 	columns := []string{"event_id", "occurred_at", "direction", "device_id", "method", "status_code", "call_id", "cseq", "payload_nonce", "payload_ciphertext", "payload_algorithm", "payload_key_version", "payload_digest_sha256"}
 	for _, file := range files {
 		t.Run(file.name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, file.path))
+			body, err := testsql.ReadFile(filepath.Join(root, file.path))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 			for _, column := range columns {
@@ -35,12 +35,12 @@ func TestSIPTraceMessageMigrationsShareSchemaAndGuards(t *testing.T) {
 		})
 	}
 	for _, path := range []string{"2026-08-10-sip-trace-message-down.sql", "2026-08-10-sip-trace-message-postgresql-down.sql", "2026-08-10-sip-trace-message-sqlserver-down.sql"} {
-		body, err := os.ReadFile(filepath.Join(root, path))
+		body, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err)
 		require.Contains(t, strings.ToLower(string(body)), "gb_sip_trace_message")
 	}
 	for _, path := range []string{"2026-07-19-sip-trace-capture.sql", "2026-08-10-sip-trace-capture-postgresql.sql", "2026-08-10-sip-trace-capture-sqlserver.sql"} {
-		body, err := os.ReadFile(filepath.Join(root, path))
+		body, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "gb_sip_trace_capture")
@@ -49,7 +49,7 @@ func TestSIPTraceMessageMigrationsShareSchemaAndGuards(t *testing.T) {
 	}
 	databaseRoot := filepath.Join(root, "..", "..")
 	for _, path := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		body, err := os.ReadFile(filepath.Join(databaseRoot, path))
+		body, err := testsql.ReadFile(filepath.Join(databaseRoot, path))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "gb_sip_trace_message")

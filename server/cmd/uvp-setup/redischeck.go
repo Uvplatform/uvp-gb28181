@@ -35,7 +35,7 @@ func runRedisCheck(args []string) error {
 		Addr: addr, Password: config.GetString("redis.password"), DB: config.GetInt("redis.indexdb"),
 		DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, MaxRetries: -1,
 	})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := client.Ping(ctx).Err(); err != nil {

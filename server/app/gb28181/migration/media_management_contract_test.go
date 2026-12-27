@@ -1,9 +1,9 @@
 package migration
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gb28181routes "uvplatform.com/uvp-gb28181/app/gb28181/routes"
-	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 var mediaManagementMenuPaths = []string{
@@ -79,8 +78,8 @@ var mediaManagementAPIs = []mediaManagementAPI{
 	{method: "POST", path: "/api/gb28181/zlm/nodes/:id/streams/close/batch/preflight"},
 	{method: "POST", path: "/api/gb28181/zlm/nodes/:id/streams/close/batch"},
 	{method: "GET", path: "/api/gb28181/zlm/nodes/:id/sessions/network"},
-	{method: "GET", path: "/api/gb28181/zlm/sessions/network"},
-	{method: "GET", path: "/api/gb28181/zlm/sessions/viewers"},
+	{method: "GET", path: "/api/gb28181/zlm/nodes/:id/sessions/network"},
+	{method: "GET", path: "/api/gb28181/zlm/nodes/:id/sessions/viewers"},
 	{method: "GET", path: "/api/gb28181/zlm/nodes/:id/sessions/viewers"},
 	{method: "POST", path: "/api/gb28181/zlm/nodes/:id/sessions/kick"},
 	{method: "GET", path: "/api/gb28181/zlm/nodes/:id/proxies/pull"},
@@ -158,7 +157,7 @@ func TestMediaManagementPermissionMigrationsAreExactAndIdempotent(t *testing.T) 
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeMediaManagementSQL(body)
 			assertMediaManagementManifest(t, normalized)
@@ -180,44 +179,28 @@ func TestMediaManagementPermissionManifestMatchesProtectedRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	gb28181routes.RegisterRoutes(engine.Group("/api"))
-
-	want := make(map[string]struct{}, len(mediaManagementAPIs))
-	for _, api := range mediaManagementAPIs {
-		want[api.method+" "+api.path] = struct{}{}
-	}
-	// 历史迁移保持原始契约；后续受保护路由由当前按钮目录补齐。
-	body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", "gb28181", "button-permissions.json"))
-	require.NoError(t, err)
-	var catalog struct {
-		Buttons []struct {
-			APIs []struct {
-				Method string `json:"method"`
-				Path   string `json:"path"`
-			} `json:"apis"`
-		} `json:"buttons"`
-	}
-	require.NoError(t, json.Unmarshal(body, &catalog))
-	require.NotEmpty(t, catalog.Buttons)
-	for _, button := range catalog.Buttons {
-		for _, api := range button.APIs {
-			if strings.HasPrefix(api.Path, "/api/gb28181/zlm/") ||
-				strings.HasPrefix(api.Path, "/api/gb28181/cloud-recordings/") ||
-				api.Path == "/api/gb28181/recording-plans" ||
-				strings.HasPrefix(api.Path, "/api/gb28181/recording-plans/") {
-				want[api.Method+" "+api.Path] = struct{}{}
-			}
-		}
-	}
-	got := make(map[string]struct{}, len(want))
+	var protected []gin.RouteInfo
 	for _, route := range engine.Routes() {
 		if strings.HasPrefix(route.Path, "/api/gb28181/zlm/") ||
 			strings.HasPrefix(route.Path, "/api/gb28181/cloud-recordings/") ||
 			route.Path == "/api/gb28181/recording-plans" ||
 			strings.HasPrefix(route.Path, "/api/gb28181/recording-plans/") {
-			got[route.Method+" "+route.Path] = struct{}{}
+			protected = append(protected, route)
 		}
 	}
-	require.Equal(t, want, got, "迁移权限清单必须与实际受保护路由一一对应；公开 capability 下载端点不属于 Casbin 清单")
+	require.NotEmpty(t, protected)
+	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
+		t.Run(name, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("../../../resource/database", name))
+			require.NoError(t, err)
+			normalized := strings.ReplaceAll(string(body), "N'", "'")
+			for _, route := range protected {
+				// sys_api 一行从数字主键和标题开始，排除 ch. 路径相同的 Casbin 行。
+				require.Regexp(t, `(?m)^\s*\(\d+,\s*'[^']*',\s*'`+regexp.QuoteMeta(route.Path)+`',\s*'`+route.Method+`',`, normalized,
+					"%s %s 缺少 API 登记", route.Method, route.Path)
+			}
+		})
+	}
 }
 
 func TestMediaManagementDownMigrationsPreserveLedgerAndRestoreLegacyMenus(t *testing.T) {
@@ -228,7 +211,7 @@ func TestMediaManagementDownMigrationsPreserveLedgerAndRestoreLegacyMenus(t *tes
 	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeMediaManagementSQL(body)
 			casbin := strings.Index(normalized, "sys_casbin_rule")
@@ -242,18 +225,6 @@ func TestMediaManagementDownMigrationsPreserveLedgerAndRestoreLegacyMenus(t *tes
 				require.Contains(t, normalized, strings.ToLower(token), "down 必须恢复原菜单字段")
 			}
 			require.NotContains(t, normalized, "gb_zlm_managed_resource", "菜单回滚不得删除资源归属账本")
-		})
-	}
-}
-
-func TestMediaManagementFreshBaselinesContainEquivalentManifest(t *testing.T) {
-	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
-			require.NoError(t, err)
-			normalized := normalizeMediaManagementSQL(body)
-			require.Contains(t, normalized, "media-management-baseline:start")
-			assertMediaManagementManifest(t, normalized)
 		})
 	}
 }

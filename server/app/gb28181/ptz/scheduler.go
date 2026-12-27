@@ -709,11 +709,13 @@ func (s *Scheduler) expireQueued(ctx context.Context, now time.Time) error {
 }
 
 func (s *Scheduler) expireTransport(ctx context.Context, now time.Time) error {
-	return s.expireByPrimaryKey(ctx, now, schedulerExpiry{
-		from: gbmodels.PTZOperationQueued, to: gbmodels.PTZOperationUnknown,
-		deadlineColumn: "transport_deadline_at",
-		errorCode:      schedulerErrorTransportUnknown, errorMessage: "PTZ MESSAGE 传输结果不确定",
-	})
+	return s.expireByPrimaryKey(ctx, now, transportExpiry)
+}
+
+var transportExpiry = schedulerExpiry{
+	from: gbmodels.PTZOperationQueued, to: gbmodels.PTZOperationUnknown,
+	deadlineColumn: "transport_deadline_at",
+	errorCode:      schedulerErrorTransportUnknown, errorMessage: "PTZ MESSAGE 传输结果不确定",
 }
 
 func (s *Scheduler) expireApplication(ctx context.Context, now time.Time) error {
@@ -731,6 +733,13 @@ type schedulerExpiry struct {
 	errorMessage   string
 }
 
+func (expiry schedulerExpiry) updates(now time.Time) map[string]interface{} {
+	return map[string]interface{}{
+		"status": expiry.to, "error_code": expiry.errorCode,
+		"error_message": expiry.errorMessage, "completed_at": now, "next_attempt_at": nil,
+	}
+}
+
 func (s *Scheduler) expireByPrimaryKey(ctx context.Context, now time.Time, expiry schedulerExpiry) error {
 	// 候选查询不加锁；逐条按主键条件更新，避免与应答回写形成二级索引/主键锁反序。
 	for round := 0; round < schedulerExpireRounds; round++ {
@@ -745,10 +754,7 @@ func (s *Scheduler) expireByPrimaryKey(ctx context.Context, now time.Time, expir
 			if err := ptzWriter(s.db).WithContext(ctx).Model(&gbmodels.GbPTZOperation{}).
 				Where("id = ? AND response_required = ? AND status = ? AND "+expiry.deadlineColumn+" IS NOT NULL AND "+expiry.deadlineColumn+" <= ?",
 					id, true, expiry.from, gbmodels.PTZTimeComparison(s.db, now)).
-				Updates(map[string]interface{}{
-					"status": expiry.to, "error_code": expiry.errorCode,
-					"error_message": expiry.errorMessage, "completed_at": now, "next_attempt_at": nil,
-				}).Error; err != nil {
+				Updates(expiry.updates(now)).Error; err != nil {
 				return err
 			}
 		}
@@ -1402,11 +1408,22 @@ func (s *Scheduler) persistAttemptOutcome(ctx context.Context, attempt gbmodels.
 		if !operation.ResponseRequired {
 			return persistOneWayAttemptResult(tx, operation, currentAttempt, result, sendErr, observedAt)
 		}
-		if !currentAttempt.LeaseUntil.After(observedAt) || operation.TransportDeadlineAt == nil || !operation.TransportDeadlineAt.After(observedAt) {
-			if currentAttempt.Status == gbmodels.PTZOperationAttemptDispatching {
-				return updateLateAttempt(tx, currentAttempt.ID, result, sendErr, observedAt)
+		transportExpired := operation.TransportDeadlineAt != nil && !operation.TransportDeadlineAt.After(observedAt)
+		if !currentAttempt.LeaseUntil.After(observedAt) || operation.TransportDeadlineAt == nil || transportExpired {
+			if currentAttempt.Status != gbmodels.PTZOperationAttemptDispatching {
+				return nil
 			}
-			return nil
+			if err := updateLateAttempt(tx, currentAttempt.ID, result, sendErr, observedAt); err != nil || !transportExpired {
+				return err
+			}
+			// This writeback can shorten the original preparation deadline
+			// after the expiry sweep has already read it. Finish the queued
+			// operation in the same transaction as its expired attempt.
+			return tx.Model(&gbmodels.GbPTZOperation{}).
+				Where("id = ? AND attempt = ? AND response_required = ? AND status = ?",
+					operation.ID, currentAttempt.AttemptNo, true, transportExpiry.from).
+				Where("transport_deadline_at <= ?", gbmodels.PTZTimeComparison(tx, observedAt)).
+				Updates(transportExpiry.updates(observedAt)).Error
 		}
 
 		uncertain := result.Attempted && result.StatusCode == 0

@@ -97,13 +97,6 @@ func openAPIIdempotencyIdentity(clientID int64, key string) string {
 	return fmt.Sprintf("%d\x00%s", clientID, key)
 }
 
-func dereference(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
-}
-
 func testTarget() Target {
 	device := gbmodels.GbDevice{DeviceID: "34020000001320000001", Status: gbmodels.DeviceStatusOnline, OwnerDeptID: 10}
 	device.ID = 7

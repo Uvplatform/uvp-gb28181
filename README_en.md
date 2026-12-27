@@ -61,7 +61,18 @@ No need to deploy first — try it directly: the demo environment is open and co
 
 ## Quick start (3 steps to first picture)
 
-**Step 1 — Start the platform (Docker Compose, host network)**
+**Step 1 — Start one container on Linux**
+
+```bash
+docker run -d --name uvp-gb28181 --network host --restart unless-stopped \
+  --stop-timeout 45 -v /opt/uvp:/data uvplatform/uvp-gb28181:latest
+```
+
+The image supports AMD64 and ARM64. Use a dedicated data directory. Wait for `healthy` before continuing to step 2. See the [single-container guide](deploy/all-in-one/README.md) for storage and upgrades.
+
+Both Docker and Compose deployments use manual image upgrades. Pull the target version on the host, stop the service, back up the data, and recreate the containers with the original mounts. The web console does not support online upgrades or offline package imports for these deployments.
+
+**Existing four-image Docker Compose deployment**
 
 ```bash
 tar -xzf uvp-gb28181-docker-linux-amd64-<version>.tar.gz
@@ -73,7 +84,7 @@ sudo ./install.sh                          # offline: docker load local images
 
 > Containers **must** use `network_mode: host`. On bridge mode the platform writes its container-internal address (172.x) into the SDP, cameras push to an unreachable address, and the symptom is "signaling all green, still no picture".
 
-For on-site delivery, the green package is an alternative (no pre-installed database, Redis, nginx, ZLM, or ffmpeg needed): `tar -xzf uvp-gb28181-*.tar.gz && cd uvp-gb28181 && ./uvp-gb28181-ctl.sh start`; first start builds the database in about 1 minute. See [`deploy/standalone/README.md`](deploy/standalone/README.md).
+For a **new standalone installation**, extract the full package into an empty directory and run `./uvp-gb28181-ctl.sh start` or `start.cmd` on Windows. The first start initializes the database. **To upgrade an existing installation**, back it up and use Service Upgrade to check online or import a signed `.upgrade.tar`. Installations with `upgrade help` also support manual upgrades. Never extract a full archive over an existing installation. See the [Linux](deploy/standalone/README.md) and [Windows](deploy/standalone-windows/README.md) guides.
 
 **Step 2 — Open the console and finish the first-run guide**
 

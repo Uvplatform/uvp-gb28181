@@ -101,7 +101,7 @@ func TestVideoShareScanExpiredAuditFailureRollsBackAndRetries(t *testing.T) {
 	boom := errors.New("audit storage unavailable")
 	require.NoError(t, s.db.Callback().Create().Before("gorm:create").Register("test:fail_expiry_audit", func(tx *gorm.DB) {
 		if tx.Statement.Table == "sys_operation_logs" {
-			tx.AddError(boom)
+			_ = tx.AddError(boom)
 		}
 	}))
 	count, err := s.ScanExpired(context.Background(), 100)

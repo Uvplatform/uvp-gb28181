@@ -479,7 +479,7 @@ const DEPLOYMENT_LABELS: Record<string, string> = {
   standalone: "绿色包部署",
   systemd: "系统服务部署",
   compose: "Docker Compose 部署",
-  docker: "Docker 部署"
+  docker: "Docker 单镜像部署"
 };
 const OS_LABELS: Record<string, string> = { linux: "Linux", windows: "Windows", darwin: "macOS" };
 const DATABASE_LABELS: Record<string, string> = {

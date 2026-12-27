@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -51,7 +51,7 @@ func TestChannelCatalogAttributesDDLIsAvailableForEverySupportedDatabase(t *test
 	} {
 		t.Run(migration.name, func(t *testing.T) {
 			for _, file := range []string{migration.up, migration.down} {
-				body, err := os.ReadFile(filepath.Join(migrations, file))
+				body, err := testsql.ReadFile(filepath.Join(migrations, file))
 				require.NoErrorf(t, err, "迁移文件缺失: %s", file)
 				lower := strings.ToLower(string(body))
 				for _, column := range catalogChannelAttributeColumns {
@@ -60,7 +60,7 @@ func TestChannelCatalogAttributesDDLIsAvailableForEverySupportedDatabase(t *test
 			}
 
 			// up 必须带本方言的幂等守卫,否则重复执行会报"列已存在"。
-			upBody, err := os.ReadFile(filepath.Join(migrations, migration.up))
+			upBody, err := testsql.ReadFile(filepath.Join(migrations, migration.up))
 			require.NoError(t, err)
 			upLower := strings.ToLower(string(upBody))
 			require.Contains(t, upLower, migration.guard, "%s 缺少幂等守卫 %s", migration.up, migration.guard)
@@ -73,7 +73,7 @@ func TestChannelCatalogAttributesDDLIsAvailableForEverySupportedDatabase(t *test
 				require.Contains(t, string(upBody), value, "%s 未写入字典值 %s", migration.up, value)
 			}
 
-			downBody, err := os.ReadFile(filepath.Join(migrations, migration.down))
+			downBody, err := testsql.ReadFile(filepath.Join(migrations, migration.down))
 			require.NoError(t, err)
 			require.Contains(t, string(downBody), "sys_dict_item", "%s 未回收字典项", migration.down)
 			for _, value := range []string{"'5'", "'6'", "'7'"} {
@@ -87,7 +87,7 @@ func TestChannelCatalogAttributesDDLIsAvailableForEverySupportedDatabase(t *test
 func TestChannelCatalogAttributesPresentInEverySnapshot(t *testing.T) {
 	root := dualVersionDDLRoot(t)
 	for _, file := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		body, err := os.ReadFile(filepath.Join(root, "resource", "database", file))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource", "database", file))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		for _, column := range catalogChannelAttributeColumns {
@@ -105,12 +105,12 @@ func TestChannelPTZTypeEnumCoverTwoThousandTwentyTwo(t *testing.T) {
 		"2026-09-18-channel-catalog-attributes-postgresql.sql",
 		"2026-09-18-channel-catalog-attributes-sqlserver.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, "resource", "database", "gb28181", "migrations", file))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource", "database", "gb28181", "migrations", file))
 		require.NoError(t, err)
 		require.Contains(t, string(body), "7多目分割通道", "%s 的 ptz_type 注释未同步到 2022 值域", file)
 	}
 
-	snapshot, err := os.ReadFile(filepath.Join(root, "resource", "database", "uvp-gb28181.sql"))
+	snapshot, err := testsql.ReadFile(filepath.Join(root, "resource", "database", "uvp-gb28181.sql"))
 	require.NoError(t, err)
 	text := string(snapshot)
 	for _, name := range ptzTypeTwoThousandTwentyTwoDictNames {

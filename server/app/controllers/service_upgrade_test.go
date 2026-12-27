@@ -48,6 +48,25 @@ func TestPublicUpgradeTaskOmitsHelperFilesystemPaths(t *testing.T) {
 	require.NotContains(t, body, "config_digest")
 }
 
+func TestPublicUpgradeBackupBindsHistoryToTask(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	record := upgrade.TaskRecord{TaskID: id, Phase: upgrade.PhaseBackingUp, StagingPath: "/private/path", BackupPath: "/secret/path"}
+	other := upgrade.TaskRecord{TaskID: strings.Repeat("b", 32), Phase: upgrade.PhaseSucceeded}
+	report := &upgrade.BackupReport{TaskID: id, Stage: "database", Dialect: "sqlite", Method: "pages", DatabaseBytes: 123456}
+	reports := upgrade.BackupReports{id: report, other.TaskID: report}
+	page := newUpgradeHistoryPage(1, 10, 2, []upgrade.TaskRecord{record, other}, reports)
+	require.Len(t, page.Tasks, 2)
+	require.Equal(t, report, page.Tasks[0].Backup)
+	require.Nil(t, page.Tasks[1].Backup)
+	require.Nil(t, publicTaskWithBackup(nil, reports))
+	require.Nil(t, publicTaskWithBackup(&record, nil).Backup)
+	data, err := json.Marshal(page)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"database_bytes":123456`)
+	require.NotContains(t, string(data), "/private")
+	require.NotContains(t, string(data), "/secret")
+}
+
 func TestConfiguredUpgradeKeysAcceptsBase64AndHex(t *testing.T) {
 	key := make([]byte, 32)
 	for i := range key {

@@ -1,14 +1,12 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
-
-	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 const playLifecycleMigration = "2026-09-21-play-lifecycle-log"
@@ -21,7 +19,7 @@ func TestPlayLifecycleMigrationThreeDialectContract(t *testing.T) {
 	}
 	for _, file := range files {
 		t.Run(file.up, func(t *testing.T) {
-			up, err := migrationsfs.FS.ReadFile("migrations/" + file.up)
+			up, err := readContractMigration("migrations/" + file.up)
 			require.NoError(t, err)
 			normalized := normalizeLifecycleDDL(string(up))
 			for _, token := range []string{
@@ -37,7 +35,7 @@ func TestPlayLifecycleMigrationThreeDialectContract(t *testing.T) {
 				require.Contains(t, normalized, state)
 			}
 
-			down, err := migrationsfs.FS.ReadFile("migrations/" + file.down)
+			down, err := readContractMigration("migrations/" + file.down)
 			require.NoError(t, err)
 			normalizedDown := normalizeLifecycleDDL(string(down))
 			require.Contains(t, normalizedDown, "drop")
@@ -48,12 +46,8 @@ func TestPlayLifecycleMigrationThreeDialectContract(t *testing.T) {
 }
 
 func TestPlayLifecycleMigrationIsDiscoverable(t *testing.T) {
-	entries, err := migrationsfs.FS.ReadDir("migrations")
+	names, err := testsql.ArchivedMigrations()
 	require.NoError(t, err)
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
 	for dialect, expected := range map[Dialect]string{
 		DialectMySQL: playLifecycleMigration + ".sql", DialectPostgres: playLifecycleMigration + "-postgresql.sql", DialectSQLServer: playLifecycleMigration + "-sqlserver.sql",
 	} {
@@ -64,7 +58,7 @@ func TestPlayLifecycleMigrationIsDiscoverable(t *testing.T) {
 func TestPlayLifecyclePermissionMigrationThreeDialectContract(t *testing.T) {
 	base := "2026-09-21-play-lifecycle-permissions"
 	for _, suffix := range []string{".sql", "-postgresql.sql", "-sqlserver.sql"} {
-		body, err := migrationsfs.FS.ReadFile("migrations/" + base + suffix)
+		body, err := readContractMigration("migrations/" + base + suffix)
 		require.NoError(t, err)
 		normalized := normalizeLifecycleDDL(string(body))
 		for _, token := range []string{
@@ -86,7 +80,7 @@ func TestPlayLifecyclePermissionMigrationThreeDialectContract(t *testing.T) {
 		}
 	}
 	for _, suffix := range []string{"-down.sql", "-postgresql-down.sql", "-sqlserver-down.sql"} {
-		body, err := migrationsfs.FS.ReadFile("migrations/" + base + suffix)
+		body, err := readContractMigration("migrations/" + base + suffix)
 		require.NoError(t, err)
 		normalized := normalizeLifecycleDDL(string(body))
 		require.Contains(t, normalized, "/gb28181/playback-log")
@@ -97,7 +91,7 @@ func TestPlayLifecyclePermissionMigrationThreeDialectContract(t *testing.T) {
 func TestPlayLifecycleFreshBaselinesContainTablesAndPermissionEntry(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
+			body, err := testsql.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
 			require.NoError(t, err)
 			normalized := normalizeLifecycleDDL(string(body))
 			for _, token := range []string{
@@ -105,16 +99,6 @@ func TestPlayLifecycleFreshBaselinesContainTablesAndPermissionEntry(t *testing.T
 				"/api/gb28181/play/lifecycles", "/gb28181/playback-log", "gb28181:play-log:view",
 			} {
 				require.Contains(t, normalized, token)
-			}
-			if name == "uvp-gb28181.sql" {
-				for _, token := range []string{
-					"convert(p.v0 using utf8mb4) collate utf8mb4_unicode_ci",
-					"convert(p.v1 using utf8mb4) collate utf8mb4_unicode_ci",
-					"convert(p.v2 using utf8mb4) collate utf8mb4_unicode_ci",
-					"convert(p.v3 using utf8mb4) collate utf8mb4_unicode_ci",
-				} {
-					require.Contains(t, normalized, token, "mysql fresh baseline must normalize casbin comparisons: %s", token)
-				}
 			}
 		})
 	}

@@ -34,6 +34,9 @@
       "route",
       "user_id"
     ],
+    "bootstrap.firmware_repository": [],
+    "bootstrap.firmware_repository_created": [],
+    "bootstrap.start": [],
     "casbin.permission.check": [
       "route",
       "user_id"
@@ -46,6 +49,7 @@
       "route",
       "user_id"
     ],
+    "casbin.policy_reload.commit_failed": [],
     "casbin.policy_reload.disabled": [],
     "casbin.policy_reload.failed": [],
     "casbin.policy_reload.started": [],
@@ -63,10 +67,42 @@
       "parent_role_id",
       "role_id"
     ],
+    "cascade.alarm.delivery_failed": [],
+    "cascade.broadcast.audio_ack_invalid": [],
+    "cascade.broadcast.audio_authorization_lost": [],
+    "cascade.broadcast.audio_cleanup_failed": [],
+    "cascade.broadcast.audio_device_bye_failed": [],
+    "cascade.broadcast.audio_media_inactive": [],
+    "cascade.broadcast.audio_offer_rejected": [
+      "call_id"
+    ],
+    "cascade.broadcast.audio_upstream_bye_failed": [],
+    "cascade.broadcast.audio_upstream_dialog_close_failed": [],
+    "cascade.broadcast.cleanup_failed": [],
+    "cascade.broadcast.rejected": [
+      "call_id",
+      "device_id",
+      "peer"
+    ],
+    "cascade.broadcast.result_recovery_failed": [],
+    "cascade.broadcast.sweep_failed": [],
+    "cascade.broadcast.target_mismatch": [
+      "call_id",
+      "channel_code",
+      "device_code",
+      "peer"
+    ],
+    "cascade.broadcast.unavailable": [
+      "call_id",
+      "peer"
+    ],
     "cascade.catalog.push_completed": [
       "platform_id"
     ],
     "cascade.catalog.push_failed": [
+      "platform_id"
+    ],
+    "cascade.catalog.push_split": [
       "platform_id"
     ],
     "cascade.catalog.query_failed": [
@@ -79,12 +115,101 @@
     "cascade.catalog.response_send_failed": [
       "platform_id"
     ],
+    "cascade.catalog.subscription_notify_failed": [
+      "call_id",
+      "platform_id"
+    ],
+    "cascade.config.query_failed": [
+      "platform_id"
+    ],
+    "cascade.config.response_send_failed": [
+      "platform_id"
+    ],
+    "cascade.config.write_failed": [
+      "platform_id"
+    ],
+    "cascade.control.advanced_failed": [
+      "platform_id"
+    ],
+    "cascade.control.advanced_response_failed": [
+      "platform_id"
+    ],
     "cascade.control.forward_failed": [
       "channel_id",
       "platform_id"
     ],
     "cascade.credential_key_unavailable": [],
+    "cascade.device_info.response_failed": [
+      "platform_id"
+    ],
+    "cascade.device_status.query_failed": [
+      "platform_id"
+    ],
+    "cascade.device_status.response_failed": [
+      "platform_id"
+    ],
+    "cascade.download.completion_notify_failed": [
+      "call_id",
+      "platform_id"
+    ],
+    "cascade.event.alarm_relay_failed": [
+      "call_id"
+    ],
+    "cascade.event.dispatch_failed": [
+      "call_id"
+    ],
+    "cascade.event.ptz_relay_failed": [
+      "call_id"
+    ],
+    "cascade.event.source_not_published": [
+      "device_code",
+      "platform_id"
+    ],
+    "cascade.maintenance.control_failed": [
+      "platform_id"
+    ],
+    "cascade.mobile_position.subscription_notify_failed": [
+      "platform_id"
+    ],
+    "cascade.ptz.query_failed": [
+      "platform_id"
+    ],
+    "cascade.record.long_range": [
+      "call_id",
+      "device_id",
+      "platform_id"
+    ],
+    "cascade.record.partial_returned": [
+      "call_id",
+      "platform_id"
+    ],
+    "cascade.record.query_failed": [
+      "call_id",
+      "platform_id"
+    ],
+    "cascade.registration.date_invalid": [
+      "platform_id"
+    ],
+    "cascade.registration.date_observed": [
+      "platform_id"
+    ],
     "cascade.source_release_failed": [],
+    "cascade.storage.query_failed": [
+      "platform_id"
+    ],
+    "cascade.storage.response_failed": [
+      "platform_id"
+    ],
+    "cascade.subscription.rejected": [
+      "peer"
+    ],
+    "cascade.target_track.forward_failed": [
+      "platform_id"
+    ],
+    "cascade.upgrade.delivery_failed": [],
+    "cascade.upgrade.execute_failed": [
+      "platform_id"
+    ],
     "cascade.video.ack_invalid": [
       "call_id",
       "platform_id"
@@ -106,7 +231,12 @@
       "peer",
       "platform_id"
     ],
-    "cascade.video.peer_mismatch": [
+    "cascade.video.peer_port_drift": [
+      "call_id",
+      "peer",
+      "platform_id"
+    ],
+    "cascade.video.rejected": [
       "call_id",
       "peer",
       "platform_id"
@@ -137,10 +267,32 @@
     "config.reloaded": [],
     "db.diagnostic": [],
     "db.dialector.init_failed": [],
+    "firmware.list_nil_service": [],
+    "gb28181.capability.basic_param_enqueue_failed": [
+      "device_id"
+    ],
+    "gb28181.capability.device_wait_timeout": [
+      "device_id"
+    ],
+    "gb28181.capability.fresh_lookup_failed": [
+      "device_id"
+    ],
+    "gb28181.capability.video_param_enqueue_failed": [
+      "channel_id",
+      "device_id"
+    ],
+    "gb28181.capability.worker_wait_timeout": [
+      "device_id"
+    ],
     "gb28181.cascade.assemble_failed": [],
     "gb28181.catalog.ingest_failed": [
       "call_id",
       "device_id"
+    ],
+    "gb28181.catalog.invalid_chunk": [
+      "call_id",
+      "device_id",
+      "sn"
     ],
     "gb28181.catalog.pipeline_unavailable": [
       "call_id",
@@ -153,6 +305,15 @@
       "device_id"
     ],
     "gb28181.catalog.query_sent": [
+      "device_id",
+      "sn"
+    ],
+    "gb28181.catalog.reconciled": [
+      "call_id",
+      "device_id"
+    ],
+    "gb28181.catalog.response_ignored": [
+      "call_id",
       "device_id",
       "sn"
     ],
@@ -176,7 +337,6 @@
     "gb28181.cleanup.location_history_done": [],
     "gb28181.cleanup.location_history_failed": [],
     "gb28181.cleanup.metrics_pairs_pruned": [],
-    "gb28181.cleanup.scheduler_log_pruned": [],
     "gb28181.config.trace_retention_invalid": [],
     "gb28181.device.delete_shared_projections_retired": [
       "device_id"
@@ -233,6 +393,7 @@
       "call_id",
       "device_id"
     ],
+    "gb28181.firmware.cleanup_failed": [],
     "gb28181.hook.auth.node_mismatch": [
       "node_id"
     ],
@@ -297,6 +458,10 @@
       "media_server_id",
       "stream_id"
     ],
+    "gb28181.hook.rtp_timeout_playback_paused": [
+      "media_server_id",
+      "stream_id"
+    ],
     "gb28181.hook.rtp_timeout_stop_failed": [
       "stream_id"
     ],
@@ -327,6 +492,40 @@
     "gb28181.hook.stream.observer_failed": [
       "stream_id"
     ],
+    "gb28181.hook.stream.offline_check_failed": [
+      "node_id",
+      "stream_id"
+    ],
+    "gb28181.hook.stream.offline_playback_paused": [
+      "media_server_id",
+      "stream_id"
+    ],
+    "gb28181.hook.stream.pull_kept": [
+      "node_id",
+      "stream_id"
+    ],
+    "gb28181.hook.stream.pull_policy_failed": [
+      "stream_id"
+    ],
+    "gb28181.hook.stream.pull_released": [
+      "node_id",
+      "stream_id"
+    ],
+    "gb28181.hook.stream.pull_restore_failed": [
+      "node_id",
+      "stream_id"
+    ],
+    "gb28181.hook.stream.pull_restored": [
+      "node_id",
+      "stream_id"
+    ],
+    "gb28181.hook.stream.push_ingest_kept": [
+      "node_id",
+      "stream_id"
+    ],
+    "gb28181.hook.stream.push_ingest_policy_failed": [
+      "stream_id"
+    ],
     "gb28181.hook.stream.stop_failed": [
       "stream_id"
     ],
@@ -345,18 +544,29 @@
     "gb28181.lifecycle.offline_scanner_started": [],
     "gb28181.lifecycle.play_reconciler_started": [],
     "gb28181.lifecycle.play_service_assembled": [],
+    "gb28181.lifecycle.playback_compatibility_reconcile_failed": [],
+    "gb28181.lifecycle.playback_legacy_binding": [],
     "gb28181.lifecycle.playback_recovery_incomplete": [],
+    "gb28181.lifecycle.record_cache_ready": [],
+    "gb28181.lifecycle.record_cache_skipped": [],
     "gb28181.lifecycle.recording_catalog_assembled": [],
+    "gb28181.lifecycle.recording_catalog_cleanup_disabled": [],
+    "gb28181.lifecycle.recording_catalog_cleanup_started": [],
     "gb28181.lifecycle.recording_reconciler_started": [],
     "gb28181.lifecycle.recording_signer_assembled": [],
     "gb28181.lifecycle.thread_load_poller_started": [],
     "gb28181.lifecycle.traffic_hook_assembled": [],
     "gb28181.lifecycle.zlm_scheduler_assembled": [],
+    "gb28181.lifecycle.zlm_scheduler_log_started": [],
     "gb28181.message.alarm_failed": [
       "call_id",
       "device_id"
     ],
     "gb28181.message.broadcast_failed": [
+      "call_id",
+      "device_id"
+    ],
+    "gb28181.message.cascade_broadcast_failed": [
       "call_id",
       "device_id"
     ],
@@ -368,7 +578,15 @@
       "call_id",
       "device_id"
     ],
+    "gb28181.message.keepalive_registration_expired": [
+      "call_id",
+      "device_id"
+    ],
     "gb28181.message.keepalive_restored": [
+      "call_id",
+      "device_id"
+    ],
+    "gb28181.message.keepalive_source_rejected": [
       "call_id",
       "device_id"
     ],
@@ -395,6 +613,10 @@
       "call_id",
       "device_id"
     ],
+    "gb28181.message.reported_charset_failed": [
+      "call_id",
+      "device_id"
+    ],
     "gb28181.message.snapshot_failed": [
       "call_id",
       "device_id"
@@ -415,6 +637,7 @@
       "call_id",
       "device_id"
     ],
+    "gb28181.notify.catalog_rejected": [],
     "gb28181.notify.parse_failed": [
       "call_id"
     ],
@@ -426,6 +649,7 @@
       "call_id",
       "device_id"
     ],
+    "gb28181.notify.response_rejected": [],
     "gb28181.notify.subscription_unsupported": [
       "call_id",
       "device_id"
@@ -516,9 +740,18 @@
       "device_id",
       "stream_id"
     ],
+    "gb28181.play.ssrc_corrected": [
+      "stream_id"
+    ],
+    "gb28181.play.ssrc_correction_failed": [
+      "stream_id"
+    ],
     "gb28181.play.stop_completed": [],
     "gb28181.play.stop_failed": [],
     "gb28181.play.stop_requested": [],
+    "gb28181.play.tcp_active_connected": [
+      "stream_id"
+    ],
     "gb28181.play.validation_succeeded": [
       "channel_id",
       "device_id"
@@ -526,7 +759,14 @@
     "gb28181.playauth.key_init_failed": [],
     "gb28181.playauth.key_init_failed_auth_off": [],
     "gb28181.playauth.reload_key_init_failed_auth_off": [],
+    "gb28181.playback.stop.failed": [
+      "channel_id"
+    ],
     "gb28181.register.authentication_succeeded": [
+      "call_id",
+      "device_id"
+    ],
+    "gb28181.register.device_password_lookup_failed": [
       "call_id",
       "device_id"
     ],
@@ -540,7 +780,6 @@
     ],
     "gb28181.register.realm_omitted": [
       "call_id",
-      "cseq",
       "device_id"
     ],
     "gb28181.register.server_id_mismatch": [
@@ -570,10 +809,6 @@
       "device_id",
       "peer"
     ],
-    "gb28181.register.version_header_abnormal": [
-      "call_id",
-      "device_id"
-    ],
     "gb28181.security.runtime_fallback": [],
     "gb28181.sip.broadcast_ack_failed": [
       "call_id"
@@ -598,6 +833,9 @@
     "gb28181.sip.link_superseded": [],
     "gb28181.sip.listener_failed": [],
     "gb28181.sip.listener_started": [],
+    "gb28181.sip.recvbuffer_limited": [],
+    "gb28181.sip.recvbuffer_ready": [],
+    "gb28181.sip.recvbuffer_set_failed": [],
     "gb28181.sip.shutdown_complete": [],
     "gb28181.sip.shutdown_incomplete": [],
     "gb28181.sip.start_failed": [],
@@ -606,6 +844,12 @@
       "call_id"
     ],
     "gb28181.sip.uac_init_failed": [],
+    "gb28181.snapshot.archive_close_failed": [],
+    "gb28181.snapshot.archive_copy_failed": [],
+    "gb28181.snapshot.archive_entry_failed": [],
+    "gb28181.snapshot.archive_open_failed": [],
+    "gb28181.snapshot.archive_partial": [],
+    "gb28181.snapshot.archive_path_invalid": [],
     "gb28181.snapshot.capture_failed": [
       "channel_id",
       "device_id"
@@ -614,21 +858,37 @@
       "channel_id",
       "device_id"
     ],
+    "gb28181.snapshot.delete_file_failed": [],
+    "gb28181.snapshot.delete_path_invalid": [],
+    "gb28181.snapshot.delete_storage_unavailable": [],
     "gb28181.snapshot.library_record_failed": [],
+    "gb28181.snapshot.list_owner_missing": [],
+    "gb28181.snapshot.owner_missing": [
+      "channel_code",
+      "device_code"
+    ],
     "gb28181.snapshot.panic": [
       "channel_id",
       "device_id"
     ],
+    "gb28181.snapshot.task_refresh_failed": [],
+    "gb28181.storage.credential_key_load_failed": [],
     "gb28181.stream_probe.redis_unavailable": [],
     "gb28181.stream_probe.worker_rejected": [],
     "gb28181.stream_probe.worker_started": [],
+    "gb28181.talk.cleanup.step_failed": [],
+    "gb28181.talk.cleanup.step_unconfirmed": [],
     "gb28181.talk.remote_bye_cleanup_failed": [
       "call_id"
     ],
     "gb28181.talk.runtime_stop_failed": [],
     "gb28181.talk.startup_cleanup_failed": [],
     "gb28181.talk.uplink_prepare_failed": [],
+    "gb28181.timesync.loop_started": [],
+    "gb28181.timesync.sync_failed": [],
+    "gb28181.trace.auto_close_failed": [],
     "gb28181.trace.query_failure_log_write_failed": [],
+    "gb28181.trace.store_unavailable": [],
     "gb28181.trace.stream_ready_write_failed": [],
     "gb28181.traffic.repository_assemble_failed": [],
     "gb28181.traffic.session_cleanup_failed": [],
@@ -639,6 +899,19 @@
       "operator_id"
     ],
     "gin.diagnostic": [],
+    "hook.on_publish.push_ingest_denied": [
+      "node_id"
+    ],
+    "hook.on_publish.push_ingest_failed": [
+      "node_id"
+    ],
+    "hook.on_publish.push_ingest_unavailable": [],
+    "hook.on_publish.push_ingest_unknown_node": [
+      "media_server_id"
+    ],
+    "hook.on_publish.push_ingest_unregistered": [
+      "node_id"
+    ],
     "http.listen_failed": [],
     "http.operation_failed": [
       "route",
@@ -656,7 +929,8 @@
     "http.route_registered": [
       "route"
     ],
-    "legacy.log": [],
+    "http.upgrade_upload_read_deadline_failed": [],
+    "http.upgrade_upload_write_deadline_failed": [],
     "lifecycle.shutdown_incomplete": [],
     "lifecycle.shutdown_work_active": [],
     "lifecycle.stopped": [],
@@ -683,6 +957,8 @@
     "models.sysrole.tree_orphan": [
       "node_id"
     ],
+    "openapi.device_events.unavailable": [],
+    "openapi.device_snapshot.unavailable": [],
     "play.attempt_begin_failed": [
       "channel_id",
       "device_id"
@@ -792,7 +1068,11 @@
     "ptz.scheduler.persist_failed": [
       "operation_id"
     ],
+    "ptz.scheduler.step_failed": [],
     "ptz.scheduler.stop_flush_failed": [],
+    "ptz.scheduler.writeback_abandoned": [
+      "operation_id"
+    ],
     "realtime_log.subscription_ended": [
       "subscription_id",
       "user_id"
@@ -801,12 +1081,23 @@
       "subscription_id",
       "user_id"
     ],
+    "recording.catalog.cleanup_delete_failed": [
+      "node_id"
+    ],
+    "recording.catalog.cleanup_failed": [],
+    "recording.catalog.cleanup_finished": [],
     "recording.catalog.reconcile_failed": [
       "node_id"
     ],
+    "recording.cloud.failed": [],
+    "recording.cloud.node_unavailable": [],
+    "recording.cloud.recording": [],
+    "recording.cloud.waiting": [],
     "recording.reconcile.channel_failed": [
       "channel_id"
     ],
+    "routes.set_firmware_controller": [],
+    "routes.set_firmware_controller_after": [],
     "scheduler.demo.canceled": [
       "job_id"
     ],
@@ -850,6 +1141,7 @@
     "scheduler.result.persisted": [
       "job_id"
     ],
+    "security.debug_surface.disabled_weak_sign_key": [],
     "security.lock_overrides_authoff": [],
     "security.shutdown_incomplete": [],
     "setup.config_saved": [
@@ -859,7 +1151,16 @@
     "setup.install_guide_skipped": [
       "operator_id"
     ],
+    "setup.media_defaults_reload_failed": [
+      "server_id"
+    ],
     "setup.sip_reload_failed": [
+      "server_id"
+    ],
+    "setup.sip_reload_pending": [
+      "server_id"
+    ],
+    "setup.sip_reload_runtime_failed": [
       "server_id"
     ],
     "sip.shutdown_incomplete": [],
@@ -926,6 +1227,10 @@
     ],
     "talk.remote_bye_cleanup_rejected": [],
     "talk.shutdown_incomplete": [],
+    "video_share.expiry_scan_failed": [],
+    "video_share.service_unavailable": [],
+    "video_share.signer_unavailable": [],
+    "video_share.state_unavailable": [],
     "zlm.client.unavailable": [],
     "zlm.controller.scheduler_skipped": [],
     "zlm.media_online.not_ready": [
@@ -986,6 +1291,7 @@
     "zlm.node.rtp_range_reconciled": [
       "node_id"
     ],
+    "zlm.platform_media_defaults_load_failed": [],
     "zlm.probe.activation_failed": [
       "node_id"
     ],
@@ -1022,8 +1328,13 @@
     "zlm.scheduler.setting_read_failed": [],
     "zlm.scheduler.switch_failed": [],
     "zlm.scheduler_log.db_unavailable": [],
-    "zlm.scheduler_log.prune_failed": [],
-    "zlm.scheduler_log.skipped": []
+    "zlm.scheduler_log.skipped": [],
+    "zlm.seed.rtp_range_parse_failed": [
+      "endpoint"
+    ],
+    "zlm.seed.rtp_range_probe_failed": [
+      "endpoint"
+    ]
   },
   "locating_free_exceptions": {
     "recording.catalog.reconcile_failed": "调度器整体失败（Enqueue 自己就失败了）时还没有任何具体节点：此刻硬塞 node_id=0 会把「调度器入队失败」谎报成「0 号节点失败」，属信息错误，比缺字段更糟。判定见 docs/logging-governance/contracts/platform-support.md §5.1，已由 TestLoggingSchedulerFailureOmitsNodeID 锁住；recordNodeFailure 那一支仍必须带 node_id，本例外不覆盖它。"
@@ -1036,55 +1347,74 @@
     "address",
     "advertise_ip",
     "after_count",
+    "after_is_nil",
     "algorithm",
+    "answer_setup",
     "api_port",
     "app",
+    "attempt",
     "attempt_id",
     "attempt_ids",
     "attempts",
+    "batch_size",
     "batches",
     "before_count",
+    "before_is_nil",
     "body_bytes",
     "bytes",
     "call_id",
     "catalog_triggered",
     "channel_code",
     "channel_id",
+    "channel_row_id",
     "check_interval",
     "cleaned",
     "cmd_type",
     "code",
     "complete",
     "completed",
+    "config_type",
     "config_write",
     "configured",
-    "configured_host",
     "correlation_id",
     "count",
+    "credential_source",
     "cron",
     "cseq",
+    "ctrl_is_nil",
+    "current_port",
     "database",
     "database_version",
+    "db_nil",
+    "declared_count",
+    "declared_total",
     "default",
     "deleted",
     "deployment_mode",
     "destination",
     "detached_rows",
+    "detail",
     "device_code",
     "device_id",
     "dialect",
     "dialog_id",
+    "dialog_key",
     "dropped",
     "dropped_count",
     "duration",
     "duration_ms",
     "effective_version",
     "elapsed",
+    "enabled",
     "encrypted_platform_runtime",
+    "end_time",
     "endpoint",
     "env",
+    "error_class",
     "error_code",
+    "error_type",
     "event",
+    "event_sn",
     "examined",
     "executor",
     "expected_server_id",
@@ -1093,25 +1423,38 @@
     "fail",
     "failed",
     "file",
+    "file_id",
     "file_path",
+    "firmware_id",
     "firmware_updated",
     "from",
+    "generation",
     "has_data",
     "heartbeat_gap",
+    "hint",
     "hook_event",
+    "id",
+    "inactive_for",
     "interval",
     "interval_seconds",
     "is_first",
+    "is_nil",
     "item_count",
     "items",
     "job_id",
     "job_name",
+    "key_env",
     "key_source",
+    "kind",
     "lifecycle_id",
+    "likely_cause",
     "listen_ip",
+    "local",
+    "local_device_id",
     "manufacturer_updated",
     "matched_prefix",
     "media_server_id",
+    "media_stopped",
     "menu_id",
     "method",
     "model_updated",
@@ -1125,11 +1468,13 @@
     "nodes",
     "notice",
     "offline_threshold",
+    "offset_seconds",
     "online",
     "operation",
     "operation_id",
     "operator_id",
     "outcome",
+    "page",
     "panic_type",
     "parameter_count",
     "parent_id",
@@ -1138,6 +1483,8 @@
     "path",
     "payload_node_id",
     "peer",
+    "peer_addr",
+    "peer_ssrc",
     "pending",
     "phase",
     "platform_id",
@@ -1145,10 +1492,16 @@
     "plugin_count",
     "plugin_index",
     "port",
+    "port_range",
+    "preflight_skipped",
+    "previous_port",
     "protocol_version",
+    "published_channel_id",
+    "published_target_id",
     "reason",
     "reason_code",
     "reason_present",
+    "received",
     "received_count",
     "received_types",
     "recovery_cleaned",
@@ -1157,11 +1510,13 @@
     "recovery_scanned",
     "recovery_skipped",
     "regist",
+    "rejected",
     "rel_path",
     "remote_addr",
-    "removed",
     "reported_uuid",
+    "request_uri_user",
     "requested",
+    "requested_ssrc",
     "resource_count",
     "response_call_id",
     "response_cseq",
@@ -1173,15 +1528,20 @@
     "role",
     "role_id",
     "route",
+    "rows",
     "rtp_port_end",
     "rtp_port_start",
+    "samples",
     "saved",
     "scanned",
     "schema",
     "sender_device_id",
     "sent",
     "server_id",
+    "server_time",
+    "servers",
     "session_id",
+    "session_peer",
     "shutdown_component",
     "shutdown_timeout",
     "simulated",
@@ -1189,35 +1549,53 @@
     "skipped",
     "sn",
     "source",
+    "source_code",
     "source_ip",
+    "span_hours",
     "ssrc",
     "stack",
     "stage",
     "stale_stream_id",
+    "start_time",
     "state",
     "state_before",
     "status",
+    "step",
+    "stream",
     "stream_id",
     "subscription_id",
+    "sum_num",
+    "sum_num_present",
     "suppressed_count",
     "table_name",
+    "target_bytes",
     "template_name",
     "template_path",
     "text_omitted",
+    "threshold_hours",
     "to",
+    "to_user",
     "total",
     "total_count",
+    "trace_id",
     "track_id",
     "transport",
     "unprovision_state",
     "updated_field_count",
     "upload_id",
     "url",
+    "usedbtype",
     "user_id",
     "username",
     "uuid",
-    "warning_code",
+    "waited",
     "window_seconds",
-    "x_gb_ver"
+    "withdrawn_count",
+    "write_failed",
+    "writeback_attempts",
+    "writeback_budget",
+    "writeback_elapsed",
+    "writeback_failing_for",
+    "written"
   ]
 }

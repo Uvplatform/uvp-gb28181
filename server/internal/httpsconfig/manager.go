@@ -245,7 +245,7 @@ func checkPort(port int) error {
 			}
 			return errors.New("端口不可绑定，可能已被占用或权限不足")
 		}
-		ln.Close()
+		_ = ln.Close()
 	}
 	return nil
 }
@@ -283,7 +283,7 @@ func servedCertificate(ctx context.Context, port int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	return certificateInfo(conn.(*tls.Conn).ConnectionState().PeerCertificates[0]).Fingerprint, nil
 }
 func (m *Manager) waitProbe(ctx context.Context, port int, fingerprint string, tlsEnabled bool) error {
@@ -488,12 +488,12 @@ func probeNginxHTTP(ctx context.Context, port int, secure bool, fingerprint stri
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-UVP-HTTPS-Mode") != mode {
-		return errors.New("Nginx 尚未应用新的管理入口配置")
+		return errors.New("新的管理入口配置尚未在 Nginx 生效")
 	}
 	if secure && (resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 || certificateInfo(resp.TLS.PeerCertificates[0]).Fingerprint != fingerprint) {
-		return errors.New("Nginx 证书指纹尚未更新")
+		return errors.New("观测到的 Nginx 证书指纹尚未更新")
 	}
 	return nil
 }
@@ -510,7 +510,7 @@ func (m *Manager) waitNginx(ctx context.Context, port int, fp string, secure boo
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return errors.New("Nginx 新入口与证书探测未通过")
+			return errors.New("未通过 Nginx 新入口与证书探测")
 		case <-tick.C:
 		}
 	}

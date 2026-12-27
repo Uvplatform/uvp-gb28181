@@ -34,7 +34,7 @@ func startOversizedResponder(t *testing.T, payload func() ProtocolResponse) stri
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		reader := bufio.NewReader(conn)
 		if _, err := reader.ReadBytes('\n'); err != nil {
 			return

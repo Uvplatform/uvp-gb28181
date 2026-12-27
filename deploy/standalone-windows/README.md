@@ -219,7 +219,38 @@ run\                    运行期文件（pid 文件、临时目录）
 resource\               前端页面产物 + 建库脚本
 ```
 
-**备份**只需拷贝 `data\` 和 `config\` 两个目录。
+### 备份与升级
+
+先核对独立备份是否覆盖必要数据、经过恢复验证，且备份时间满足可接受的数据损失范围。满足这些条件的日常备份可复用。缺少可靠备份、迁机或涉及不可逆迁移时，应在维护窗口停服，确认写入已停止后备份整个安装目录。核对 `config\`、`data\`、`resource\public\uploads\`、`resource\public\gb-channel-snapshot\`、`vendor\nginx\conf\uvp.crt` 和 `uvp.key`，包括密钥与配置。外部数据库、外接 Redis、自定义录像和快照目录需单独备份。如为备份停过服，验证备份后按原方式启动平台与升级助手。
+
+包含 `upgrade storage` 的版本可在不停服时查看 SQLite 主文件、WAL、可复用空闲页、常用日志和备份目录的大小。此命令不清理数据。在线、离线和手动升级均在停写后建立恢复点，按数据库大小与空闲比例选择分页复制或紧凑备份。默认录像和快照目录 `data\zlm-recordings\`、`data\zlm-snapshots\` 原地保留，请另外保护这些文件。备份进度和用时可在升级页或 `upgrade status TASK_ID` 查看。
+
+使用内置 SQLite 可跳过本段。使用 MySQL 或 PostgreSQL 时，请在升级助手所在机器安装匹配的 `mysqldump.exe` 或 `pg_dump.exe`。启动平台的账号应能通过 `PATH` 找到工具，并在启动助手的进程环境中设置 `UVP_UPGRADE_DB_PASSWORD`，对应写库账号的备份口令。更改后在维护窗口重启平台使配置生效。准备和停服前会检查口令是否已设置、工具和磁盘空间。停写后才真正导出，请提前验证口令、导出权限和恢复流程。默认备份上限为 8 GiB。SQL Server 需另行安排人工维护升级。
+
+「系统管理 → 服务升级」支持检查在线更新，也可导入 `uvp-版本-windows-amd64.upgrade.tar`。校验后点击「准备升级包」，准备完毕再在维护窗口点击「立即升级」并确认。停服期间视频与录像会中断。
+
+手动升级时在安装目录打开 PowerShell，使用启动平台的账号。请将路径换成实际下载的更高版本签名包。不要解压完整 ZIP 覆盖当前安装。
+
+```powershell
+.\uvp-gb28181-ctl.cmd upgrade help
+.\uvp-gb28181-ctl.cmd upgrade storage
+.\uvp-gb28181-ctl.cmd upgrade status
+.\uvp-gb28181-ctl.cmd upgrade "D:\升级包\uvp-版本-windows-amd64.upgrade.tar"
+```
+
+核对任务、版本、构建号和摘要，5 分钟内输入提示中的版本号并回车才会停服。其他输入或超时会保留待确认任务。也可分步操作，把 `TASK_ID` 换成实际任务 ID。
+
+```powershell
+.\uvp-gb28181-ctl.cmd upgrade prepare "D:\升级包\uvp-版本-windows-amd64.upgrade.tar"
+.\uvp-gb28181-ctl.cmd upgrade status TASK_ID
+.\uvp-gb28181-ctl.cmd upgrade apply TASK_ID
+```
+
+如果准备时提示磁盘空间不足，先扩容或释放非业务文件占用的空间，再重新准备。请保留升级状态、备份和版本目录。确认时还会复查空间。
+
+准备阶段或等待确认时可用 `.\uvp-gb28181-ctl.cmd upgrade cancel TASK_ID` 取消。关闭窗口或断线后先查原任务，后台可能还在执行。`succeeded` 且已提交才算成功，还要核对实际版本、登录、播放和录像。`rolled_back` 表示已退回，`failed` 需排查诊断信息。仅当状态提示当前任务需要人工恢复时，核对备份并执行 `.\uvp-gb28181-ctl.cmd upgrade rollback TASK_ID`，输入 `ROLLBACK` 确认。这可能恢复旧 SQLite 快照，不自动还原外置数据库，也不能降级已提交的版本。
+
+原版 1.2.14 没有 `upgrade` 子命令。存量安装请先通过「服务升级」页升级到包含新助手的版本。Windows 会在当前任务提交后、下次正常启动助手时替换正在使用的助手程序。必要时在维护窗口重启平台，再核对 `upgrade help` 和 `upgrade status`。若助手不可用，请先检查 `status.cmd` 和 `logs\updater.log`。
 
 ---
 
@@ -248,8 +279,7 @@ resource\               前端页面产物 + 建库脚本
 > ⚠️ 改完即可直接登录（无需重启）；仍登不上就 `.\uvp-gb28181-ctl.ps1 restart` 再试。
 > 需要重置别的账号（正常情况下用不到）：加 `--username <账号名>`。
 
-**换机器**：数据库就是 `data\uvp.db` 一个文件，连同 `config\` 一起拷走即可
-（端口段跨平台不同，Linux 是 51000 段，见第三节的对照表）。
+**迁机或重建实例**时，先停止旧实例，核实进程授权域与数据库的绑定、密钥、外部挂载、路径和端口。若出现 `database_domain_mismatch`，停止切换，保留原安装和完整备份，按迁移流程核对授权。请勿删除或改写数据库中的授权记录。
 
 ---
 

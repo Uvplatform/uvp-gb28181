@@ -1,11 +1,11 @@
 package routes
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -47,7 +47,7 @@ func TestPlaybackSchemePermissionMigrations(t *testing.T) {
 		"2026-08-07-playback-scheme-permissions-sqlserver.sql",
 	}
 	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err, name)
 		text := strings.ToLower(string(body))
 		for _, token := range []string{
@@ -64,7 +64,7 @@ func TestPlaybackSchemePermissionMigrations(t *testing.T) {
 		"resource/database/postgresql_converted.sql",
 		"resource/database/sqlserver_converted.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, path))
+		body, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err, path)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "gb28181:playback-scheme:manage", path)

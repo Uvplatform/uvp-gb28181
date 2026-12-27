@@ -145,7 +145,7 @@ func TestCatalogShareRetirementFailureRollsBackResourceRemoval(t *testing.T) {
 			injected := errors.New("share retirement unavailable")
 			require.NoError(t, f.db.Callback().Update().Before("gorm:update").Register("test:share_retirement_failure", func(tx *gorm.DB) {
 				if tx.Statement.Table == "gb_channel_video_share" {
-					tx.AddError(injected)
+					_ = tx.AddError(injected)
 				}
 			}))
 			item := catalog.CatalogItem{DeviceID: f.channels[0].ChannelID}

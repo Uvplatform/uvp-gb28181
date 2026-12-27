@@ -30,7 +30,8 @@ import (
 	upgrade "uvplatform.com/uvp-gb28181/internal/upgrade"
 )
 
-func init() {
+// Initialize opens the configured runtime before the executable starts serving.
+func Initialize() {
 	// 检查必要的文件夹是否存在
 	checkRequiredFolders()
 	preflightRequested := upgradePreflightRequested()

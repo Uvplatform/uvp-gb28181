@@ -482,7 +482,6 @@ func logCloudRecordingState(ctx context.Context, event, reason string, channelID
 		return
 	}
 	fields := []zap.Field{
-		zap.String("event", event),
 		zap.String("reason", reason),
 		zap.Uint("channel_id", channelID),
 		zap.Int64("node_id", nodeID),
@@ -493,11 +492,16 @@ func logCloudRecordingState(ctx context.Context, event, reason string, channelID
 		fields = append(fields, zap.String("cloud_message", message))
 	}
 	logger := app.Log(ctx).Named("recording.cloud")
-	if state == models.CloudRecordingStateFailed || state == models.CloudRecordingStateWaiting {
-		logger.Warn("云录像状态: "+state, fields...)
-		return
+	switch event {
+	case "recording.cloud.recording":
+		logger.Info("云录像已启动", append(fields, zap.String("event", "recording.cloud.recording"))...)
+	case "recording.cloud.waiting":
+		logger.Warn("云录像等待启动", append(fields, zap.String("event", "recording.cloud.waiting"))...)
+	case "recording.cloud.node_unavailable":
+		logger.Warn("云录像节点不可用", append(fields, zap.String("event", "recording.cloud.node_unavailable"))...)
+	case "recording.cloud.failed":
+		logger.Warn("云录像操作失败", append(fields, zap.String("event", "recording.cloud.failed"))...)
 	}
-	logger.Info("云录像状态: "+state, fields...)
 }
 
 // markWaiting 把「还没起录」的失败统一落到 waiting：等下一次点播/节点回归。

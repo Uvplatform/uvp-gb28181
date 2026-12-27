@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -20,18 +20,18 @@ func TestDeviceZLMNodeDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 	} {
 		t.Run(migration.name, func(t *testing.T) {
 			for _, file := range []string{migration.up, migration.down} {
-				body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", file))
+				body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", file))
 				require.NoError(t, err)
 				require.Contains(t, strings.ToLower(string(body)), "zlm_node_id")
 			}
-			body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", migration.up))
+			body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", migration.up))
 			require.NoError(t, err)
 			require.Contains(t, strings.ToLower(string(body)), migration.guard)
 		})
 	}
 
 	for _, file := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database", file))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database", file))
 		require.NoError(t, err)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "zlm_node_id", file)

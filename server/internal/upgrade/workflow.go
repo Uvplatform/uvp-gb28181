@@ -26,10 +26,6 @@ type currentTargetReader interface {
 	CurrentTarget() (string, error)
 }
 
-type packagePreparer interface {
-	PreparePackage(context.Context, TaskRecord) error
-}
-
 // WorkflowExecutor persists every boundary before moving to the next one.
 // It is safe to restart the helper and inspect the last durable phase.
 type WorkflowExecutor struct {
@@ -46,6 +42,24 @@ type WorkflowExecutor struct {
 	mu        sync.Mutex
 }
 
+// CheckPrerequisites runs before the green package prompts for confirmation
+// and again just before stop. Only the latter is authoritative: disk space,
+// backup tools and the registered database may change while the user waits.
+// Compose's package import is only invoked inside its existing apply path.
+func (w *WorkflowExecutor) CheckPrerequisites(ctx context.Context, record TaskRecord) error {
+	if w.Prepare != nil {
+		if err := w.Prepare(w.Store.backupContext(ctx), record); err != nil {
+			return fmt.Errorf("升级包和磁盘空间预检失败: %w", err)
+		}
+	}
+	if preparer, ok := w.Adapter.(PackagePreparer); ok {
+		if err := preparer.PreparePackage(ctx, record); err != nil {
+			return fmt.Errorf("升级环境预检失败: %w", err)
+		}
+	}
+	return nil
+}
+
 func (w *WorkflowExecutor) Apply(ctx context.Context, record TaskRecord) error {
 	if w == nil || w.Store == nil || w.Adapter == nil {
 		return errors.New("upgrade workflow is not configured")
@@ -56,7 +70,7 @@ func (w *WorkflowExecutor) Apply(ctx context.Context, record TaskRecord) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	if record.TaskID == "" {
 		return errors.New("task ID is required")
 	}
@@ -150,16 +164,9 @@ func (w *WorkflowExecutor) Apply(ctx context.Context, record TaskRecord) error {
 		if err := ctx.Err(); err != nil {
 			return w.fail(ctx, record, disrupted, err)
 		}
-		if index == 0 && w.Prepare != nil {
-			if err := w.Prepare(ctx, record); err != nil {
-				return w.fail(ctx, record, disrupted, fmt.Errorf("package and capacity preflight: %w", err))
-			}
-		}
 		if index == 0 {
-			if preparer, ok := w.Adapter.(packagePreparer); ok {
-				if err := preparer.PreparePackage(ctx, record); err != nil {
-					return w.fail(ctx, record, disrupted, fmt.Errorf("prepare target runtime before stop: %w", err))
-				}
+			if err := w.CheckPrerequisites(ctx, record); err != nil {
+				return w.fail(ctx, record, disrupted, err)
 			}
 		}
 		if index == 0 && (w.Verify != nil || w.Preflight != nil || record.Preflight != nil) {
@@ -179,8 +186,12 @@ func (w *WorkflowExecutor) Apply(ctx context.Context, record TaskRecord) error {
 				return w.fail(ctx, record, disrupted, fmt.Errorf("persist candidate gate: %w", err))
 			}
 		}
-		if err := step.run(ctx, record); err != nil {
-			return w.fail(ctx, record, disrupted, fmt.Errorf("%s: %w", step.next, err))
+		stepCtx := ctx
+		if record.Phase == PhaseBackingUp {
+			stepCtx = w.Store.backupContext(ctx)
+		}
+		if err := step.run(stepCtx, record); err != nil {
+			return w.fail(ctx, record, disrupted, fmt.Errorf("%s: %w", record.Phase, err))
 		}
 		if step.next == PhaseCommitting && w.Ready != nil {
 			if err := w.Ready(ctx, record); err != nil {
@@ -280,7 +291,7 @@ func (w *WorkflowExecutor) cleanupRecovered(ctx context.Context, record TaskReco
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	current, err := w.Store.Get(record.TaskID)
 	if err != nil {
 		return err
@@ -429,10 +440,17 @@ func (w *WorkflowExecutor) emitOutcome(ctx context.Context, record TaskRecord) e
 	if w.Now != nil {
 		now = w.Now()
 	}
-	if err := w.Events.Append(ctx, UpgradeEvent{Event: string(record.Phase), TaskID: record.TaskID, BuildID: record.BuildID, Reason: record.Error, At: now.UTC()}); err != nil {
+	if err := w.Events.Append(ctx, UpgradeEvent{Event: string(record.ReportedPhase()), TaskID: record.TaskID, BuildID: record.BuildID, Reason: record.Error, At: now.UTC()}); err != nil {
 		return err
 	}
-	return w.Store.UpdateMetadata(record.TaskID, func(task *TaskRecord) error { task.OutcomeReported = record.Phase; return nil })
+	return w.Store.acknowledgeOutcome(record)
+}
+
+func (w *WorkflowExecutor) CheckRollbackTarget(record TaskRecord) error {
+	if guard, ok := w.Adapter.(rollbackTargetChecker); ok {
+		return guard.CheckRollbackTarget(record)
+	}
+	return nil
 }
 
 func (w *WorkflowExecutor) Rollback(ctx context.Context, record TaskRecord) error {
@@ -445,20 +463,18 @@ func (w *WorkflowExecutor) Rollback(ctx context.Context, record TaskRecord) erro
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	persisted, err := w.Store.Get(record.TaskID)
-	if err != nil {
+	defer func() { _ = lock.Close() }()
+	// Recheck admission under the same lock as the actual service switch.
+	persisted, err := rollbackCandidate(w.Store, w.Gate, record.TaskID)
+	if errors.Is(err, errRollbackAdmission) {
 		return err
 	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errRollbackAdmission, err)
+	}
 	record = persisted
-	if record.Committed {
-		return errors.New("committed task requires a new compatibility review before rollback")
-	}
-	if record.Phase != PhaseFailed && record.Phase != PhaseRecoveryRequired {
-		return fmt.Errorf("task %q is not eligible for rollback", record.TaskID)
-	}
-	if !rollbackExecutionBoundary(record) {
-		return errors.New("task has no persisted service-switch boundary; preparation failures cannot be rolled back")
+	if err := w.CheckRollbackTarget(record); err != nil {
+		return fmt.Errorf("%w: %w", errRollbackAdmission, err)
 	}
 	if err := w.prepareRollbackGate(record); err != nil {
 		return w.requireRecovery(ctx, record, err)
@@ -479,7 +495,7 @@ func (w *WorkflowExecutor) prepareRollbackGate(record TaskRecord) error {
 	if record.Preflight != nil {
 		buildID = record.Preflight.CurrentBuildID
 	}
-	return w.saveGate(GateState{Mode: GateCandidate, TaskID: record.TaskID, BuildID: buildID, Reason: "validating previous release"})
+	return w.saveGate(GateState{Mode: GateCandidate, TaskID: record.TaskID, BuildID: buildID, Reason: rollbackGateReason})
 }
 
 func (w *WorkflowExecutor) saveGate(state GateState) error {

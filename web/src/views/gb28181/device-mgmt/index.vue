@@ -57,6 +57,7 @@ import {
   listDeviceStatusEvents,
   listMapClusters,
   listMapMarkers,
+  getMapLocationStats,
   listMapTrajectory,
   getMapCenter,
   saveMapCenter,
@@ -82,8 +83,9 @@ import {
   type DirectoryNode,
   type MapCluster,
   type MapMarker,
-  type MapTreeChannel,
-  type MapTreeDevice,
+  type MapDirectoryChannel,
+  type MapLocationStats,
+  type MapQuery,
   type OnlineStatus,
   type ProtocolOverride,
   type TimelineSlot
@@ -106,7 +108,6 @@ import { buildFactChannelOptions } from "./deviceFactChannel";
 import { createMaintenanceActivity, isRebootPending, isUpgradeUnresolved } from "./maintenanceActivity";
 import DirectoryPanel from "./components/DirectoryPanel.vue";
 import HeartbeatTable from "./components/HeartbeatTable.vue";
-import MapChannelTree from "./components/MapChannelTree.vue";
 import TrafficTrend from "./components/TrafficTrend.vue";
 import ViewerTable from "./components/ViewerTable.vue";
 import { cloudRecordingStateMeta, mergeCloudRecordingState } from "./cloudRecordingState";
@@ -220,14 +221,8 @@ onUnmounted(() => {
 const router = useRouter();
 const route = useRoute();
 const returnSnapshot = consumeDeviceMgmtReturnSnapshot(typeof route.query.returnKey === "string" ? route.query.returnKey : null);
-const assetKind = ref<AssetKind>(returnSnapshot?.assetKind || (viewMode.value === "map" ? "channel" : "device"));
-// 地图只按通道打点，进地图时视角会被强制切成通道。⛔ 切回卡片/表格必须还原，
-// 否则用户从设备列表顺手看一眼地图再回来，视角就莫名其妙停在通道上了。
-// 初始就是地图时（localStorage 记住的）用户并没有选过视角 ⇒ 回来按默认的设备视角。
-let assetKindBeforeMap: AssetKind = returnSnapshot?.assetKind || "device";
-// 只处理「地图 → 卡片/表格」这一次过渡：卡片和表格之间来回切不该动视角，
-// 更要紧的是返回设备列表会先设 assetKind 再设 viewMode，无条件还原会把它覆盖掉。
-let leavingMap = false;
+// 展示方式不改变资产类型，否则带着搜索条件切地图时目录会重新加载，筛选含义也会改变。
+const assetKind = ref<AssetKind>(returnSnapshot?.assetKind || "device");
 const navigationMode = ref<"device" | "directory">("directory");
 const selectedDevice = ref<DeviceVO | null>(null);
 const selectedDeviceSummary = ref<DirectoryDevice | null>(null);
@@ -245,7 +240,7 @@ const statusFilter = ref<OnlineStatus | undefined>();
 /**
  * 设备类型筛选。只有「设备」资产才有类型概念。
  *
- * 通道视图 / 地图视角下控件隐藏、`loadChannelsData` 也不传它 ⇒ 不影响任何查询；
+ * 通道视图下控件隐藏、`loadChannelsData` 也不传它 ⇒ 不影响任何查询；
  * 切回设备视图时保留上次选的值（比"切一圈回来筛选被偷偷清掉"更符合直觉）。
  * 隐藏期间如果它还在生效，筛选条里仍有一枚可点的 chip，不会出现"莫名少一截"。
  */
@@ -263,7 +258,7 @@ const selectedDirectory = computed(() =>
   navigationMode.value === "directory" ? selectedDirectories.value[directoryState.value.view] : null
 );
 const directoryPanelRef = ref<InstanceType<typeof DirectoryPanel> | null>(null);
-const mapChannelTreeRef = ref<InstanceType<typeof MapChannelTree> | null>(null);
+const locatedOnly = ref(false);
 
 /**
  * 左侧目录栏是否收起（与「账号管理」左侧部门树同一个交互：分界线上的圆形箭头按钮）。
@@ -275,17 +270,15 @@ const catalogCollapsed = ref(false);
 const toggleCatalogCollapsed = () => {
   catalogCollapsed.value = !catalogCollapsed.value;
 };
-/** 从左侧通道树点过来、正在地图上高亮的那一路通道。 */
-const mapSelectedChannelId = ref<number | null>(null);
-/**
- * 地图视角的查询范围。
- *
- * ⛔ 地图**不跟列表页的目录范围走**（2026-12-11 移除了左栏「范围」下拉）：
- *    那个条件在地图视角既看不见也改不掉，带着它收窄只会让人以为"点位丢了"。
- *    想看某个部门就去列表页。
- * 下钻到某台设备时仍按它过滤 —— 那个条件在页面上是明确可见的。
- */
-const mapScope = computed(() => (navigationMode.value === "device" ? { deviceId: deviceIdFilter.value || undefined } : {}));
+const mapQuery = computed<MapQuery>(() => ({
+  ...channelScope.value,
+  assetKind: assetKind.value,
+  q: keyword.value.trim() || undefined,
+  status: statusFilter.value,
+  deviceType: assetKind.value === "device" ? deviceTypeFilter.value : undefined
+}));
+const mapLocationStats = ref<MapLocationStats | null>(null);
+let mapStatsVersion = 0;
 const drawerVisible = ref(false);
 const subscriptionDialogVisible = ref(false);
 const subscriptionDevice = ref<DeviceVO | null>(null);
@@ -410,7 +403,6 @@ const mapBaseStyle = ref<"light" | "dark">(darkMode.value ? "dark" : "light");
 // 底图**不再提供手动切换**（2026-10-22 决定暂时去掉）：两套 JSON 都是 OpenFreeMap 的矢量瓦片
 // （道路/建筑/注记），只差配色、没有卫星影像，留着下拉容易被当成"能切卫星"。
 // 现在底图只跟随系统主题：watch(darkMode) → reloadMapStyle()。
-const mapSearchQuery = ref("");
 // 单独画通道标记点的最小 zoom；低于它改用聚合气泡（两者互斥，见 renderMapOverlays）。
 const mapMarkerMinZoom = 14;
 // 单点（或所有点重合）时 fitBounds 会把缩放一路顶到 mapMaxZoom(22)，直接落到街景级。
@@ -823,8 +815,10 @@ const tablePagination = computed(() => ({
   pageSizeOptions: [10, 20, 50, 100]
 }));
 
-watch(viewMode, async mode => {
-  deviceListReturnSnapshot.value = null;
+watch(viewMode, async (mode, previous) => {
+  // 进出地图保留下钻前的目录和筛选，返回时沿用当前展示方式。
+  if (mode !== "map" && previous !== "map") deviceListReturnSnapshot.value = null;
+  else if (deviceListReturnSnapshot.value) deviceListReturnSnapshot.value.viewMode = mode;
   ++channelRequestVersion;
   ++deviceRequestVersion;
   // 在飞请求已作废，计数必须一起归零，否则下一轮遮罩要么提前消失要么一直转。
@@ -835,10 +829,7 @@ watch(viewMode, async mode => {
   selectedRowKeys.value = [];
   page.value = 1;
   if (mode === "map") {
-    // 地图里视角开关是隐藏的，期间不会变 ⇒ 记下进来时用户真正选的那个。
-    assetKindBeforeMap = assetKind.value;
-    leavingMap = true;
-    assetKind.value = "channel";
+    mapAutoFitPending = true;
     await nextTick(ensureMap);
   } else {
     // ⛔ 切走时要连轨迹面板一起关：地图实例被销毁后轨迹图层已经没了，
@@ -846,15 +837,9 @@ watch(viewMode, async mode => {
     closeTrajectory();
     closeMarkerCard();
     destroyMap();
-    if (leavingMap) {
-      leavingMap = false;
-      // 在地图里点了具体设备（左栏设备节点）时上下文就是"这台设备的通道"，
-      // 回卡片要接着看它的通道，别把上下文掰成全网设备列表。
-      assetKind.value = deviceIdFilter.value ? "channel" : assetKindBeforeMap;
-    }
+    locatedOnly.value = false;
   }
-  void refreshMainData();
-  void refreshStats();
+  void refreshInitialView();
 });
 watch(viewMode, mode => {
   try {
@@ -867,18 +852,8 @@ watch(darkMode, value => {
   mapBaseStyle.value = value ? "dark" : "light";
   reloadMapStyle();
 });
-watch(statusFilter, () => {
-  if (restoringDeviceListSnapshot) return;
-  page.value = 1;
-  refreshMainData();
-  refreshStats();
-});
-watch(deviceTypeFilter, () => {
-  if (restoringDeviceListSnapshot) return;
-  page.value = 1;
-  // 类型筛选同时影响列表与环形图统计，两个一起刷，避免"列表变了、在线率还是旧的"。
-  refreshMainData();
-  refreshStats();
+watch([statusFilter, deviceTypeFilter], () => {
+  if (!restoringDeviceListSnapshot) onSearch();
 });
 watch(keyword, () => {
   if (suppressKeywordSearch) {
@@ -1104,6 +1079,7 @@ async function returnToDeviceList() {
   ++channelRequestVersion;
   ++deviceRequestVersion;
   assetKind.value = snapshot.assetKind;
+  if (viewMode.value === "map") resetMapScope();
   navigationMode.value = snapshot.navigationMode;
   selectedDevice.value = snapshot.selectedDevice;
   selectedDeviceSummary.value = snapshot.selectedDeviceSummary;
@@ -1175,7 +1151,8 @@ async function onDirectoryDeviceSelect(device: DirectoryDevice) {
   if (!canViewDevices.value) return;
   // 和设备卡片双击「进入通道」走同一份准备逻辑（留返回快照 + 清列表残留筛选），
   // 顶层筛选条才会是「所属设备: xxx ←」而不是一个 X「清除所属设备筛选」。
-  prepareDeviceChannelDrilldown();
+  // 地图按通道搜索时，点所属设备仍应保留匹配的通道范围。
+  if (viewMode.value !== "map" || assetKind.value === "device") prepareDeviceChannelDrilldown();
   const requestVersion = ++directoryDeviceRequestVersion;
   navigationMode.value = "device";
   selectedDevice.value = null;
@@ -1206,10 +1183,7 @@ function changeChannelScope() {
   onlineChannelTotal.value = 0;
   offlineChannelTotal.value = 0;
   channels.value = [];
-  markers.value = [];
-  clusters.value = [];
-  renderMapOverlays();
-  mapAutoFitPending = true;
+  if (viewMode.value === "map") resetMapScope();
   void refreshMainData();
   void refreshStats();
 }
@@ -1245,7 +1219,7 @@ async function loadPtzTypeDict() {
 }
 
 /**
- * 定位预览针：从左侧通道树点过来时，**起飞前**先把目标点位钉在地图上。
+ * 定位预览针：从左侧目录点过来时，**起飞前**先把目标点位钉在地图上。
  *
  * ⛔⛔ 为什么必须有它：地图点位是「按当前视野查 + moveend 才重画」的（见 loadMapData）。
  *    flyTo 动画期间一次 moveend 都不会来，而目标点所在的视野**还没被查过** ⇒
@@ -1254,7 +1228,7 @@ async function loadPtzTypeDict() {
  *    预览针在起飞前钉好，跟着地图一起飞，动画全程都看得见。
  * ⛔ 不能塞进 `mapMarkers`：那个 Map 的键就是通道 id，真实点位回来时会用同一个键再
  *    `set` 一遍，旧元素不会被 remove ⇒ DOM 里留一个永远摘不掉的幽灵图标。
- * ⛔ 退役时机是「**起飞之后**那次数据已经回来、且查到了这个通道」，不是 moveend ——
+ * ⛔ 退役时机是「**起飞之后**那次视野数据已经回来」，不是 moveend ——
  *    moveend 到接口返回之间还有几百毫秒，那时收针等于原样复现这个 bug。
  */
 type LocatePin = { marker: MarkerPoint; longitude: number; latitude: number };
@@ -1283,10 +1257,8 @@ function clearLocatePins() {
 function drawLocatePins() {
   removeLocatePinMarkers();
   if (!mapInstance || !locatePins.length) return;
-  // 起飞前那一轮渲染（数据还是旧的）不能收针，否则目标本来就在视野里时等于没钉
-  if (mapDataSeq > locatePinDataSeq) {
-    locatePins = locatePins.filter(pin => !markers.value.some(item => item.id === pin.marker.id));
-  }
+  // 视野数据更新后由真实点位接管，已移除坐标或已移出视野的针也要一并清掉。
+  if (mapDataSeq > locatePinDataSeq) locatePins = [];
   locatePinMarkers = locatePins.map(pin => {
     const element = createMarkerElement(pin.marker, undefined, { longitude: pin.longitude, latitude: pin.latitude });
     element.classList.add("is-locate-pin");
@@ -1302,55 +1274,63 @@ function setLocatePins(pins: LocatePin[]) {
   drawLocatePins();
 }
 
-/**
- * 左栏点通道 → 飞到那个点，并弹出点位卡片（播放 / 轨迹 / 改位置都在卡片上）。
- *
- * ⛔ 坐标必须由通道自带：markers 是**按视野**查的，视野外的通道在 markers 里根本不存在，
- *    只靠 openMarkerCard 回查详情会直接 return ⇒ "点了没反应"。
- * ⛔ 缩放只往上抬到单点档，不要无条件跳到 16 —— 用户已经在 18 级看清门牌时，点一下反而被拉远。
- */
-function locateMapChannel(channel: MapTreeChannel) {
-  if (!mapInstance) return;
-  const point = {
-    id: channel.id,
-    channelId: channel.channelId,
-    deviceId: channel.deviceId,
-    name: channel.name,
-    status: channel.status
-  };
-  // 先钉图标再起飞：否则整段飞行动画里地图上没有这个点位（见 LocatePin）
-  setLocatePins([{ marker: point, longitude: channel.longitude, latitude: channel.latitude }]);
-  mapInstance.flyTo({
-    center: [channel.longitude, channel.latitude],
-    zoom: Math.max(mapInstance.getZoom(), mapSinglePointFitZoom),
-    essential: true
-  });
-  openMarkerCard(point, { longitude: channel.longitude, latitude: channel.latitude });
+let focusedMapChannelId: number | undefined;
+let pendingMapChannel: MapDirectoryChannel | undefined;
+function highlightMapChannel(id?: number) {
+  if (focusedMapChannelId != null) mapMarkers.get(focusedMapChannelId)?.getElement().classList.remove("is-channel-match");
+  focusedMapChannelId = id;
+  if (id != null) mapMarkers.get(id)?.getElement().classList.add("is-channel-match");
 }
 
-/** 左栏点设备：只有一个点位就直接飞过去，多个就框住它们（执法仪通常只有一路）。 */
-function focusMapDevice(device: MapTreeDevice) {
-  if (!mapInstance || !device.channels.length) return;
-  if (device.channels.length === 1) {
-    locateMapChannel(device.channels[0]);
+function onDirectoryChannelSelect(channel: MapDirectoryChannel, parent: DirectoryNode, withinScope: boolean) {
+  if (!canViewDevices.value || viewMode.value !== "map") return;
+  // 走到其他分支时，先让地图范围与目标一致。同一分支内定位保留其他点位和统计。
+  if (!withinScope) {
+    if (parent.device) void onDirectoryDeviceSelect(parent.device);
+    else {
+      directoryState.value = selectDirectory(directoryState.value, parent.key);
+      onDirectorySelect(parent);
+    }
+  }
+  ++markerFocusSeq;
+  mapAutoFitPending = false;
+  closeMarkerCard();
+  void closeVideoCard();
+  clearLocatePins();
+  highlightMapChannel(channel.id);
+  pendingMapChannel = undefined;
+  if (!channel.longitude || !channel.latitude) {
+    if (canEditChannel.value) openLocationPickerForChannel(channel);
+    else Message.info("该通道暂无定位信息");
     return;
   }
-  // 多路设备同样要先钉针：fitBounds 也是一段动画，期间视野数据还没回来
-  setLocatePins(
-    device.channels.map(channel => ({
-      marker: {
-        id: channel.id,
-        channelId: channel.channelId,
-        deviceId: channel.deviceId,
-        name: channel.name,
-        status: channel.status
-      },
-      longitude: channel.longitude,
-      latitude: channel.latitude
-    }))
-  );
-  const bounds = new LngLatBounds();
-  device.channels.forEach(channel => bounds.extend([channel.longitude, channel.latitude]));
+  if (!mapReady.value) {
+    pendingMapChannel = channel;
+    return;
+  }
+  focusMapSelection([channel]);
+}
+
+// 用户选中设备或通道后的首轮点位查询不带视野框。复用返回的坐标，避免再下载整棵通道树。
+function focusMapSelection(points: (MarkerPoint & MapLngLat)[]) {
+  if (!mapInstance || !points.length) return;
+  // 点选通道时保留已显示的相邻点位。目标被聚合或尚在视野外时，用临时图标衔接飞行动画。
+  const explicit = points.length === 1 && focusedMapChannelId === points[0].id;
+  if (!explicit) removeMapMarkers();
+  if (!explicit || !mapMarkers.has(points[0].id)) {
+    setLocatePins(points.map(marker => ({ marker, longitude: marker.longitude, latitude: marker.latitude })));
+  }
+  if (points.length === 1) {
+    const point = points[0];
+    mapInstance.flyTo({
+      center: [point.longitude, point.latitude],
+      zoom: explicit ? mapMaxZoom : Math.max(mapInstance.getZoom(), mapSinglePointFitZoom),
+      essential: true
+    });
+    openMarkerCard(point, point);
+    return;
+  }
+  const bounds = mapDataBounds();
   mapInstance.fitBounds(bounds, { padding: 80, maxZoom: mapSinglePointFitZoom, essential: true });
 }
 
@@ -1373,6 +1353,7 @@ function syncAssetKindForDirectoryView(): boolean {
 }
 function onDirectorySelect(node: DirectoryNode) {
   if (!canViewDevices.value) return;
+  deviceListReturnSnapshot.value = null;
   navigationMode.value = "directory";
   ++directoryDeviceRequestVersion;
   selectedDevice.value = null;
@@ -1384,6 +1365,7 @@ function onDirectorySelect(node: DirectoryNode) {
 }
 async function onDirectoryViewChange() {
   if (!canViewDevices.value) return;
+  deviceListReturnSnapshot.value = null;
   ++directoryDeviceRequestVersion;
   navigationMode.value = "directory";
   syncAssetKindForDirectoryView();
@@ -1415,7 +1397,6 @@ function onDirectoryTreeLoaded(view: "administrative" | "department" | "business
 }
 function setViewMode(mode: ViewMode) {
   viewMode.value = mode;
-  if (mode === "map") mapAutoFitPending = true;
 }
 function cancelKeywordSearch() {
   if (keywordSearchTimer !== null) {
@@ -1430,6 +1411,7 @@ function setKeywordWithoutSearch(value: string) {
 }
 function onSearch() {
   cancelKeywordSearch();
+  if (viewMode.value === "map") resetMapScope();
   page.value = 1;
   void refreshMainData();
   void refreshStats();
@@ -1481,6 +1463,7 @@ function setAssetKind(kind: AssetKind) {
   page.value = 1;
   selectedRowKeys.value = [];
   assetKind.value = kind;
+  if (viewMode.value === "map") resetMapScope();
   void refreshMainData();
   void refreshStats();
 }
@@ -1494,9 +1477,15 @@ function onPageSizeChange(next: number) {
   refreshMainData();
 }
 
+// 初次建图由 load 事件决定使用默认中心还是按目录定位，避免两次并发查询抢占视野。
+async function refreshInitialView() {
+  if (!canViewDevices.value) return;
+  await Promise.all([viewMode.value === "map" ? refreshMapStats() : refreshMainData(), refreshStats()]);
+}
+
 async function refreshMainData(background = false) {
   if (!canViewDevices.value) return;
-  if (viewMode.value === "map") return loadMapData();
+  if (viewMode.value === "map") return refreshMap();
   return assetKind.value === "device" ? loadDevicesData(background) : loadChannelsData(background);
 }
 
@@ -1552,6 +1541,10 @@ function reloadMapStyle() {
     mapReady.value = true;
     mapFirstRender.value = true;
     mapInstance?.resize();
+    if (pendingMapChannel) {
+      focusMapSelection([pendingMapChannel]);
+      pendingMapChannel = undefined;
+    }
   };
   mapInstance.once("style.load", () => {
     revealMap();
@@ -1562,11 +1555,22 @@ function reloadMapStyle() {
   mapStyleSwitchTimer = window.setTimeout(revealMap, 4000);
 }
 
-function searchMapCameras() {
-  keyword.value = mapSearchQuery.value.trim();
-  page.value = 1;
+function resetMapScope() {
+  ++markerFocusSeq;
+  pendingMapChannel = undefined;
+  highlightMapChannel();
+  directoryPanelRef.value?.clearMapSelection?.();
   mapAutoFitPending = true;
-  loadMapData();
+  ++mapDataSeq;
+  ++mapStatsVersion;
+  mapLocationStats.value = null;
+  closeMarkerCard();
+  void closeVideoCard();
+  closeTrajectory();
+  clearLocatePins();
+  removeMapMarkers();
+  markers.value = [];
+  clusters.value = [];
 }
 
 function removeMapMarkers() {
@@ -1579,6 +1583,9 @@ function removeMapMarkers() {
 }
 
 function destroyMap() {
+  ++markerFocusSeq;
+  focusedMapChannelId = undefined;
+  pendingMapChannel = undefined;
   // 销毁时清除底图加载兜底定时器,防止旧实例的回调污染新地图状态
   if (mapFirstRenderTimer !== null) {
     clearTimeout(mapFirstRenderTimer);
@@ -1590,6 +1597,9 @@ function destroyMap() {
   }
   // 使在途的地图数据请求响应失效,避免旧响应覆盖当前视图
   mapDataSeq += 1;
+  ++mapStatsVersion;
+  mapLocationStats.value = null;
+  mapLoading.value = false;
   if (mapInstance && mapMoveHandler) mapInstance.off("moveend", mapMoveHandler);
   if (mapInstance && mapMouseMoveHandler) mapInstance.off("mousemove", mapMouseMoveHandler);
   if (mapInstance && mapClickHandler) mapInstance.off("click", mapClickHandler);
@@ -1665,6 +1675,8 @@ function createMarkerElement(marker: MarkerPoint, offset?: [number, number], pos
   const element = document.createElement("button");
   element.type = "button";
   element.className = `map-channel-marker${marker.status === 1 ? " online" : ""}`;
+  if (deviceIdFilter.value && marker.deviceId === deviceIdFilter.value) element.classList.add("is-device-match");
+  if (focusedMapChannelId === marker.id) element.classList.add("is-channel-match");
   element.title = `${displayName(marker)} · ${marker.channelId}`;
   element.setAttribute("aria-label", element.title);
   const icon = document.createElement("span");
@@ -1704,6 +1716,10 @@ function focusMarkerThenCard(marker: MarkerPoint, position?: MapLngLat, offset?:
     openMarkerCard(marker, position, offset);
     return;
   }
+  const seq = ++markerFocusSeq;
+  highlightMapChannel(marker.id);
+  catalogCollapsed.value = false;
+  void directoryPanelRef.value?.revealChannel?.(marker);
   const target: MapLngLat = { longitude, latitude };
   // 已经在最大层级：不必再飞一趟，直接弹卡片
   if (mapInstance.getZoom() >= mapMaxZoom - 0.01) {
@@ -1711,7 +1727,6 @@ function focusMarkerThenCard(marker: MarkerPoint, position?: MapLngLat, offset?:
     return;
   }
   // 飞行途中用户又点了别的点：只让最新那一次说话，避免两张卡片抢同一个 popup
-  const seq = ++markerFocusSeq;
   mapInstance.once("moveend", () => {
     if (seq !== markerFocusSeq) return;
     openMarkerCard(marker, target, offset);
@@ -1727,7 +1742,6 @@ function markerCardDetail(marker: MarkerPoint): MapMarker | null {
 function closeMarkerCard() {
   mapPopup?.remove();
   mapPopup = null;
-  mapSelectedChannelId.value = null;
 }
 
 /**
@@ -1736,7 +1750,7 @@ function closeMarkerCard() {
  * 用 MapLibre Popup 而不是自绘浮层：气泡会跟着地图自动平移，不需要在 moveend 里
  * 手算屏幕坐标；关掉地图（destroyMap）时也会随地图一起销毁。
  *
- * `position` 用于"从左侧通道树点过来"的通道：它的坐标可能不在当前视野的 markers 列表里
+ * `position` 用于"从左侧目录点过来"的通道：它的坐标可能不在当前视野的 markers 列表里
  * （markers 按视野查询），回查不到就会直接 return ⇒ 表现为"点了没反应"。
  */
 function openMarkerCard(marker: MarkerPoint, position?: { longitude: number; latitude: number }, offset?: [number, number]) {
@@ -1750,9 +1764,6 @@ function openMarkerCard(marker: MarkerPoint, position?: { longitude: number; lat
   // 视频小窗与卡片是互斥的两块浮层：点另一个点位时它必须让位（并停掉那一路流），
   // 否则两张 popup 会叠在同一片地图上，还白烧一路实时流。
   void closeVideoCard();
-  // 高亮状态放在这里而不是 locateMapChannel：地图上直接点标记点同样要能在左栏亮起来。
-  mapSelectedChannelId.value = marker.id;
-
   const card = document.createElement("div");
   card.className = "map-channel-card";
 
@@ -2320,17 +2331,21 @@ function onTrajectorySpeedChange(speed: number) {
  * ⛔ 也不做"只应用一次"的锁：切走菜单再进地图应当回到中心点，
  *    否则用户在别的页面绕一圈回来，视野停在上次随便拖到的地方。
  */
-async function applyDefaultMapCenter(): Promise<boolean> {
-  if (!mapInstance) return false;
+async function applyDefaultMapCenter(initial = false): Promise<boolean> {
+  const instance = mapInstance;
+  if (!instance) return false;
+  const version = mapDataSeq;
+  const focusVersion = markerFocusSeq;
   try {
     const res = await getMapCenter();
     const center: MapCenter | null = res.code === 0 ? normalizeMapCenter(res.data?.center) : null;
-    if (!center) return false;
+    if (!center || instance !== mapInstance || focusVersion !== markerFocusSeq || (initial && version !== mapDataSeq))
+      return false;
     // ⛔ 先清掉"待适应数据视野"，再移动相机：jumpTo 会触发 moveend，
     //    而 moveend 里的 loadMapData 若看见 mapAutoFitPending=true 就会 fitBounds，
     //    把中心点当场顶掉（表现是"设了中心点，进来还是全图"）。
     mapAutoFitPending = false;
-    mapInstance.jumpTo({ center: [center.longitude, center.latitude], zoom: center.zoom });
+    instance.jumpTo({ center: [center.longitude, center.latitude], zoom: center.zoom });
     mapZoom.value = Math.round(center.zoom);
     return true;
   } catch (error) {
@@ -2504,7 +2519,7 @@ function openLocationPickerForMarker(
  *
  * 踩点弹窗里带经纬度输入框，既能在图上点、也能手填，确认后即时落库。
  */
-function openLocationPickerForChannel(channel: ChannelVO) {
+function openLocationPickerForChannel(channel: MapDirectoryChannel) {
   if (!canEditChannel.value) {
     Message.warning("没有通道编辑权限");
     return;
@@ -2534,21 +2549,40 @@ async function handleLocationConfirm(payload: { longitude: number; latitude: num
     Message.success(cleared ? "已清除该通道坐标" : "位置已保存");
     // 地图数据重新拉一遍，而不是本地改一个点：清除坐标后该点必须从地图上消失，
     // 本地 patch 很容易漏掉"从有到无"这一支。
-    await loadMapData();
-    // 列表/卡片上的「位置」列同样要跟着变（来源标签会变成「人工」、清除后要回到「无坐标」）
-    // —— 只 patch 坐标字段会漏掉来源与更新时间，所以整页重拉；background=true 不闪 loading。
-    void loadChannelsData(true);
-    // 左栏通道树的增删与"未设置位置"计数同样会变：补完位置这台设备就进树/出提示了。
-    void mapChannelTreeRef.value?.refresh();
+    if (viewMode.value === "map") {
+      clearLocatePins();
+      if (!cleared && focusedMapChannelId === target.id) {
+        mapInstance?.flyTo({ center: [payload.longitude, payload.latitude], zoom: mapSinglePointFitZoom, essential: true });
+      }
+      await Promise.all([refreshMap(), directoryPanelRef.value?.refresh()]);
+    } else {
+      void loadChannelsData(true);
+    }
   } catch (error: any) {
     Message.error(error?.message || "保存位置失败");
   }
 }
 
-function fitMapToData() {
-  if (!mapInstance || !markers.value.length) return;
+function mapDataBounds() {
   const bounds = new LngLatBounds();
   markers.value.forEach(marker => bounds.extend([marker.longitude, marker.latitude]));
+  // 聚合覆盖的点位可能多于明细接口的 800 条上限。
+  clusters.value.forEach(cluster => {
+    bounds.extend([cluster.minLng, cluster.minLat]);
+    bounds.extend([cluster.maxLng, cluster.maxLat]);
+  });
+  return bounds;
+}
+
+function fitMapScope() {
+  // 用户可能已经把点位拖出视野，适应视野要按当前目录重新取点。
+  mapAutoFitPending = true;
+  void loadMapData();
+}
+
+function fitMapToData() {
+  if (!mapInstance || !markers.value.length) return;
+  const bounds = mapDataBounds();
   // 单点视野是退化矩形，fitBounds 会顶到 maxZoom；钳到 mapSinglePointFitZoom 更适合看单个点位
   mapInstance.fitBounds(bounds, {
     padding: 60,
@@ -2594,12 +2628,25 @@ function attachMapLifecycle() {
   mapInstance.once("load", () => {
     mapReady.value = true;
     requestAnimationFrame(() => mapInstance?.resize());
-    // 先定位到平台默认中心，再决定要不要"适应数据视野"。
-    // ⛔ 顺序不能反：loadMapData 里首次会 fitBounds 到数据包围盒，
-    //    那一步会把刚设好的中心点直接覆盖掉。
-    void applyDefaultMapCenter().then(applied => {
-      if (!applied) loadMapData();
-    });
+    // 有明确范围时优先定位该范围，只有全览才应用平台默认中心。
+    const version = mapDataSeq;
+    const scoped = Boolean(
+      deviceIdFilter.value ||
+        mapQuery.value.directoryView ||
+        mapQuery.value.q ||
+        mapQuery.value.status ||
+        mapQuery.value.deviceType
+    );
+    if (pendingMapChannel) {
+      focusMapSelection([pendingMapChannel]);
+      pendingMapChannel = undefined;
+    } else if (scoped) {
+      void loadMapData();
+    } else {
+      void applyDefaultMapCenter(true).then(applied => {
+        if (!applied && version === mapDataSeq) void loadMapData();
+      });
+    }
     // 底图瓦片长期未就绪时兜底，避免一直停在 loading。
     mapFirstRenderTimer = window.setTimeout(() => {
       mapFirstRenderTimer = null;
@@ -2703,9 +2750,26 @@ async function loadDevicesData(background = false) {
   }
 }
 
+// 统计只随范围、筛选和刷新更新。拖动地图只查询当前视野的点位和聚合。
+async function refreshMapStats() {
+  const version = ++mapStatsVersion;
+  try {
+    const res = await getMapLocationStats(mapQuery.value);
+    if (version !== mapStatsVersion) return;
+    mapLocationStats.value = res.code === 0 && res.data?.total != null ? res.data : null;
+  } catch {
+    if (version === mapStatsVersion) mapLocationStats.value = null;
+  }
+}
+
+async function refreshMap() {
+  if (!canViewDevices.value || viewMode.value !== "map") return;
+  await Promise.all([loadMapData(), refreshMapStats()]);
+}
+
 async function loadMapData() {
   if (!canViewDevices.value) return;
-  if (viewMode.value !== "map") return;
+  if (viewMode.value !== "map" || !mapReady.value) return;
   // 记录本次请求代次:响应返回时若已有更新的请求或地图已销毁,丢弃旧结果,
   // 避免慢响应把过期的点位/数量覆盖到当前视图
   const seq = ++mapDataSeq;
@@ -2721,9 +2785,7 @@ async function loadMapData() {
   try {
     const query = {
       ...(autoFitPending ? {} : mapBoundsParams()),
-      q: keyword.value.trim() || undefined,
-      ...mapScope.value,
-      status: statusFilter.value
+      ...mapQuery.value
     };
     const [markerRes, clusterRes] = await Promise.all([
       listMapMarkers({ ...query, limit: 800 }),
@@ -2732,13 +2794,23 @@ async function loadMapData() {
     if (seq !== mapDataSeq) return;
     if (markerRes.code === 0) markers.value = markerRes.data?.list || [];
     if (clusterRes.code === 0) clusters.value = clusterRes.data?.clusters || [];
-    total.value = markerRes.data?.total || 0;
-    renderMapOverlays();
-    if (autoFitPending) {
+
+    if (autoFitPending && mapAutoFitPending) {
       // 有没有数据都要落地这个标记:真没数据时若还留着,每轮都会退化成一次全量查询
       mapAutoFitPending = false;
-      if (markers.value.length) fitMapToData();
+      if (markerRes.code === 0 && (deviceIdFilter.value || selectedDirectory.value?.type === "channel")) {
+        if (markers.value.length) {
+          focusMapSelection(markers.value);
+          return;
+        }
+        if (deviceIdFilter.value) {
+          Message.info(mapQuery.value.q || mapQuery.value.status ? "当前筛选下暂无可定位通道" : "该设备暂无定位信息");
+        } else {
+          Message.info("该通道暂无定位信息");
+        }
+      } else if (markers.value.length) fitMapToData();
     }
+    renderMapOverlays();
   } catch (error: any) {
     if (seq !== mapDataSeq) return;
     reportLoadError(error, "地图数据加载失败");
@@ -2754,9 +2826,7 @@ async function refreshStats() {
   const isDevice = assetKind.value === "device";
   const scope = {
     q: keyword.value.trim() || undefined,
-    // 地图视角的统计口径必须和地图点位一致：地图不再按目录范围收窄，
-    // 环里若还按目录算就会变成"环里 12 路、地图上 300 个点"。
-    ...(viewMode.value === "map" ? mapScope.value : isDevice ? directoryQuery(directoryState.value) : channelScope.value),
+    ...(isDevice ? directoryQuery(directoryState.value) : channelScope.value),
     // 环形图要跟筛选口径一致：筛了 NVR 却还在显示全部设备的在线率，会让人以为筛选没生效。
     ...(isDevice ? { deviceType: deviceTypeFilter.value } : {})
   };
@@ -3925,7 +3995,7 @@ onMounted(async () => {
   if (viewMode.value === "map") {
     await nextTick(ensureMap);
   }
-  await Promise.all([refreshMainData(), refreshStats()]);
+  await refreshInitialView();
   if (canViewDevices.value) await loadPtzTypeDict();
   startAutoRefresh();
 });
@@ -3996,7 +4066,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="toolbar-actions">
-              <div v-if="viewMode !== 'map'" class="segmented asset-kind-switch" aria-label="资产类型">
+              <div class="segmented asset-kind-switch" aria-label="资产类型">
                 <button
                   type="button"
                   data-asset-kind="device"
@@ -4037,7 +4107,7 @@ onUnmounted(() => {
                   v-model="keyword"
                   type="text"
                   aria-label="搜索设备名称或通道名称或编码"
-                  placeholder="搜索设备 / 通道 / 编码 ..."
+                  :placeholder="assetKind === 'device' ? '设备名称或编码' : '通道名称或编码'"
                   @keydown.enter.prevent="onSearch"
                 />
                 <a-tooltip v-if="keyword" content="清空搜索" position="bottom">
@@ -4060,10 +4130,8 @@ onUnmounted(() => {
                 <a-option value="online">在线</a-option>
                 <a-option value="offline">离线</a-option>
               </a-select>
-              <!-- 类型筛选只在「设备」资产出现：通道没有类型，地图视角又只认通道点位。
-                   用短文案（IPC / NVR / 下级平台）而不是表单项的全称，否则工具栏在 1366 宽上换行。 -->
               <a-select
-                v-if="viewMode !== 'map' && assetKind === 'device'"
+                v-if="assetKind === 'device'"
                 v-model="deviceTypeFilter"
                 allow-clear
                 class="toolbar-select device-type-select"
@@ -4099,21 +4167,18 @@ onUnmounted(() => {
       <!-- 收起后加 inert：面板只剩 12px 宽，里面的目录行/输入框仍能被 Tab 聚焦，
            会形成一个"焦点跑到看不见的地方"的黑洞。 -->
       <aside class="catalog-pane" :inert="catalogCollapsed || undefined">
-        <!-- 地图视角换「可定位通道树」：地图只认有坐标的通道，摆一棵设备目录树等于
-             让人一路点到"没有点位"的枪机上。列表/卡片视角仍用原目录树。 -->
-        <MapChannelTree
-          v-if="canViewDevices && viewMode === 'map'"
-          ref="mapChannelTreeRef"
-          v-model:keyword="keyword"
-          :selected-channel-id="mapSelectedChannelId"
-          :status="statusFilter || ''"
-          @locate="locateMapChannel"
-          @focus="focusMapDevice"
-        />
         <DirectoryPanel
-          v-else-if="canViewDevices"
+          v-if="canViewDevices"
           ref="directoryPanelRef"
-          :resource-filter="{ assetKind, q: keyword.trim(), status: statusFilter }"
+          :map-mode="viewMode === 'map'"
+          :can-edit-channel="canEditChannel"
+          @channel-select="onDirectoryChannelSelect"
+          :resource-filter="{
+            assetKind,
+            q: keyword.trim(),
+            status: statusFilter,
+            locatedOnly: viewMode === 'map' && locatedOnly ? 1 : undefined
+          }"
           v-model="directoryState"
           :selected-device-id="selectedDevice?.id || selectedDeviceSummary?.id || null"
           @select="onDirectorySelect"
@@ -5268,24 +5333,18 @@ onUnmounted(() => {
         <div v-else class="view-body map-view" :class="{ 'map-dark': darkMode }" :data-basemap="mapBaseStyle">
           <div ref="mapContainer" class="map-container"></div>
           <div class="map-floating-actions">
-            <a-input
-              v-model="mapSearchQuery"
-              class="map-search-box"
-              allow-clear
-              placeholder="搜索地点 / 道路 / 建筑 / 摄像头"
-              @press-enter="searchMapCameras"
-            >
-              <template #prefix><Search :size="15" /></template>
-            </a-input>
-            <span class="map-camera-count">摄像头：{{ total }}</span>
+            <div class="map-filter-label">
+              <a-switch v-model="locatedOnly" size="small" aria-label="仅显示可定位设备" data-testid="map-located-only" />
+              仅显示可定位设备
+            </div>
             <div class="map-toolbar-spacer"></div>
-            <a-button class="uvp-refresh-btn map-action map-action--refresh" @click="loadMapData"
+            <a-button class="uvp-refresh-btn map-action map-action--refresh" @click="refreshMap"
               ><template #icon><RefreshCcw :size="14" /></template>刷新</a-button
             >
             <a-button class="map-action map-action--reset" @click="resetMapView"
               ><template #icon><RotateCcw :size="14" /></template>复位</a-button
             >
-            <a-button class="map-action map-action--fit" @click="fitMapToData"
+            <a-button class="map-action map-action--fit" @click="fitMapScope"
               ><template #icon><Maximize2 :size="14" /></template>适应视野</a-button
             >
             <!-- 平台默认中心（执法仪场景每次进来先看到辖区那一片）：点进去选地图上的点，再确认保存。 -->
@@ -5297,6 +5356,17 @@ onUnmounted(() => {
               @click="startMapCenterPicking"
               ><template #icon><Crosshair :size="14" /></template>设为默认中心</a-button
             >
+            <div class="map-location-stats" aria-label="当前范围定位统计" aria-live="polite">
+              <span
+                >全部通道 <b>{{ mapLocationStats?.total ?? "—" }}</b></span
+              >
+              <span
+                >已定位 <b>{{ mapLocationStats?.located ?? "—" }}</b></span
+              >
+              <span
+                >未定位 <b>{{ mapLocationStats?.count ?? "—" }}</b></span
+              >
+            </div>
           </div>
           <!-- 选点态提示条：告诉用户「刚才是进入了一个模式」，并把确认/取消放在眼前。
                ⛔ 不能用 a-modal 之类的遮罩做这件事 —— 它会把地图挡住，而这里恰恰要求用户去点地图。 -->
@@ -6470,12 +6540,13 @@ $status-online: #10b981;
   margin-left: auto;
 }
 .cmdk {
+  box-sizing: border-box;
   display: flex;
-  flex: 1 1 210px;
+  flex: 1 1 196px;
   gap: 8px;
   align-items: center;
   width: min(360px, 100%);
-  min-width: 210px;
+  min-width: 196px;
   max-width: 360px;
   height: 40px;
   padding: 0 12px;
@@ -6787,7 +6858,10 @@ $status-online: #10b981;
 .content-pane.content-pane-map {
   padding: 0;
 }
-.content-pane.content-pane-map > .filter-chips,
+.content-pane.content-pane-map > .filter-chips {
+  padding: 8px 14px;
+}
+.content-pane.content-pane-map > .filter-chips:empty,
 .content-pane.content-pane-map > .batch-bar,
 /* 地图视角没有卡片/表格，双击提示没意义 */
 .content-pane.content-pane-map > .dblclick-hint {
@@ -8145,7 +8219,7 @@ $status-online: #10b981;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  min-height: 460px;
+  min-height: 300px;
   overflow: hidden;
 }
 .map-container {
@@ -8153,17 +8227,16 @@ $status-online: #10b981;
   inset: 0;
 }
 .map-floating-actions {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  left: 14px;
+  position: relative;
   z-index: 2;
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   min-height: 44px;
   padding: 6px 10px;
+  margin: 14px 14px 0;
   background: rgb(255 255 255 / 88%);
   border: 1px solid rgb(148 163 184 / 35%);
   border-radius: 10px;
@@ -8171,31 +8244,37 @@ $status-online: #10b981;
   backdrop-filter: blur(8px);
 }
 
-/* 搜索框：换成 Arco input 后外观由这里接管 —— 工具栏是「白玻璃 / 暗玻璃」两套底，
- * 不能吃 Arco 默认的灰底，否则在暗色地图上会白成一块。 */
-.map-search-box {
-  width: 268px;
-  padding: 0 10px;
-  color: #94a3b8;
-  background: rgb(248 250 252 / 92%);
-  border: 1px solid #dbe3ed;
-  border-radius: 7px;
+.map-filter-label {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
 }
-.map-search-box :deep(.arco-input) {
-  font-size: 13px;
-  color: #334155;
-}
-.map-search-box :deep(.arco-input::placeholder) {
-  color: #94a3b8;
-}
-.map-camera-count {
-  padding: 7px 10px;
+.map-filter-label,
+.map-location-stats {
   font-size: 12px;
-  color: #2563eb;
+  color: #475569;
   white-space: nowrap;
+}
+.map-location-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 5px 10px;
+  font-variant-numeric: tabular-nums;
   background: #eff6ff;
-  border: 1px solid #bfdbfe;
   border-radius: 7px;
+}
+.map-location-stats b {
+  margin-left: 2px;
+  font-size: 14px;
+  color: #1e40af;
+}
+.map-location-stats span:nth-child(2) b {
+  color: #047857;
+}
+.map-location-stats span:last-child b {
+  color: #a16207;
 }
 .map-toolbar-spacer {
   flex: 1;
@@ -8273,14 +8352,15 @@ $status-online: #10b981;
  * 还在浏览，随手拖两下地图就退出了，回头根本不知道刚才进了什么模式。
  * ⛔ 不能用弹窗/modal 做这条提示：它要挡在地图上，而这里恰恰要求用户去点地图。 */
 .map-center-picker {
-  position: absolute;
-  top: 68px; /* 落在 14px 顶部工具条（44px 高）下面一点 */
-  left: 50%;
+  position: relative;
   z-index: 3;
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+  align-self: center;
   padding: 7px 8px 7px 14px;
+  margin: 8px 14px 0;
   font-size: 12px;
   color: #0f172a;
   white-space: nowrap;
@@ -8289,7 +8369,6 @@ $status-online: #10b981;
   border-radius: 999px;
   box-shadow: 0 6px 20px rgb(15 23 42 / 18%);
   backdrop-filter: blur(8px);
-  transform: translateX(-50%);
 }
 .map-center-picker__hint {
   display: inline-flex;
@@ -8426,23 +8505,21 @@ $status-online: #10b981;
     0 8px 26px rgb(0 0 0 / 42%),
     0 0 22px rgb(45 212 191 / 12%);
 }
-.map-view.map-dark .map-search-box {
-  color: #7c8ea3;
-  background: rgb(16 25 35 / 94%);
-  border-color: #31465b;
+.map-view.map-dark .map-filter-label,
+.map-view.map-dark .map-location-stats {
+  color: #cbd5e1;
 }
-.map-view.map-dark .map-search-box :deep(.arco-input),
-.map-view.map-dark .map-search-box :deep(.arco-input::placeholder) {
-  color: #a8b6c7;
+.map-view.map-dark .map-location-stats {
+  background: rgb(30 64 126 / 50%);
 }
-.map-view.map-dark .map-search-box :deep(.arco-input-clear-icon) {
-  color: #7c8ea3;
+.map-view.map-dark .map-location-stats b {
+  color: #93c5fd;
 }
-.map-view.map-dark .map-camera-count {
-  color: #8ff7e5;
-  background: linear-gradient(135deg, rgb(13 83 91 / 72%), rgb(30 64 126 / 68%));
-  border-color: rgb(45 212 191 / 64%);
-  box-shadow: inset 0 0 12px rgb(45 212 191 / 10%);
+.map-view.map-dark .map-location-stats span:nth-child(2) b {
+  color: #5eead4;
+}
+.map-view.map-dark .map-location-stats span:last-child b {
+  color: #fcd34d;
 }
 
 /* 暗色地图上的语义色：底色只是"那束光"，文字提亮到浅色一档才读得清。 */
@@ -8987,9 +9064,8 @@ $status-online: #10b981;
   border-color: rgb(178 255 238 / 92%);
 }
 
-/* 定位预览针：起飞前钉在目标通道上的那一个图标（见 setLocatePins）。
- * 加一圈淡青辉光，一是让它压在聚合气泡之上，二是让用户一眼看出「这就是要去的地方」。
- * 真实点位回来接管后它就被摘掉，所以这圈辉光只在飞行途中出现。 */
+/* 定位过程中高亮预览针，落位后保留所选设备的通道高亮。 */
+:deep(.map-channel-marker.is-device-match),
 :deep(.map-channel-marker.is-locate-pin) {
   z-index: 3;
   box-shadow:
@@ -8998,6 +9074,12 @@ $status-online: #10b981;
     0 2px 6px rgb(0 0 0 / 34%);
 }
 
+:deep(.map-channel-marker.is-channel-match) {
+  z-index: 4;
+  outline: 3px solid #2563eb;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 10px rgb(37 99 235 / 18%);
+}
 :deep(.map-channel-pip) {
   display: grid;
   place-items: center;

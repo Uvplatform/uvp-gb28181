@@ -163,7 +163,7 @@ func (h *cascadeVideoRuntime) playbackInfo(req *sip.Request, tx sip.ServerTransa
 				zap.String("peer", cascadePeerLabel(req)),
 				zap.Uint64("platform_id", session.platform.ID),
 			}, details...)
-			app.ZapLog.Warn("级联回放控制被拒绝: "+reason, fields...)
+			app.ZapLog.Warn("级联回放控制被拒绝", fields...)
 		}
 		_ = tx.Respond(sip.NewResponseFromRequest(req, code, reason, nil))
 	}
@@ -188,7 +188,7 @@ func (h *cascadeVideoRuntime) playbackInfo(req *sip.Request, tx sip.ServerTransa
 	}
 	command, err := mansrtsp.ParseRequest(req.Body())
 	if err != nil {
-		reject(400, "Invalid Playback Control", zap.Error(err), zap.String("body", string(req.Body())))
+		reject(400, "Invalid Playback Control", zap.Error(err), zap.Int("body_bytes", len(req.Body())))
 		return
 	}
 	ctx, cancel := context.WithTimeout(session.dialog.Context(), 15*time.Second)
@@ -246,7 +246,6 @@ func (h *cascadeVideoRuntime) playbackInfo(req *sip.Request, tx sip.ServerTransa
 			}
 			select {
 			case <-sampleCtx.Done():
-				break
 			case <-time.After(20 * time.Millisecond):
 				continue
 			}

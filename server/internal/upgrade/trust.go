@@ -111,7 +111,7 @@ func NewRegisteredVerifier(registration Registration, state string) (func(contex
 		if err != nil {
 			return TaskRecord{}, err
 		}
-		defer source.Close()
+		defer func() { _ = source.Close() }()
 		info, err := source.Stat()
 		if err != nil {
 			return TaskRecord{}, err

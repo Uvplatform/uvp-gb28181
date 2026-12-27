@@ -21,7 +21,7 @@ import (
 // `update-check.json` 这段代码，于是侧边栏永远不会出现「发现新版本」。
 //
 // 这里统一成「旁挂 + 启动时替换」两段式，两个平台语义一致：
-//  1. 升级激活时把 release 自带的助手写成 `<image>.new`（本文件）；
+//  1. 升级验证并提交成功后把 release 自带的助手写成 `<image>.new`（本文件）；
 //  2. 控制脚本或升级收尾的重启动作把它换上（见 helper_sync_unix.go / ctl 脚本）。
 //
 // ⛔ 不要在助手运行期间就地覆盖：Linux 会换掉正在执行的 inode（旧进程继续跑旧
@@ -142,7 +142,7 @@ func fileSHA256(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open %s: %w", filepath.Base(path), err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return "", fmt.Errorf("hash %s: %w", filepath.Base(path), err)
@@ -160,7 +160,7 @@ func copyFileAtomically(source, destination string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	temporary := destination + ".tmp"
 	output, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""路由 ↔ sys_api ↔ casbin 三方对账（防「新增路由忘了登记权限」的 403）。
+"""核对国标受保护路由是否在 sys_api 登记。
 
 为什么需要它
 ------------
@@ -10,8 +10,7 @@ casbin 中间件用 ``c.Request.URL.Path`` 匹配策略、**完全不查 ``sys_a
 
 ⭐ 本项目已因此漏过两次（2026-10-08 补了 15 条，隔天又漏 7 条，
 其中 ``GET /api/gb28181/sip/service-config`` 是老板实测撞出来的）。
-⇒ 对账**必须从 ``routes.go`` 反查**，且**必须双向**：
-  ① 代码 → sys_api（漏登记）② sys_api → casbin（漏授权）
+从 ``routes.go`` 反查 sys_api，以发现权限配置页面上看不到的接口。
 
 用法
 ----
@@ -44,6 +43,7 @@ import collections
 import json
 import pathlib
 import re
+import sqlite3
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -72,12 +72,9 @@ ROUTES_GO = REPO / "server/app/gb28181/routes/routes.go"
 
 # 挂在 engine 根、用自己凭证认证的 hook 回调
 HOOK_RE = re.compile(r"/index/hook/")
-# 免鉴权接口：登记在sys_api 但本就不该授权
-FREE_API = {
-    ("/api/login", "POST"),
-    ("/api/refreshToken", "POST"),
-    ("/api/users/logout", "POST"),
-    ("/api/captcha", "GET"),
+# 与 CasbinMiddleware 的路径映射一致，仍须检查复用的权限是否已登记。
+PERMISSION_ALIASES = {
+    ("POST", "/api/gb28181/cascade/quick-access/resolve"): "/api/gb28181/cascade/platforms",
 }
 
 
@@ -155,14 +152,23 @@ def load_permission_table(path: pathlib.Path) -> list[tuple[str, str]]:
     for item in items:
         if isinstance(item, (list, tuple)) and len(item) == 2:
             rows.append((item[0], str(item[1]).upper()))
-        elif isinstance(item, dict) and "path" in item and "method" in item:
+        elif isinstance(item, dict) and "path" in item and "method" in item and item.get("deleted_at") is None:
             rows.append((item["path"], str(item["method"]).upper()))
     return rows
 
 
-def reconcile(perm_file: pathlib.Path, routes_file: pathlib.Path = ROUTES_GO):
+def load_migrated_permissions(baseline: pathlib.Path, migrations: list[pathlib.Path]) -> list[tuple[str, str]]:
+    with sqlite3.connect(":memory:") as db:
+        for sql_file in [baseline, *migrations]:
+            try:
+                db.executescript(sql_file.read_text(encoding="utf-8"))
+            except sqlite3.Error as exc:
+                raise SystemExit(f"执行 {sql_file} 失败：{exc}") from None
+        return db.execute("SELECT path, UPPER(method) FROM sys_api WHERE deleted_at IS NULL").fetchall()
+
+
+def reconcile(perm: list[tuple[str, str]], routes_file: pathlib.Path = ROUTES_GO):
     code = collect_code_routes(routes_file)
-    perm = load_permission_table(perm_file)
 
     api_by_shape: dict[str, set[str]] = collections.defaultdict(set)
     for p, m in perm:
@@ -177,7 +183,7 @@ def reconcile(perm_file: pathlib.Path, routes_file: pathlib.Path = ROUTES_GO):
         (meth, shape)
         for shape, meths in sorted(code_by_shape.items())
         for meth in sorted(meths)
-        if meth not in api_by_shape.get(shape, set())
+        if meth not in api_by_shape.get(_norm(PERMISSION_ALIASES.get((meth, shape), shape)), set())
     ]
     return missing_api, len(code), len(perm)
 
@@ -185,14 +191,21 @@ def reconcile(perm_file: pathlib.Path, routes_file: pathlib.Path = ROUTES_GO):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--perm", required=True, type=pathlib.Path,
-                    help="dump_sys_api.py 产出的权限快照 JSON")
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("--perm", type=pathlib.Path, help="权限快照 JSON 或 JSONL")
+    source.add_argument("--sqlite-baseline", type=pathlib.Path, help="SQLite 基线 SQL")
+    ap.add_argument("--migration", action="append", default=[], type=pathlib.Path,
+                    help="启动时补齐权限的 SQLite 迁移，可按执行顺序重复传入")
     ap.add_argument("--routes", type=pathlib.Path, default=ROUTES_GO,
                     help="routes.go 路径（默认仓库内那份）")
     ap.add_argument("--json", action="store_true", help="输出 JSON（供 CI 消费）")
     args = ap.parse_args()
 
-    missing, code_n, perm_n = reconcile(args.perm, args.routes)
+    if args.perm and args.migration:
+        ap.error("--migration 需要与 --sqlite-baseline 一起使用")
+    perm = (load_permission_table(args.perm) if args.perm else
+            load_migrated_permissions(args.sqlite_baseline, args.migration))
+    missing, code_n, perm_n = reconcile(perm, args.routes)
 
     if args.json:
         json.dump({"missing": missing, "codeRoutes": code_n, "sysApi": perm_n},
@@ -207,8 +220,7 @@ def main() -> int:
     print(f"❌ 代码注册了但 sys_api 未登记: {len(missing)} 条")
     for meth, shape in missing:
         print(f"     {meth:6} {shape}")
-    print("\n补法：写进 seeds/sys_api.jsonl + seeds/sys_casbin_rule.jsonl，"
-          "再重跑 apply_casbin_seed_delta.py 与 sqlitebaseline/generate.py")
+    print("\n请检查基线或启动迁移中的 sys_api 登记是否覆盖这些路由。")
     return 1
 
 

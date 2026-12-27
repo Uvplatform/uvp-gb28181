@@ -3,12 +3,11 @@ package migration
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 const mediaSingleMenuMigration = "2026-09-01-zlm-single-menu-workbench"
@@ -22,19 +21,14 @@ var mediaSingleMenuWorkspaces = []mediaWorkbenchMenu{
 	{path: "/media/scheduling", component: "gb28181/zlm/workbench/SchedulingManagement", title: "调度管理"},
 }
 
-func TestMediaSingleMenuWorkbenchFreshBaselines(t *testing.T) {
+func TestFreshBaselinesCarryActiveMediaWorkspaces(t *testing.T) {
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
+			body, err := os.ReadFile(filepath.Join("../../../resource/database", name))
 			require.NoError(t, err)
-			normalized := normalizeMediaManagementSQL(body)
-			start := strings.LastIndex(normalized, "zlm-single-menu-workbench:start")
-			end := strings.LastIndex(normalized, "zlm-single-menu-workbench:end")
-			require.True(t, start >= 0 && start < end, "fresh baseline 必须包含单菜单工作台最终态")
-			section := normalized[start : end+len("zlm-single-menu-workbench:end")]
+			rows := strings.ReplaceAll(string(body), "N'", "'")
 			for _, workspace := range mediaSingleMenuWorkspaces {
-				require.Contains(t, section, strings.ToLower(workspace.path))
-				require.Contains(t, section, strings.ToLower(workspace.component))
+				require.Regexp(t, `(?m)^\s*\(\d+,\s*\d+,\s*'`+regexp.QuoteMeta(workspace.path)+`',\s*'[^']*',\s*(?:NULL|'[^']*'),\s*'`+regexp.QuoteMeta(workspace.component)+`',`, rows)
 			}
 		})
 	}
@@ -44,7 +38,7 @@ func TestMediaSingleMenuWorkbenchMigrations(t *testing.T) {
 	for _, suffix := range []string{".sql", "-postgresql.sql", "-sqlserver.sql"} {
 		name := mediaSingleMenuMigration + suffix
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeMediaManagementSQL(body)
 			require.Contains(t, normalized, "zlm-single-menu-workbench:start")
@@ -75,7 +69,7 @@ func TestMediaSingleMenuWorkbenchDownMigrationsRestoreDirectPages(t *testing.T) 
 	for _, suffix := range []string{"-down.sql", "-postgresql-down.sql", "-sqlserver-down.sql"} {
 		name := mediaSingleMenuMigration + suffix
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeMediaManagementSQL(body)
 			require.Contains(t, normalized, "zlm-single-menu-workbench:down:start")
@@ -94,7 +88,7 @@ func TestMediaGlobalSidebarMigrationsExposeCanonicalWorkspaces(t *testing.T) {
 	for _, suffix := range []string{".sql", "-postgresql.sql", "-sqlserver.sql"} {
 		name := mediaGlobalSidebarMigration + suffix
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			normalized := normalizeMediaManagementSQL(body)
 			require.Contains(t, normalized, "zlm-global-sidebar-menu:start")

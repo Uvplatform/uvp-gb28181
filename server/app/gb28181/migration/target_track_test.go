@@ -1,10 +1,10 @@
 package migration
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -48,7 +48,7 @@ func targetTrackMigrationsDir() string {
 func TestTargetTrackDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 	for _, dialect := range targetTrackDialectFiles() {
 		t.Run(dialect.name, func(t *testing.T) {
-			upBody, err := os.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+dialect.up+".sql"))
+			upBody, err := testsql.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+dialect.up+".sql"))
 			require.NoError(t, err)
 			up := strings.ToLower(string(upBody))
 			require.Contains(t, up, "create table", "%s 未建表", dialect.name)
@@ -64,7 +64,7 @@ func TestTargetTrackDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 					"%s 的 %s 被写成了 NOT NULL；nil 才是「没有框」的正确表达", dialect.name, column)
 			}
 
-			downBody, err := os.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+dialect.down+".sql"))
+			downBody, err := testsql.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+dialect.down+".sql"))
 			require.NoError(t, err)
 			require.Containsf(t, strings.ToLower(string(downBody)), "drop table",
 				"%s 的 down 未回收落库表", dialect.name)
@@ -78,7 +78,7 @@ func TestTargetTrackDDLIsAvailableForEverySupportedDatabase(t *testing.T) {
 // 8.0 上是 utf8mb4_0900_ai_ci —— 与本库其它表不一致，第一次 JOIN 报 1267。
 // 这条断言的价值在于：漏写时**建表本身完全成功**，只有跑到某个跨表 JOIN 才炸。
 func TestTargetTrackMySQLEnginePinsCollation(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+".sql"))
+	body, err := testsql.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+".sql"))
 	require.NoError(t, err)
 	require.Contains(t, string(body), "COLLATE=utf8mb4_general_ci")
 }
@@ -88,7 +88,7 @@ func TestTargetTrackMySQLEnginePinsCollation(t *testing.T) {
 // 依据 runner 的基线语义：空版本表 + 基线探测表已存在 ⇒ **整批迁移被标记成已应用而
 // 一条都不执行**。所以快照里没有的物件在快照新建出来的库上永远不会出现，增量迁移补不回来
 // —— 表现是"服务起得来、用到就报 no such table / 接口恒 403"。
-func TestTargetTrackFreshInstallUsesTheMigrationBlock(t *testing.T) {
+func TestTargetTrackFreshInstallIncludesTargetTracking(t *testing.T) {
 	for _, dialect := range targetTrackDialectFiles() {
 		snapshot := map[string]string{
 			"":            "uvp-gb28181.sql",
@@ -96,28 +96,24 @@ func TestTargetTrackFreshInstallUsesTheMigrationBlock(t *testing.T) {
 			"-sqlserver":  "sqlserver_converted.sql",
 		}[dialect.up]
 		t.Run(snapshot, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("../../../resource/database", snapshot))
+			body, err := testsql.ReadFile(filepath.Join("../../../resource/database", snapshot))
 			require.NoError(t, err)
 			text := string(body)
 
-			require.Contains(t, text, "-- target-track:start", "%s 缺少建表块", snapshot)
-			require.Contains(t, text, "-- target-track:end", "%s 建表块未闭合", snapshot)
-			require.Contains(t, text, "-- target-track-permissions:start", "%s 缺少权限块", snapshot)
-			require.Contains(t, text, "-- target-track-permissions:end", "%s 权限块未闭合", snapshot)
 			require.Contains(t, text, targetTrackTable, "%s 缺少落库表", snapshot)
 			require.Contains(t, text, targetTrackAPIPathGet, "%s 缺少目标跟踪接口", snapshot)
 
 			// ⛔ 只断言表名不够：快照里"有那张表"但**少一列**同样是致命的
 			// （gorm 读它报 unknown column，而增量迁移补不回来）。而且六列必须可空 ——
 			// Auto/Stop 不带框，NOT NULL 会把"没有框"逼成 0。
-			start := strings.Index(strings.ToLower(text), "-- target-track:start")
-			require.GreaterOrEqual(t, start, 0)
-			definition := strings.ToLower(text[start:])
-			if end := strings.Index(definition, "-- target-track:end"); end >= 0 {
-				definition = definition[:end]
-			}
+			lower := strings.NewReplacer("`", "", "[", "", "]", "", "\"", "").Replace(strings.ToLower(text))
+			start := strings.Index(lower, "create table "+targetTrackTable)
+			require.NotEqual(t, -1, start)
+			end := strings.IndexByte(lower[start:], ';')
+			require.Positive(t, end)
+			definition := lower[start : start+end]
 			for _, column := range strings.Split(targetTrackAreaColumns, ",") {
-				pos := strings.Index(definition, dialect.quote(column))
+				pos := strings.Index(definition, column)
 				require.GreaterOrEqualf(t, pos, 0, "%s 的表定义缺少列 %s", snapshot, column)
 				line := definition[pos:]
 				if at := strings.Index(line, "\n"); at >= 0 {
@@ -127,7 +123,7 @@ func TestTargetTrackFreshInstallUsesTheMigrationBlock(t *testing.T) {
 					"%s 的 %s 被写成了 NOT NULL；nil 才是「没有框」的正确表达", snapshot, column)
 			}
 
-			up, err := os.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+dialect.up+".sql"))
+			up, err := testsql.ReadFile(filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+dialect.up+".sql"))
 			require.NoError(t, err)
 			require.Contains(t, string(up), "-- target-track-permissions:start",
 				"%s 缺少权限段标记（行为测试按这个标记切分）", snapshot)
@@ -175,7 +171,7 @@ func TestTargetTrackPermissionMigrationIsScopedAndReversible(t *testing.T) {
 			}
 
 			base := filepath.Join(targetTrackMigrationsDir(), targetTrackMigration+dialect.up)
-			upBytes, err := os.ReadFile(base + ".sql")
+			upBytes, err := testsql.ReadFile(base + ".sql")
 			require.NoError(t, err)
 			sections := strings.Split(string(upBytes), "-- target-track-permissions:start")
 			require.Len(t, sections, 2, "up 迁移缺少权限段标记")
@@ -225,7 +221,7 @@ func TestTargetTrackPermissionMigrationIsScopedAndReversible(t *testing.T) {
 				require.Equal(t, want, count, query)
 			}
 
-			downBytes, err := os.ReadFile(base + "-down.sql")
+			downBytes, err := testsql.ReadFile(base + "-down.sql")
 			require.NoError(t, err)
 			run(string(downBytes))
 			run(string(downBytes))

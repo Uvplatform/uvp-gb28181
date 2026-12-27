@@ -26,14 +26,15 @@ type ProgressWatch struct {
 }
 
 type ProgressTask struct {
-	TaskID       string    `json:"task_id"`
-	Phase        TaskPhase `json:"phase"`
-	FailurePhase TaskPhase `json:"failure_phase,omitempty"`
-	Version      string    `json:"version,omitempty"`
-	BuildID      string    `json:"build_id,omitempty"`
-	TargetDigest string    `json:"target_digest"`
-	Committed    bool      `json:"committed"`
-	UpdatedAt    string    `json:"updated_at,omitempty"`
+	Backup       *BackupReport `json:"backup,omitempty"`
+	TaskID       string        `json:"task_id"`
+	Phase        TaskPhase     `json:"phase"`
+	FailurePhase TaskPhase     `json:"failure_phase,omitempty"`
+	Version      string        `json:"version,omitempty"`
+	BuildID      string        `json:"build_id,omitempty"`
+	TargetDigest string        `json:"target_digest"`
+	Committed    bool          `json:"committed"`
+	UpdatedAt    string        `json:"updated_at,omitempty"`
 }
 
 type ProgressSnapshot struct {
@@ -135,7 +136,8 @@ func (p *ProgressPublisher) publishLocked(records []TaskRecord) error {
 			continue
 		}
 		snapshot := ProgressSnapshot{Task: ProgressTask{
-			TaskID: record.TaskID, Phase: record.Phase, FailurePhase: record.FailurePhase,
+			Backup: p.store.liveBackup(record.TaskID),
+			TaskID: record.TaskID, Phase: record.ReportedPhase(), FailurePhase: record.FailurePhase,
 			Version: record.Version, BuildID: record.BuildID, TargetDigest: record.TargetDigest,
 			Committed: record.Committed, UpdatedAt: record.UpdatedAt,
 		}, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
@@ -156,16 +158,28 @@ func (p *ProgressPublisher) publish(records []TaskRecord) error {
 	return p.publishLocked(records)
 }
 
-// Refresh reads the authoritative atomic task index under the publishing lock,
-// preventing a delayed heartbeat from overwriting a more recent phase.
+// Refresh takes the task lock before the publishing mutex, exactly as save
+// does. A concurrent read of tasks.json can prevent its replacement on
+// Windows. Heartbeats can skip a busy index, whereas a phase write cannot.
 func (p *ProgressPublisher) Refresh() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	// TaskStore publishes an atomic rename. Do not take upgrade.lock here:
-	// phase writes hold it while acquiring the publishing mutex.
-	records, err := p.store.load()
+	lock, err := acquireUpgradeLock(filepath.Join(p.store.root, "upgrade.lock"))
+	if errors.Is(err, errUpgradeLockBusy) {
+		return nil
+	}
 	if err != nil {
 		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	records, err := p.store.load()
+	// Release the index before flushing the display files. Holding p.mu
+	// keeps a later publisher from being overtaken by this heartbeat.
+	unlockErr := lock.Close()
+	if err != nil {
+		return err
+	}
+	if unlockErr != nil {
+		return unlockErr
 	}
 	return p.publishLocked(records)
 }

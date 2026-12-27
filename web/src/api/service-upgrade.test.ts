@@ -41,6 +41,9 @@ describe("服务升级 API", () => {
       const serverNow = new Date(Date.now() + 300000).toUTCString();
       fetch.mockResolvedValue({ ok: true, headers: new Headers({ Date: serverNow }), json: async () => snapshot });
       expect(await getServiceUpgradeProgress(watch)).toEqual({ ...snapshot, server_now: serverNow });
+      const cancelled = { ...snapshot, task: { ...snapshot.task, phase: "cancelled" } };
+      fetch.mockResolvedValue({ ok: true, json: async () => cancelled });
+      expect(await getServiceUpgradeProgress(watch)).toEqual(cancelled);
       fetch.mockResolvedValue({ ok: true, json: async () => ({ ...snapshot, task: { ...snapshot.task, task_id: "other" } }) });
       await expect(getServiceUpgradeProgress(watch)).rejects.toThrow();
       fetch.mockResolvedValue({ ok: true, json: async () => ({ ...snapshot, task: { ...snapshot.task, phase: "invented" } }) });
@@ -52,9 +55,12 @@ describe("服务升级 API", () => {
 
   it("任务创建只发送幂等键和摘要，应用/回退使用固定任务路由", async () => {
     await createServiceUpgradeTask("task-key", "a".repeat(64));
-    expect(request).toHaveBeenLastCalledWith("post", "/api/system/upgrade/tasks", {
-      data: { idempotencyKey: "task-key", targetDigest: "a".repeat(64) }
-    });
+    expect(request).toHaveBeenLastCalledWith(
+      "post",
+      "/api/system/upgrade/tasks",
+      { data: { idempotencyKey: "task-key", targetDigest: "a".repeat(64) }, timeout: 125000 },
+      { showErrorMessage: false }
+    );
 
     await applyServiceUpgradeTask("task/1");
     expect(request).toHaveBeenLastCalledWith("post", "/api/system/upgrade/tasks/task%2F1/apply");
@@ -82,7 +88,7 @@ describe("服务升级 API", () => {
     expect((options.data as FormData).get("file")).toBe(file);
 
     await getServiceUpgradeImport("job/1");
-    expect(request).toHaveBeenLastCalledWith("get", "/api/system/upgrade/import/job%2F1");
+    expect(request).toHaveBeenLastCalledWith("get", "/api/system/upgrade/import/job%2F1", undefined, { showErrorMessage: false });
   });
 
   it("上传进度回调接收 HTTP 的实际字节事件", async () => {

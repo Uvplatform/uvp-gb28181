@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +17,7 @@ func TestPlaybackSchemeMigrationContracts(t *testing.T) {
 		"2026-08-07-playback-schemes-sqlserver.sql",
 	}
 	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err, name)
 		text := strings.ToLower(string(body))
 		for _, token := range []string{
@@ -39,7 +39,7 @@ func TestPlaybackSchemeDownMigrationsProtectData(t *testing.T) {
 		"2026-08-07-playback-schemes-postgresql-down.sql",
 		"2026-08-07-playback-schemes-sqlserver-down.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err, name)
 		text := strings.ToLower(string(body))
 		require.Contains(t, text, "gb_playback_scheme_slot", name)
@@ -56,7 +56,7 @@ func TestPlaybackSchemeFreshSchemasMatchMigration(t *testing.T) {
 		"resource/database/postgresql_converted.sql",
 		"resource/database/sqlserver_converted.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, path))
+		body, err := testsql.ReadFile(filepath.Join(root, path))
 		require.NoError(t, err, path)
 		text := strings.ToLower(string(body))
 		for _, token := range []string{

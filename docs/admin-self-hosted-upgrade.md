@@ -4,7 +4,7 @@
 
 ## 适用范围
 
-当前发布器处理 Linux 的六个目标：
+自建站点发布工具 `scripts/publish-upgrade-release.mjs` 默认处理以下六个 Linux 目标。绿色包离线交付使用 `scripts/build-offline-upgrades.mjs`，覆盖 Linux AMD64、Linux ARM64 和 Windows AMD64。两套工具的制品范围不同。
 
 ```text
 standalone/linux/amd64
@@ -15,7 +15,7 @@ systemd/linux/arm64
 compose/linux/arm64
 ```
 
-正式发布时必须提供完整矩阵，除非在隔离测试中显式传入 `--target` 收窄范围。缺少目标、多出未声明目标、制品大小或 SHA-256 不匹配都会阻止发布。
+使用上述六目标发布工具正式发布时必须提供完整矩阵，除非在隔离测试中显式传入 `--target` 收窄范围。缺少目标、多出未声明目标、制品大小或 SHA-256 不匹配都会阻止发布。
 
 本文不是 Linux 双架构、systemd、Docker daemon、外置数据库恢复或浏览器端到端验收的替代证据。目前尚未完成真实六目标 Linux 矩阵验收，也没有配置生产发布域名、Registry 或生产签名密钥。
 
@@ -111,56 +111,23 @@ upgrade:
 UVP_UPGRADE_TRUSTED_KEYS='{"release-2026":"<Ed25519 public key>"}' bash deploy/standalone/build-standalone.sh
 ```
 
-Windows 构建前在 PowerShell 设置同名环境变量即可。Compose 包在安装时生成配置，安装时也可用同名变量注入：
+Windows 构建前在 PowerShell 设置同名环境变量即可。发行私钥只供签名工具使用，不能放进包或部署配置。未指定公钥时，当前绿色包助手会使用内置官方公钥，未指定在线源时使用内置官方地址。自建站点请同时配置发布源和相应的发行公钥，重新登记并重启助手后核对。自定义的非空公钥集合会取代默认集合。离线导入也会使用当前助手信任的公钥验签。
 
-```bash
-sudo UVP_UPGRADE_TRUSTED_KEYS='{"release-2026":"<Ed25519 public key>"}' ./install.sh
-```
+历史安装须先完成实例注册，验证助手连接、共享状态目录、业务用户和部署适配器。检查更新与下载不会授权停服。页面及手动命令的确认、取消和恢复流程见 [Linux 绿色包](../deploy/standalone/README.md) 和 [Windows 绿色包](../deploy/standalone-windows/README.md)。
 
-该输入用于配置发行公钥；发行私钥仍只交给签名工具，不能放进包或构建配置。未设置时保留源配置的 `upgrade.trusted_keys`；当前默认模板为空，因此不传公钥时离线升级不可用。`upgrade.release_source` 仍可按实例单独配置。
+已登记的绿色包可用 `./uvp-gb28181-ctl.sh upgrade storage` 或 `.\uvp-gb28181-ctl.cmd upgrade storage` 只读检查本机容量。先用 `upgrade help` 确认版本支持。如何定位 SQLite、文件日志及备份占用，如何检查清理任务和选择恢复点，见[绿色包容量检查手册](green-package-storage.md)。
 
-`deployment` 只能使用该实例已经注册的 `standalone`、`systemd` 或 `compose` 方式。不要让页面或调用者提交任意下载地址、unit 名称、Compose 文件或宿主机命令。
+### Docker 部署
 
-首次把历史安装纳入在线升级前，需要先完成实例注册并验证助手 socket、共享状态目录、数据目录、业务用户以及部署适配器。升级助手会在停止业务前检查来源构建、迁移声明、配置摘要、备份条件和候选启动条件；通过在线检查不等于可以直接应用。
+Docker 单镜像和 Compose 均由管理员在宿主机更新镜像并按原挂载重建容器。平台不提供在线或离线升级入口，无需为此部署宿主升级助手。发布工具中的 Compose 制品目标仅说明制品格式，具体操作见[单镜像说明](../deploy/all-in-one/README.md)和 [Compose 部署说明](../README.md)。
 
-### Docker Compose 首次接入
+## 定时检查和停服确认
 
-> **现状（2026-10-29）：容器版部署方式尚未对外发布，官方升级通道里也没有 `compose` 制品。**
-> 发布脚本默认只给 Linux 绿色包标 `standalone` 与 `systemd`；`manifest.ArtifactFor` 按
-> `deployment/os/arch` 精确匹配，所以容器实例「检查更新」会直接报
-> `manifest has no artifact for compose/<os>/<arch>`，这是**预期行为**，不是故障。
->
-> 要让容器实例真正可升级，两件事缺一不可：
-> 1. 产出**容器版升级包**（包内需有注册的 `compose.yml` 与 `images/*.tar`，并在制品里写 `images` 元数据）。
->    拿 Linux 绿色包冒充 compose 制品会在准备阶段报
->    `upgrade package is missing registered compose file`——虽然此时还没停服务，但升级必然失败。
-> 2. 按下面步骤完成宿主机助手接入；默认安装脚本只建目录，**不会**自动装 `uvp-updater.service`。
+定时检查只检查更新。页面上的「准备升级包」会下载或读取已导入的包，校验目标和磁盘空间。进入 `awaiting_confirmation` 后业务仍在运行。刷新、离开或重新打开页面均不会提交停服。
 
-Compose 实例的升级助手运行在宿主机 systemd 中，不运行在业务容器内。这样升级期间停止或重建后端容器时，任务记录、回退和 gate 仍然存在。首次安装包应包含 `updater/uvp-updater`；接入脚本只在安装根缺少稳定助手时复制它，之后的应用升级不会替换正在执行的助手。
+维护窗口内，管理员核对数据库备份、目标构建和兼容性后，选择「立即升级」并确认，或在安装目录执行 `upgrade apply TASK_ID` 并按提示输入目标版本。准备期间和等待确认时可用 `upgrade cancel TASK_ID` 取消。手动命令均须通过对应平台的控制脚本运行。
 
-先在 `config/config.yml` 将 `upgrade.deployment` 设为 `compose`，并配置本实例的 `release_source` 和 `trusted_keys`。然后以 root 执行接入脚本；已有项目通过环境变量登记其真实 project 目录、名称和 Compose 文件：
-
-```bash
-sudo \
-  UVP_ROOT=/opt/uvp-gb28181 \
-  UVP_COMPOSE_PROJECT_DIR=/opt/uvp-gb28181/current \
-  UVP_COMPOSE_PROJECT=uvp-gb28181 \
-  UVP_COMPOSE_FILE=/opt/uvp-gb28181/current/compose.yml \
-  /opt/uvp-gb28181/current/updater/uvp-compose-upgrade-install.sh
-```
-
-脚本会校验 Compose 配置、写入仅 root 可读的注册记录，并启动宿主 `uvp-updater.service`。之后可按已登记的参数执行普通 `docker compose up -d`；模板中的一次性 gate 初始化服务会在首次启动时创建只读挂载源，不会覆盖已有 candidate 或 recovery gate。使用 Docker user namespace 或 rootless Docker 时，把容器在宿主机上的实际 UID 通过 `UVP_UPDATER_ALLOWED_UID` 显式登记后再执行脚本。
-
-## 无人值守策略
-
-无人值守默认关闭。管理员确认以下条件后，才可设置维护窗口自动应用：
-
-- 发布源和可信公钥已在目标实例配置完成；
-- 目标部署类型、架构和升级助手协议与已签名清单匹配；
-- 备份和候选验证路径已在相同部署形态中完成验收；
-- 当前版本与迁移状态在清单的兼容声明内。
-
-窗口外只下载、校验和预检；进入窗口后仍可能因空间、备份、迁移、就绪或签名检查失败而保持阻止状态。出现 `rolled_back` 或 `recovery_required` 时，以助手任务记录和本机诊断为准，不按浏览器页面是否恢复来判断升级成功。
+断线后用 `upgrade status TASK_ID` 查看原任务。只有 `succeeded` 且已提交，实际版本和构建也与目标一致，才算升级成功。`rolled_back` 表示已退回旧版本。如提示 `recovery_required`，先核验备份、诊断及助手授权的任务 ID，再按手册执行恢复。不要对已提交任务或旧的失败任务强制回退。
 
 ## 发布前核对
 

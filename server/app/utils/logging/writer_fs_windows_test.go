@@ -15,6 +15,7 @@ import (
 //   - CreateFile 必须带 FILE_SHARE_DELETE，否则 MoveFileEx 重命名被本进程打开的
 //     active 文件会返回 ERROR_SHARING_VIOLATION(32)，writer 永久卡死；
 //   - 后果是 -migrate-up 收尾 Close 返回错误 → exit 1，升级助手把已成功的迁移回滚。
+//
 // 这个测试在旧实现（os.OpenFile，不带 SHARE_DELETE）上会在第一次轮转就失败。
 func TestWindowsWriterRotatesAndCleansWhileActiveOpen(t *testing.T) {
 	options := writerOptions{

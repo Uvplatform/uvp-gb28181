@@ -127,7 +127,7 @@ func (l *ZapJobLogger) LogJobExecution(result *JobResult) {
 		zap.Int("execution_policy", int(result.ExecutionPolicy)),
 	}
 	if result.Error != nil {
-		fields = append(fields, logging.Error(result.Error))
+		fields = append(fields, logging.ErrorMetadata(result.Error))
 	}
 	l.emit(level, "scheduler.execution.completed", message, result.JobID, result.ExecutionID, fields...)
 }
@@ -166,7 +166,7 @@ func (l *ZapJobLogger) logExecutionRetry(jobID, executionID string, attempt int,
 
 func (l *ZapJobLogger) logExecutionFailure(jobID, executionID string, attempt int, err error) {
 	l.emit(zap.WarnLevel, "scheduler.execution.attempt_failed", "scheduler execution attempt failed", jobID, executionID,
-		zap.Int("attempt", attempt), logging.Error(err))
+		zap.Int("attempt", attempt), logging.ErrorMetadata(err))
 }
 
 func (l *ZapJobLogger) logExecutionResult(result *JobResult) {

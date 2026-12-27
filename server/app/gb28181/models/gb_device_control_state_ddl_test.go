@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -62,7 +62,7 @@ func TestDeviceControlFactsDDLIsAvailableForEverySupportedDatabase(t *testing.T)
 
 	for _, dialect := range deviceControlFactsDialects() {
 		t.Run(dialect.name, func(t *testing.T) {
-			upBody, err := os.ReadFile(filepath.Join(migrations, dialect.up))
+			upBody, err := testsql.ReadFile(filepath.Join(migrations, dialect.up))
 			require.NoErrorf(t, err, "迁移文件缺失: %s", dialect.up)
 			up := strings.ToLower(string(upBody))
 			require.Contains(t, up, "gb_device_control_state", "%s 未涉及落库表", dialect.up)
@@ -71,7 +71,7 @@ func TestDeviceControlFactsDDLIsAvailableForEverySupportedDatabase(t *testing.T)
 					"%s 没有真的加列 %s", dialect.up, column)
 			}
 
-			downBody, err := os.ReadFile(filepath.Join(migrations, dialect.down))
+			downBody, err := testsql.ReadFile(filepath.Join(migrations, dialect.down))
 			require.NoErrorf(t, err, "迁移文件缺失: %s", dialect.down)
 			down := strings.ToLower(string(downBody))
 			for _, column := range deviceControlFactsColumns {
@@ -95,7 +95,7 @@ func TestDeviceControlFactsPresentInEverySnapshot(t *testing.T) {
 		{file: "sqlserver_converted.sql", form: func(c string) string { return "[" + c + "]" }},
 	} {
 		t.Run(snapshot.file, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, "resource", "database", snapshot.file))
+			body, err := testsql.ReadFile(filepath.Join(root, "resource", "database", snapshot.file))
 			require.NoError(t, err)
 			text := strings.ToLower(string(body))
 

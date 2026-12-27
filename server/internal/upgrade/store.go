@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"uvplatform.com/uvp-gb28181/app/utils/logging"
@@ -60,6 +61,7 @@ type TaskRecord struct {
 }
 
 type TaskStore struct {
+	backup   atomic.Pointer[BackupReport]
 	root     string
 	progress *ProgressPublisher
 }
@@ -87,7 +89,7 @@ func (s *TaskStore) Submit(request TaskRequest) (TaskRecord, error) {
 	if err != nil {
 		return TaskRecord{}, ErrTaskBusy
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	records, err := s.load()
 	if err != nil {
 		return TaskRecord{}, err
@@ -125,7 +127,7 @@ func (s *TaskStore) MarkPhase(taskID string, phase TaskPhase) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	records, err := s.load()
 	if err != nil {
 		return err
@@ -148,6 +150,20 @@ func (s *TaskStore) MarkPhase(taskID string, phase TaskPhase) error {
 // UpdateMetadata records trusted preparation details without changing the
 // state-machine phase. It is used to make recovery diagnostics durable.
 func (s *TaskStore) UpdateMetadata(taskID string, update func(*TaskRecord) error) error {
+	return s.updateMetadata(taskID, true, update)
+}
+
+// Recording delivery of an old event during startup must not reorder history.
+func (s *TaskStore) acknowledgeOutcome(record TaskRecord) error {
+	return s.updateMetadata(record.TaskID, false, func(task *TaskRecord) error {
+		if task.Phase == record.Phase {
+			task.OutcomeReported = record.Phase
+		}
+		return nil
+	})
+}
+
+func (s *TaskStore) updateMetadata(taskID string, touch bool, update func(*TaskRecord) error) error {
 	if s == nil || s.root == "" || update == nil {
 		return errors.New("task store and metadata update are required")
 	}
@@ -155,7 +171,7 @@ func (s *TaskStore) UpdateMetadata(taskID string, update func(*TaskRecord) error
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	records, err := s.load()
 	if err != nil {
 		return err
@@ -167,7 +183,9 @@ func (s *TaskStore) UpdateMetadata(taskID string, update func(*TaskRecord) error
 		if err := update(&records[i]); err != nil {
 			return err
 		}
-		records[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if touch {
+			records[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
 		return s.save(records)
 	}
 	return fmt.Errorf("task %q not found", taskID)
@@ -181,7 +199,7 @@ func (s *TaskStore) List() ([]TaskRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	return s.load()
 }
 
@@ -201,7 +219,32 @@ func (s *TaskStore) Get(taskID string) (TaskRecord, error) {
 	return TaskRecord{}, fmt.Errorf("task %q not found", taskID)
 }
 
+// Older helpers understand "failed" as terminal and reject new JSON fields.
+// Keep this on-disk representation so a helper rollback cannot resurrect a
+// cancelled task or leave the queue locked on an unknown phase.
+const operatorCancellation = "管理员已取消升级，未提交停服"
+
+func (r TaskRecord) ReportedPhase() TaskPhase {
+	if r.Phase == PhaseFailed && r.Error == operatorCancellation && r.FailurePhase == "" {
+		return "cancelled"
+	}
+	return r.Phase
+}
+
 func (s *TaskStore) Cancel(taskID string) error {
+	return s.finishPreparation(taskID, nil)
+}
+
+// FailPreparation stores the cause and terminal phase in one locked write.
+// A concurrent cancellation cannot be overwritten by late worker diagnostics.
+func (s *TaskStore) FailPreparation(taskID string, cause error) error {
+	if cause == nil {
+		return errors.New("preparation failure requires a cause")
+	}
+	return s.finishPreparation(taskID, cause)
+}
+
+func (s *TaskStore) finishPreparation(taskID string, cause error) error {
 	if taskID == "" {
 		return errors.New("task ID is required")
 	}
@@ -209,7 +252,7 @@ func (s *TaskStore) Cancel(taskID string) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	records, err := s.load()
 	if err != nil {
 		return err
@@ -220,6 +263,12 @@ func (s *TaskStore) Cancel(taskID string) error {
 		}
 		switch records[i].Phase {
 		case PhaseFetching, PhaseVerifying, PhasePreparing, PhaseAwaitingConfirmation:
+			if cause == nil {
+				records[i].Error = operatorCancellation
+			} else {
+				records[i].FailurePhase = records[i].Phase
+				records[i].Error = cause.Error()
+			}
 			records[i].Phase = PhaseFailed
 			records[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			return s.save(records)

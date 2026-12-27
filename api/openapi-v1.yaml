@@ -6780,6 +6780,7 @@ paths:
                   mode: talk
                   state: reserved
                   phase: source_ready
+                  audioCodec: pcma
                   hasError: false
                   createdAt: 2026-11-09T08:00:00+08:00
                   updatedAt: 2026-11-09T08:00:00+08:00
@@ -6905,6 +6906,7 @@ paths:
                   mode: talk
                   state: reserved
                   phase: source_ready
+                  audioCodec: pcma
                   hasError: false
                   createdAt: 2026-11-09T08:00:00+08:00
                   updatedAt: 2026-11-09T08:00:00+08:00
@@ -7038,6 +7040,7 @@ paths:
                   mode: talk
                   state: ended
                   phase: source_ready
+                  audioCodec: pcma
                   hasError: false
                   createdAt: 2026-11-09T08:00:00+08:00
                   updatedAt: 2026-11-09T08:00:30+08:00
@@ -7166,6 +7169,7 @@ paths:
                   mode: broadcast
                   state: reserved
                   phase: source_ready
+                  audioCodec: pcma
                   hasError: false
                   createdAt: 2026-11-09T08:00:00+08:00
                   updatedAt: 2026-11-09T08:00:00+08:00
@@ -7291,6 +7295,7 @@ paths:
                   mode: broadcast
                   state: reserved
                   phase: source_ready
+                  audioCodec: pcma
                   hasError: false
                   createdAt: 2026-11-09T08:00:00+08:00
                   updatedAt: 2026-11-09T08:00:00+08:00
@@ -7424,6 +7429,7 @@ paths:
                   mode: broadcast
                   state: ended
                   phase: source_ready
+                  audioCodec: pcma
                   hasError: false
                   createdAt: 2026-11-09T08:00:00+08:00
                   updatedAt: 2026-11-09T08:00:30+08:00
@@ -23228,6 +23234,7 @@ components:
         - mode
         - state
         - phase
+        - audioCodec
         - hasError
         - createdAt
         - updatedAt
@@ -23277,6 +23284,10 @@ components:
             - broadcast_answering
             - broadcast_waiting_ack
             - active
+        audioCodec:
+          type: string
+          description: 上行音频编码：pcma=G.711A（默认）/ pcmu=G.711U；推送端必须在 WHIP offer 中锁定该编码，平台不做转码
+          enum: [pcma, pcmu]
         hasError:
           type: boolean
           description: 内部会话是否记录了失败；原始错误文本不公开

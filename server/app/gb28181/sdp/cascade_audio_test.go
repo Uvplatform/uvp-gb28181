@@ -215,9 +215,10 @@ func TestBuildCascadeAudioPullOfferAdvertisesPreparedReceiver(t *testing.T) {
 			require.Equal(t, 40124, offer.RTCPPort)
 			require.Equal(t, "192.0.2.20", offer.RTCPIP)
 		}
-		if test.setup == "active" {
+		switch test.setup {
+		case "active":
 			require.Equal(t, "passive", offer.Setup)
-		} else if test.setup == "passive" {
+		case "passive":
 			require.Equal(t, "active", offer.Setup)
 		}
 		if test.setup != "" {

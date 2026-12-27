@@ -133,7 +133,7 @@ func (m *Manager) statusContainer() Status {
 // startContainer 只接受「上传新证书」。启用/关闭/改端口/同步 ZLM 一律显式拒绝 ——
 // 静默忽略会让管理员以为改动生效了。
 func (m *Manager) startContainer(req Request) (Result, error) {
-	if !req.Settings.Enabled {
+	if !req.Enabled {
 		return Result{}, errors.New("容器版固定启用 HTTPS，不支持在页面上关闭；如需改协议请调整编排里的 nginx 模板")
 	}
 	if req.Port != 0 && req.Port != m.httpsPort {

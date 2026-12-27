@@ -1,10 +1,10 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
 )
@@ -40,7 +40,7 @@ func TestManagedResourceMediaIdentityMigrationAddsBoundedFieldsWithoutBackfill(t
 
 func normalizeManagedResourceMediaIdentityDDL(t *testing.T, path string) string {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := testsql.ReadFile(path)
 	require.NoError(t, err, path)
 	return strings.Join(strings.Fields(strings.ToLower(strings.NewReplacer("`", "", "[", "", "]", "", "\"", "", "\r", " ", "\n", " ", "\t", " ").Replace(string(body)))), " ")
 }

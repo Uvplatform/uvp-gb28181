@@ -768,7 +768,7 @@ function changeNetworkPageSize(value: number) {
   gap: 12px;
   align-items: center;
   padding: 6px 10px;
-  background: var(--uvp-bg-subtle);
+  background: var(--uvp-surface-muted);
   border-radius: 6px;
 }
 .audience-schema {

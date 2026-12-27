@@ -15,14 +15,14 @@ import (
 )
 
 type fakeIngressPolicy struct {
-	keep          bool
-	keepErr       error
+	keep           bool
+	keepErr        error
 	restoreHandled bool
-	restoreErr    error
-	restoreCalled int
-	lastNodeID    int64
-	lastApp       string
-	lastStream    string
+	restoreErr     error
+	restoreCalled  int
+	lastNodeID     int64
+	lastApp        string
+	lastStream     string
 }
 
 func (f *fakeIngressPolicy) NoneReaderDecision(_ context.Context, nodeID int64, app, stream string) (bool, error) {

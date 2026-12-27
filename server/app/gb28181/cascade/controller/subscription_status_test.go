@@ -35,7 +35,7 @@ func TestManagementHTTPIncludesUpstreamSubscriptionsInListAndDetail(t *testing.T
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	require.NoError(t, db.AutoMigrate(&model.GbCascadePlatform{}))
 	repo := repository.NewGormRepository(db)
 	for _, localID := range []string{"34020000002000000001", "34020000002000000002"} {

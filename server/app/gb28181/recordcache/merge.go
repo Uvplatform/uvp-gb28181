@@ -47,7 +47,7 @@ func (s *Service) streamMerged(ctx context.Context, writer http.ResponseWriter, 
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrMergeFailed, err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	merged := filepath.Join(dir, "merged.mp4")
 	if err := s.fetchAndConcat(ctx, recorder, sourcesOf(segments), dir, merged); err != nil {
@@ -100,7 +100,7 @@ func (s *Service) fetchSegment(ctx context.Context, recorder Recorder, remote, l
 	if response == nil || response.Body == nil {
 		return ErrNotDownloadable
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode >= http.StatusBadRequest {
 		return ErrNotDownloadable
 	}
@@ -109,7 +109,7 @@ func (s *Service) fetchSegment(ctx context.Context, recorder Recorder, remote, l
 		return fmt.Errorf("%w: %v", ErrNotDownloadable, err)
 	}
 	if _, err := io.Copy(file, response.Body); err != nil {
-		file.Close()
+		_ = file.Close()
 		return fmt.Errorf("%w: %v", ErrNotDownloadable, err)
 	}
 	return file.Close()
@@ -144,7 +144,7 @@ func serveLocalFile(writer http.ResponseWriter, path, name, rangeHeader string) 
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNotDownloadable, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNotDownloadable, err)

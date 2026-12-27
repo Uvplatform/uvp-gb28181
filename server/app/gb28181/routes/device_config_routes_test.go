@@ -1,10 +1,10 @@
 package routes
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/casbin/casbin/v2"
 	"github.com/casbin/casbin/v2/model"
@@ -97,7 +97,7 @@ func TestDeviceConfigAPIPathMatchesPermissionMigration(t *testing.T) {
 		"..", "..", "..", "resource", "database", "gb28181", "migrations",
 		"2026-09-19-device-config-family.sql",
 	)
-	raw, err := os.ReadFile(migrationPath)
+	raw, err := testsql.ReadFile(migrationPath)
 	require.NoError(t, err, "找不到 device-config-family 迁移：%s", migrationPath)
 	sql := string(raw)
 

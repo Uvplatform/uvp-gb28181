@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // persistentEntries are the installation-root children the upgrade must never
@@ -60,6 +61,9 @@ type WindowsStandaloneAdapter struct {
 	ExternalBackup *ExternalBackupRegistration
 	BackupRunner   ExternalBackupRunner
 }
+
+// windowsVendorDir is the packaged Windows runtime directory.
+const windowsVendorDir = "vendor"
 
 func (a *WindowsStandaloneAdapter) runner() CommandRunner {
 	if a.Runner != nil {
@@ -115,7 +119,7 @@ func programEntries(packageRoot string) ([]string, error) {
 	}
 	var entries []string
 	for _, item := range items {
-		name := item.Name()
+		name := strings.ToLower(item.Name())
 		if _, persistent := persistentEntries[name]; persistent {
 			continue
 		}
@@ -124,7 +128,7 @@ func programEntries(packageRoot string) ([]string, error) {
 			// （否则会删掉 resource/public/uploads 里的客户上传数据）。
 			continue
 		}
-		entries = append(entries, name)
+		entries = append(entries, item.Name())
 	}
 	if len(entries) == 0 {
 		return nil, errors.New("upgrade package contains no program files")
@@ -144,91 +148,53 @@ func (a *WindowsStandaloneAdapter) backupRoot(record TaskRecord) (string, error)
 }
 
 func (a *WindowsStandaloneAdapter) Backup(ctx context.Context, record TaskRecord) error {
-	if err := a.Layout.validate(); err != nil {
-		return err
-	}
-	backupRoot, err := a.backupRoot(record)
-	if err != nil {
-		return err
-	}
-	if err := prepareBackupRoot(backupRoot, record); err != nil {
-		return err
-	}
-	if err := prepareExternalBackup(ctx, a.Layout.State, record, a.ExternalBackup, a.BackupRunner); err != nil {
-		return err
-	}
-	sqliteDatabase, err := registeredSQLiteDatabase(a.Layout, record)
-	if err != nil {
-		return err
-	}
-	if complete, err := validateBackupComplete(backupRoot, sqliteDatabase); err != nil {
-		return err
-	} else if complete {
-		return validatePreparedExternalBackup(a.Layout.State, record, a.ExternalBackup)
-	}
-	for _, name := range []string{"config", "data"} {
-		source := filepath.Join(a.Layout.Root, name)
-		if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
+	return backupStandalone(ctx, record, a.Layout, a.ExternalBackup, a.BackupRunner, func(backupRoot string, meter *backupMeter) error {
+		// Snapshot the program entries too: Rollback has no release directory to
+		// switch back to, so these bytes are the only way to restore the previous
+		// installation.
+		snapshot := filepath.Join(backupRoot, "program")
+		if err := os.MkdirAll(snapshot, 0o700); err != nil {
+			return fmt.Errorf("create program snapshot: %w", err)
+		}
+		entries, err := a.snapshotEntries()
+		if err != nil {
 			return err
 		}
-		if name == "data" {
-			excluded, err := sqliteSidecarExclusions(source, sqliteDatabase)
-			if err != nil {
+		for _, name := range entries {
+			source := filepath.Join(a.Layout.Root, name)
+			if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
 				return err
 			}
-			if err := copyTreeExcept(source, filepath.Join(backupRoot, name), excluded); err != nil {
-				return fmt.Errorf("backup %s: %w", name, err)
+			if err := copyPath(source, filepath.Join(snapshot, name)); err != nil {
+				return fmt.Errorf("snapshot %s: %w", name, err)
 			}
-			continue
 		}
-		if err := copyTree(source, filepath.Join(backupRoot, name)); err != nil {
-			return fmt.Errorf("backup %s: %w", name, err)
-		}
-	}
-	integrity := ""
-	if sqliteDatabase != "" {
-		if err := SQLiteSnapshot(ctx, sqliteDatabase, filepath.Join(backupRoot, "database.sqlite")); err != nil {
-			return fmt.Errorf("backup sqlite database: %w", err)
-		}
-		// See StandaloneAdapter.Backup: the read-back scan is deferred so the
-		// stop window stays short, and restore verifies before it swaps bytes.
-		integrity = backupIntegrityPending
-	}
-	// Snapshot the program entries too: Rollback has no release directory to
-	// switch back to, so these bytes are the only way to restore the previous
-	// installation.
-	snapshot := filepath.Join(backupRoot, "program")
-	if err := os.MkdirAll(snapshot, 0o700); err != nil {
-		return fmt.Errorf("create program snapshot: %w", err)
-	}
-	for _, name := range a.snapshotEntries() {
-		source := filepath.Join(a.Layout.Root, name)
-		if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
+		if err := snapshotWindowsResource(a.Layout.Root, snapshot); err != nil {
 			return err
 		}
-		if err := copyPath(source, filepath.Join(snapshot, name)); err != nil {
-			return fmt.Errorf("snapshot %s: %w", name, err)
+		if meter.store != nil {
+			// Only enumerate the copied program. Never re-enumerate the user's
+			// uploads, recording archive or live installation here.
+			if size, err := visitBackupTree(ctx, snapshot, "", false, nil); err == nil {
+				meter.report.FileBytes += size.bytes
+				meter.report.Files += size.files
+			}
 		}
-	}
-	if err := snapshotWindowsResource(a.Layout.Root, snapshot); err != nil {
-		return err
-	}
-	return writeBackupCompleteState(backupRoot, integrity)
+		return nil
+	})
 }
 
 // snapshotEntries is every top-level entry that Activate may replace.
-func (a *WindowsStandaloneAdapter) snapshotEntries() []string {
+func (a *WindowsStandaloneAdapter) snapshotEntries() ([]string, error) {
 	var names []string
 	items, err := os.ReadDir(a.Layout.Root)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	for _, item := range items {
-		name := item.Name()
+		name := strings.ToLower(item.Name())
 		if _, persistent := persistentEntries[name]; persistent {
 			continue
 		}
@@ -236,9 +202,9 @@ func (a *WindowsStandaloneAdapter) snapshotEntries() []string {
 			// resource 由 snapshotWindowsResource 单独快照（只留程序条目）。
 			continue
 		}
-		names = append(names, name)
+		names = append(names, item.Name())
 	}
-	return names
+	return names, nil
 }
 
 // Migrate runs the candidate backend against the live installation. The
@@ -342,12 +308,8 @@ func (a *WindowsStandaloneAdapter) Activate(ctx context.Context, record TaskReco
 	if err := activateWindowsResource(packageRoot, a.Layout.Root); err != nil {
 		return err
 	}
-	// 助手镜像不能就地替换（Windows 锁住正在运行的映像），落成旁挂文件，
-	// 由控制脚本在下次启动助手时换上（ctl.ps1 的 Install-UpdaterImage）。
-	if _, err := stageHelperImage(packageRoot, a.Layout.Root, HelperWindowsImage); err != nil {
-		return err
-	}
-	// 解包、写回证书和旁挂助手时已同步文件。这里只同步重命名所在的目录，
+	// updater 留在候选目录中，提交成功后 SyncHelper 才允许发布 .new。
+	// 解包、写回证书时已同步文件。这里只同步重命名所在的目录，
 	// 不能递归打开仍在服务的 run/updater.sock 或其他运行时文件。
 	if err := syncDirectory(a.Layout.Root); err != nil {
 		return fmt.Errorf("sync activated installation: %w", err)
@@ -407,23 +369,74 @@ func (a *WindowsStandaloneAdapter) CurrentTarget() (string, error) {
 	return "", nil
 }
 
-func (a *WindowsStandaloneAdapter) Rollback(ctx context.Context, record TaskRecord) error {
-	if err := a.runControl(ctx, standaloneUpgradeStopAction(a.Layout)); err != nil {
+// A flat installation does not have a current link. Bind recovery to its
+// actual build and, once activation could have started, the previous snapshot.
+func (a WindowsStandaloneAdapter) CheckRollbackTarget(record TaskRecord) error {
+	if !record.PreviousTargetCaptured || record.PreviousTarget != "" {
+		return errors.New("previous Windows release was not captured")
+	}
+	if err := a.Layout.validate(); err != nil {
 		return err
 	}
-	if _, err := a.programSnapshot(record); err != nil {
+	previous, err := expectedRollbackIdentity(record)
+	if err != nil {
+		return err
+	}
+	if failedBeforeMigration(record) {
+		return checkRecoveryIdentity(a.Layout.Root, previous.Version, previous.BuildID)
+	}
+	snapshot, err := a.programSnapshot(record)
+	if err != nil {
+		return err
+	}
+	if err := checkRecoveryIdentity(snapshot, previous.Version, previous.BuildID); err != nil {
+		return fmt.Errorf("previous snapshot: %w", err)
+	}
+	current, err := readInstalledIdentity(a.Layout.Root)
+	// Activation moves files individually. The version file can be absent
+	// between moves, in which case only a verified snapshot can restore it.
+	if errors.Is(err, os.ErrNotExist) && record.FailurePhase == PhaseActivating {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current.Version == previous.Version && current.BuildID == previous.BuildID {
+		return nil
+	}
+	if current.Version == record.Version && current.BuildID == record.BuildID {
+		return nil
+	}
+	return errors.New("installed Windows build no longer matches the recovery task")
+}
+
+func (a *WindowsStandaloneAdapter) Rollback(ctx context.Context, record TaskRecord) error {
+	if err := a.Layout.validate(); err != nil {
+		return err
+	}
+	// Stop and Backup cannot have replaced the program or migrated the DB.
+	// At these boundaries a snapshot may not exist yet.
+	restoreProgram := !failedBeforeMigration(record)
+	if restoreProgram {
+		if _, err := a.programSnapshot(record); err != nil {
+			return err
+		}
+	}
+	if err := a.runControl(ctx, standaloneUpgradeStopAction(a.Layout)); err != nil {
 		return err
 	}
 	if err := restoreRollbackDatabase(ctx, a.Layout, record); err != nil {
 		return err
 	}
-	if standaloneUpgradeStopAction(a.Layout) == "stop-for-upgrade" {
-		if err := a.runControl(ctx, "stop-frontend"); err != nil {
+	if restoreProgram {
+		if standaloneUpgradeStopAction(a.Layout) == "stop-for-upgrade" {
+			if err := a.runControl(ctx, "stop-frontend"); err != nil {
+				return err
+			}
+		}
+		if err := a.restoreProgramSnapshot(record); err != nil {
 			return err
 		}
-	}
-	if err := a.restoreProgramSnapshot(record); err != nil {
-		return err
 	}
 	if err := a.runControl(ctx, "start"); err != nil {
 		return err
@@ -462,7 +475,11 @@ func (a *WindowsStandaloneAdapter) restoreProgramSnapshot(record TaskRecord) err
 	}
 	// Remove payload entries that did not exist before the upgrade, so an
 	// additional directory from the new release cannot linger.
-	for _, name := range a.snapshotEntries() {
+	entries, err := a.snapshotEntries()
+	if err != nil {
+		return err
+	}
+	for _, name := range entries {
 		if _, err := os.Stat(filepath.Join(snapshot, name)); errors.Is(err, os.ErrNotExist) {
 			if removeErr := os.RemoveAll(filepath.Join(a.Layout.Root, name)); removeErr != nil {
 				return fmt.Errorf("remove new entry %s: %w", name, removeErr)

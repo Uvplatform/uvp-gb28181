@@ -81,7 +81,7 @@ func ImportArchive(ctx context.Context, input io.Reader, root string, trustedKey
 		if gzipErr != nil {
 			return StagedArtifact{}, fmt.Errorf("open upgrade gzip: %w", gzipErr)
 		}
-		defer gzipReader.Close()
+		defer func() { _ = gzipReader.Close() }()
 		expanded = gzipReader
 	}
 	expandedCounter := &countReader{r: io.LimitReader(expanded, maxArchiveExpanded+1)}
@@ -127,7 +127,7 @@ func ImportArchive(ctx context.Context, input io.Reader, root string, trustedKey
 		}
 		name, err := safeArchiveName(header.Name)
 		if err != nil {
-			if strings.ContainsAny(header.Name, `/\`) && !strings.HasPrefix(header.Name, "..") && !filepath.IsAbs(header.Name) {
+			if strings.ContainsAny(header.Name, `/\`) && !strings.HasPrefix(header.Name, "..") && !strings.HasPrefix(header.Name, "/") && !strings.HasPrefix(header.Name, `\`) && !filepath.IsAbs(header.Name) {
 				return StagedArtifact{}, fmt.Errorf("%w：条目 %q 带子目录。离线升级包是扁平的（只含 manifest.json 和一个升级产物文件），这个文件看起来是安装包，请改用 .upgrade.tar", errArchiveNotFlat, header.Name)
 			}
 			return StagedArtifact{}, err
@@ -136,7 +136,7 @@ func ImportArchive(ctx context.Context, input io.Reader, root string, trustedKey
 			return StagedArtifact{}, fmt.Errorf("upgrade archive contains duplicate entry %q", name)
 		}
 		seen[name] = struct{}{}
-		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+		if header.Typeflag != tar.TypeReg {
 			return StagedArtifact{}, fmt.Errorf("upgrade archive entry %q is not a regular file", name)
 		}
 		if header.Size < 0 || header.Size > maxArchiveExpanded {
@@ -284,7 +284,7 @@ func SaveStagedMetadata(path string, staged StagedArtifact) error {
 		return fmt.Errorf("create staged metadata: %w", err)
 	}
 	tmp := file.Name()
-	defer os.Remove(tmp)
+	defer func() { _ = os.Remove(tmp) }()
 	if _, err := file.Write(data); err != nil {
 		_ = file.Close()
 		_ = os.Remove(tmp)

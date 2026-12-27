@@ -185,7 +185,7 @@ func TestCascadeAdvancedControlGuardAndAlarmEndToEnd(t *testing.T) {
 				return uac.TrackedMessageResult{CallID: "advanced-guard-down", CSeq: "1", StatusCode: 200, Attempted: true}, nil
 			})
 			db, platform, store, service := cascadeAuthorizedControlFixture(t, "2022", sender)
-			require.NoError(t, db.AutoMigrate(&gbmodels.GbDeviceControlState{}, &gbmodels.GbAlarmResource{}, &gbmodels.GbAlarmResourceParent{}, &gbmodels.GbAlarmBinding{}))
+			require.NoError(t, db.AutoMigrate(&gbmodels.GbDeviceControlState{}, &gbmodels.GbAlarmBinding{}))
 			require.NoError(t, db.Exec("UPDATE gb_cascade_platform SET device_control_enabled=1,ptz_enabled=0 WHERE id=?", platform.ID).Error)
 			scheduler := ptz.NewScheduler(service, ptz.WithSchedulerInterval(5*time.Millisecond))
 			scheduler.Start(t.Context())

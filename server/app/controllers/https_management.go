@@ -56,7 +56,7 @@ func httpsUpload(ctx *gin.Context) ([]byte, []byte, error) {
 	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, 2*httpsconfig.MaxMaterialBytes+(64<<10))
 	err := ctx.Request.ParseMultipartForm(2 * httpsconfig.MaxMaterialBytes)
 	if ctx.Request.MultipartForm != nil {
-		defer ctx.Request.MultipartForm.RemoveAll()
+		defer func(closeResource func() error) { _ = closeResource() }(ctx.Request.MultipartForm.RemoveAll)
 	}
 	if err != nil {
 		return nil, nil, errors.New("上传失败：请求格式无效或文件超过大小限制")
@@ -73,7 +73,7 @@ func httpsUpload(ctx *gin.Context) ([]byte, []byte, error) {
 		if err != nil {
 			return nil, errors.New("无法读取上传文件")
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		b, err := io.ReadAll(io.LimitReader(f, httpsconfig.MaxMaterialBytes+1))
 		if err != nil || len(b) > httpsconfig.MaxMaterialBytes {
 			return nil, errors.New("无法读取上传文件或文件过大")

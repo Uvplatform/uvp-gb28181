@@ -1,12 +1,12 @@
 package models_test
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -110,7 +110,7 @@ func TestCascadeMigrationContracts(t *testing.T) {
 		"2026-08-10-gb-cascade-postgresql.sql",
 		"2026-08-10-gb-cascade-sqlserver.sql",
 	} {
-		body, err := os.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
+		body, err := testsql.ReadFile(filepath.Join(root, "resource/database/gb28181/migrations", name))
 		require.NoError(t, err, name)
 		text := strings.ToLower(string(body))
 		for _, token := range []string{

@@ -38,7 +38,7 @@ func TestPackagedZLMRelay(t *testing.T) {
 				}
 				backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if ctx.Err() != nil {
-						http.Error(w, "expired", 410)
+						http.Error(w, "expired", http.StatusGone)
 						return
 					}
 					_ = relay(ctx, w, base+"/probe/live.live.flv")
@@ -50,7 +50,7 @@ func TestPackagedZLMRelay(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				header := make([]byte, 3)
 				if _, err = io.ReadFull(resp.Body, header); err != nil || string(header) != "FLV" {
 					t.Fatalf("invalid FLV: %q %v", header, err)
@@ -85,7 +85,7 @@ func TestPackagedZLMRelay(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				again.Body.Close()
+				_ = again.Body.Close()
 				if again.StatusCode != 410 {
 					t.Fatalf("new access status=%d", again.StatusCode)
 				}
@@ -101,7 +101,7 @@ func TestPackagedZLMRelay(t *testing.T) {
 			resp, err := client.Get(playlistURL)
 			if err == nil {
 				data, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				if resp.StatusCode == 200 && strings.Contains(string(data), "#EXTINF:") {
 					playlist = string(data)
 					break
@@ -132,7 +132,7 @@ func TestPackagedZLMRelay(t *testing.T) {
 		defer cancel()
 		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if ctx.Err() != nil {
-				http.Error(w, "expired", 410)
+				http.Error(w, "expired", http.StatusGone)
 				return
 			}
 			if r.URL.Path == "/segment/0" {
@@ -148,7 +148,7 @@ func TestPackagedZLMRelay(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,7 +160,7 @@ func TestPackagedZLMRelay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != 410 {
 			t.Fatalf("expired segment status=%d", resp.StatusCode)
 		}
@@ -236,10 +236,10 @@ func launchFixture(t *testing.T, cmd *exec.Cmd) {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err = cmd.Start(); err != nil {
-		logFile.Close()
+		_ = logFile.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { stopFixture(cmd); logFile.Close() })
+	t.Cleanup(func() { stopFixture(cmd); _ = logFile.Close() })
 }
 
 // Do not leave child media processes alive when a failed probe is torn down.

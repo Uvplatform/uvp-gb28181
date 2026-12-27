@@ -40,7 +40,7 @@ const invokeStop = psFunction('Invoke-Stop');
 test('ctl.ps1 托盘/标记路径与 Go 侧 flag 文件名一致', () => {
   assert.match(ctl, /\$TrayExe\s*=\s*Join-Path \$Root 'UVP-GB28181\.exe'/);
   assert.match(ctl, /\$TrayRespawnFlag\s*=\s*Join-Path \$RunDir 'tray-respawn\.flag'/);
-  assert.match(launcherShared, /upgradeLauncherRespawnFlag\s*=\s*"tray-respawn\.flag"/);
+  assert.match(launcherWindows, /upgradeLauncherRespawnFlag\s*=\s*"tray-respawn\.flag"/);
   assert.match(launcherShared, /upgradeLauncherImage\s*=\s*"UVP-GB28181\.exe"/);
 });
 

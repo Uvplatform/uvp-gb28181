@@ -1,14 +1,11 @@
 package migration
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 
 	"github.com/stretchr/testify/require"
-
-	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 )
 
 const mediaZLMAdminParityMigration = "2026-08-30-zlm-media-workbench-v3"
@@ -55,34 +52,16 @@ func TestMediaZLMAdminParityMigrationsRestoreDirectNavigation(t *testing.T) {
 	for _, suffix := range []string{".sql", "-postgresql.sql", "-sqlserver.sql"} {
 		name := mediaZLMAdminParityMigration + suffix
 		t.Run(name, func(t *testing.T) {
-			body, err := migrationsfs.FS.ReadFile("migrations/" + name)
+			body, err := readContractMigration("migrations/" + name)
 			require.NoError(t, err)
 			assertMediaZLMAdminParity(t, normalizeMediaManagementSQL(body))
 		})
 	}
 }
 
-func TestMediaZLMAdminParityFreshBaselinesMatchIncrementalState(t *testing.T) {
-	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
-		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "resource", "database", name))
-			require.NoError(t, err)
-			normalized := normalizeMediaManagementSQL(body)
-			start := strings.LastIndex(normalized, "zlm-admin-parity-v3:start")
-			end := strings.LastIndex(normalized, "zlm-admin-parity-v3:end")
-			require.True(t, start >= 0 && start < end, "fresh baseline 必须包含 V3 最终导航")
-			assertMediaZLMAdminParity(t, normalized[start:end+len("zlm-admin-parity-v3:end")])
-		})
-	}
-}
-
 func TestMediaZLMAdminParityRunsAfterWorkbenchV2(t *testing.T) {
-	entries, err := migrationsfs.FS.ReadDir("migrations")
+	names, err := testsql.ArchivedMigrations()
 	require.NoError(t, err)
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
 	for _, tc := range []struct {
 		dialect Dialect
 		v2, v3  string

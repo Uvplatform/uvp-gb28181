@@ -137,7 +137,7 @@ func TestDeviceConfigsReadDoesNotPairOldSnapshotWithCompletedRead(t *testing.T) 
 			}).Error
 		}))
 	}))
-	t.Cleanup(func() { fixture.db.Callback().Query().Remove(callback) })
+	t.Cleanup(func() { _ = fixture.db.Callback().Query().Remove(callback) })
 	router := gin.New()
 	router.GET("/channel/:id/device-configs", fixture.controller.GetChannelDeviceConfigs)
 	read := func() (string, time.Time) {

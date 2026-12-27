@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -12,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -328,11 +328,11 @@ func upgradeHistoryRequest(ctx *gin.Context) (int, int, bool) {
 	return page, size, true
 }
 
-func newUpgradeHistoryPage(page, size, total int, records []upgrade.TaskRecord) upgradeHistoryPage {
+func newUpgradeHistoryPage(page, size, total int, records []upgrade.TaskRecord, reports upgrade.BackupReports) upgradeHistoryPage {
 	if total < len(records) {
 		total = len(records)
 	}
-	return upgradeHistoryPage{Page: page, PageSize: size, Total: total, Tasks: publicUpgradeTasks(records)}
+	return upgradeHistoryPage{Page: page, PageSize: size, Total: total, Tasks: publicUpgradeTasks(records, reports)}
 }
 
 // upgradeHistoryPage 通过助手取一页历史任务。
@@ -341,7 +341,7 @@ func (c *ServiceUpgradeController) upgradeHistoryPage(ctx context.Context, page,
 		Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionTaskList, Page: page, PageSize: size,
 	})
 	if err == nil && response.OK {
-		return newUpgradeHistoryPage(page, size, response.TaskTotal, response.Tasks), nil
+		return newUpgradeHistoryPage(page, size, response.TaskTotal, response.Tasks, response.Backups), nil
 	}
 	// ⛔ 老助手用 DisallowUnknownFields 解码请求，收到 page/page_size 会直接报
 	//    "unknown field"，不是空列表。升级窗口内业务进程可能比助手新，这条回退
@@ -359,15 +359,46 @@ func (c *ServiceUpgradeController) upgradeHistoryPage(ctx context.Context, page,
 		return upgradeHistoryPage{}, upgradeRPCResponseError(fallback)
 	}
 	records, total := upgrade.PageTasks(fallback.Tasks, page, size)
-	return newUpgradeHistoryPage(page, size, total, records), nil
+	return newUpgradeHistoryPage(page, size, total, records, fallback.Backups), nil
+}
+
+func (c *ServiceUpgradeController) manualImageUpgrade() bool {
+	switch c.deployment() {
+	case "docker", "compose":
+		return true
+	default:
+		return false
+	}
+}
+
+// RequireUpgradeAssistant blocks old clients before an upload, task or RPC can start.
+func (c *ServiceUpgradeController) RequireUpgradeAssistant(ctx *gin.Context) {
+	if c.manualImageUpgrade() {
+		ctx.AbortWithStatusJSON(http.StatusConflict, gin.H{
+			"code": 1, "message": "Docker 部署不支持页面内在线升级或离线升级，请在宿主机上更换镜像并重建容器。",
+		})
+		return
+	}
+	ctx.Next()
 }
 
 func (c *ServiceUpgradeController) Status(ctx *gin.Context) {
+	if c.manualImageUpgrade() {
+		c.Success(ctx, gin.H{
+			"current": c.currentVersionPayload(), "deployment": c.deployment(),
+			"releaseSourceConfigured": false,
+			"capabilities": gin.H{
+				"onlineCheck": false, "offlineImport": false, "apply": false, "rollback": false, "updaterProtocol": 0,
+			},
+			"tasks": []any{}, "events": []any{}, "taskTotal": 0,
+		})
+		return
+	}
 	historyPage, historySize, withHistory := upgradeHistoryRequest(ctx)
 	if !c.local {
 		response, err := c.callUpgradeRPC(ctx.Request.Context(), upgrade.ProtocolRequest{Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionStatus})
 		if err != nil {
-			c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+			c.failHelperRPC(ctx, err)
 			return
 		}
 		if !response.OK {
@@ -398,8 +429,9 @@ func (c *ServiceUpgradeController) Status(ctx *gin.Context) {
 			"deployment":              status.Deployment,
 			"releaseSourceConfigured": status.ReleaseSourceConfigured,
 			"capabilities":            gin.H{"onlineCheck": status.OnlineCheck, "offlineImport": status.OfflineImport, "apply": updaterErr == nil, "rollback": updaterErr == nil, "updaterProtocol": upgrade.UpdaterProtocolVersion},
-			"activeTask":              publicUpgradeTask(status.ActiveTask),
-			"tasks":                   publicUpgradeTasks(tasks),
+			"activeTask":              publicTaskWithBackup(status.ActiveTask, response.Backups),
+			"rollbackTaskId":          status.RollbackTaskID,
+			"tasks":                   publicUpgradeTasks(tasks, response.Backups),
 			"taskTotal":               taskTotal,
 			"events":                  status.Events,
 		}
@@ -444,13 +476,13 @@ func (c *ServiceUpgradeController) Status(ctx *gin.Context) {
 		"releaseSourceConfigured": strings.HasPrefix(c.releaseSourceValue(), "https://"),
 		"capabilities":            gin.H{"onlineCheck": c.check != nil || c.configuredCheck() != nil, "offlineImport": len(c.trustedKeys()) > 0, "apply": updaterErr == nil, "rollback": updaterErr == nil, "updaterProtocol": 1},
 		"activeTask":              publicUpgradeTask(activeTask(records)),
-		"tasks":                   publicUpgradeTasks(upgrade.RecentTaskSummaries(records, upgrade.StatusTaskLimit)),
+		"tasks":                   publicUpgradeTasks(upgrade.RecentTaskSummaries(records, upgrade.StatusTaskLimit), nil),
 		"taskTotal":               len(records),
 		"events":                  events,
 	}
 	if withHistory {
 		paged, total := upgrade.PageTasks(records, historyPage, historySize)
-		payload["history"] = newUpgradeHistoryPage(historyPage, historySize, total, paged)
+		payload["history"] = newUpgradeHistoryPage(historyPage, historySize, total, paged, nil)
 	}
 	c.Success(ctx, payload)
 }
@@ -476,7 +508,7 @@ func (c *ServiceUpgradeController) MigrationPlan(ctx *gin.Context) {
 		c.FailAndAbort(ctx, "迁移计划不可用", errors.New("database is not configured"), http.StatusServiceUnavailable)
 		return
 	}
-	dialect := strings.ToLower(db.Dialector.Name())
+	dialect := strings.ToLower(db.Name())
 	if dialect == "postgres" {
 		dialect = "postgresql"
 	}
@@ -580,7 +612,7 @@ func (c *ServiceUpgradeController) importViaUpgradeHelper(ctx *gin.Context) {
 		} else if missing || isUpgradeRPCConnectFailure(err) {
 			removeUpgradeInboxFile(tokenPath)
 		}
-		c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+		c.failHelperRPC(ctx, err)
 		return
 	}
 	if !response.OK {
@@ -620,7 +652,22 @@ func (c *ServiceUpgradeController) recoverImportAfterRPCLoss(ctx *gin.Context, t
 	if response.OK && response.Import != nil {
 		return response.Import, false
 	}
-	return nil, !response.OK && strings.Contains(strings.ToLower(response.Error), "not found")
+	return nil, missingImport(response, token)
+}
+
+func (c *ServiceUpgradeController) failHelperRPC(ctx *gin.Context, err error) {
+	var n net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &n) && n.Timeout()) {
+		c.FailAndAbort(ctx, "升级助手响应超时，请刷新状态确认任务进度", err, http.StatusGatewayTimeout)
+		return
+	}
+	c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+}
+
+func missingImport(response upgrade.ProtocolResponse, id string) bool {
+	// Protocol v1 does not carry an error code. Never discard the user's
+	// upload token on an unreadable index or an unavailable helper.
+	return !response.OK && (response.Error == "import not found" || response.Error == fmt.Sprintf("import %q not found", id))
 }
 
 func isUpgradeRPCConnectFailure(err error) bool {
@@ -638,11 +685,15 @@ func (c *ServiceUpgradeController) GetImport(ctx *gin.Context) {
 		ImportID: importIDFromContext(ctx),
 	})
 	if err != nil {
-		c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+		c.failHelperRPC(ctx, err)
+		return
+	}
+	if missingImport(response, importIDFromContext(ctx)) {
+		c.FailAndAbort(ctx, "导入任务不存在", upgradeRPCResponseError(response), http.StatusNotFound)
 		return
 	}
 	if !response.OK || response.Import == nil {
-		c.FailAndAbort(ctx, "导入任务不存在", upgradeRPCResponseError(response), http.StatusNotFound)
+		c.FailAndAbort(ctx, "暂时无法读取导入任务", upgradeRPCResponseError(response), http.StatusBadGateway)
 		return
 	}
 	c.Success(ctx, publicUpgradeImport(response.Import))
@@ -713,7 +764,7 @@ func (c *ServiceUpgradeController) Check(ctx *gin.Context) {
 	if !c.local {
 		response, err := c.callUpgradeRPC(ctx.Request.Context(), upgrade.ProtocolRequest{Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionCheck})
 		if err != nil {
-			c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+			c.failHelperRPC(ctx, err)
 			return
 		}
 		if !response.OK || response.Check == nil {
@@ -788,14 +839,14 @@ func (c *ServiceUpgradeController) CreateTask(ctx *gin.Context) {
 			},
 		})
 		if err != nil {
-			c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+			c.failHelperRPC(ctx, err)
 			return
 		}
 		if !response.OK || response.Task == nil {
 			c.FailAndAbort(ctx, "创建升级任务失败", upgradeRPCResponseError(response), http.StatusConflict)
 			return
 		}
-		c.SuccessWithMessage(ctx, "升级任务已受理", publicUpgradeTask(response.Task))
+		c.SuccessWithMessage(ctx, "升级任务已受理", publicTaskWithBackup(response.Task, response.Backups))
 		return
 	}
 	store, err := c.ensureStore()
@@ -990,13 +1041,9 @@ func (c *ServiceUpgradeController) failPendingTask(taskID string, cause error) {
 		return
 	}
 	store, err := c.ensureStore()
-	if err != nil || store.Cancel(taskID) != nil {
-		return
+	if err == nil {
+		_ = store.FailPreparation(taskID, cause)
 	}
-	_ = store.UpdateMetadata(taskID, func(task *upgrade.TaskRecord) error {
-		task.Error = cause.Error()
-		return nil
-	})
 }
 
 func (c *ServiceUpgradeController) ensureTaskMetadata(taskID string, update func(*upgrade.TaskRecord)) error {
@@ -1117,7 +1164,7 @@ func verifyStagedFile(staged upgrade.StagedArtifact) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if staged.Size < 0 || staged.Size > 8<<30 {
 		return errors.New("staged artifact size is invalid")
 	}
@@ -1137,14 +1184,14 @@ func (c *ServiceUpgradeController) GetTask(ctx *gin.Context) {
 	if !c.local {
 		response, err := c.callUpgradeRPC(ctx.Request.Context(), upgrade.ProtocolRequest{Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionGetTask, TaskID: ctx.Param("id")})
 		if err != nil {
-			c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+			c.failHelperRPC(ctx, err)
 			return
 		}
 		if !response.OK || response.Task == nil {
 			c.FailAndAbort(ctx, "升级任务不存在", upgradeRPCResponseError(response), http.StatusNotFound)
 			return
 		}
-		c.Success(ctx, publicUpgradeTask(response.Task))
+		c.Success(ctx, publicTaskWithBackup(response.Task, response.Backups))
 		return
 	}
 	store, err := c.ensureStore()
@@ -1164,14 +1211,14 @@ func (c *ServiceUpgradeController) CancelTask(ctx *gin.Context) {
 	if !c.local {
 		response, err := c.callUpgradeRPC(ctx.Request.Context(), upgrade.ProtocolRequest{Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionCancel, TaskID: ctx.Param("id")})
 		if err != nil {
-			c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+			c.failHelperRPC(ctx, err)
 			return
 		}
 		if !response.OK {
 			c.FailAndAbort(ctx, "当前阶段不可取消", upgradeRPCResponseError(response), http.StatusConflict)
 			return
 		}
-		c.SuccessWithMessage(ctx, "升级任务已取消", publicUpgradeTask(response.Task))
+		c.SuccessWithMessage(ctx, "升级任务已取消", publicTaskWithBackup(response.Task, response.Backups))
 		return
 	}
 	store, err := c.ensureStore()
@@ -1203,14 +1250,14 @@ func (c *ServiceUpgradeController) ApplyTask(ctx *gin.Context) {
 	}
 	response, err := c.callUpgradeRPC(ctx.Request.Context(), upgrade.ProtocolRequest{Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionApply, TaskID: record.TaskID, TargetDigest: record.TargetDigest, Confirmation: true})
 	if err != nil {
-		c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+		c.failHelperRPC(ctx, err)
 		return
 	}
 	if !response.OK {
 		c.FailAndAbort(ctx, "升级助手拒绝应用", errors.New(response.Error), http.StatusConflict)
 		return
 	}
-	c.SuccessWithMessage(ctx, "升级已提交给助手", publicUpgradeTask(response.Task))
+	c.SuccessWithMessage(ctx, "升级已提交给助手", publicTaskWithBackup(response.Task, response.Backups))
 }
 
 func (c *ServiceUpgradeController) authorizeManualApply(ctx context.Context, record upgrade.TaskRecord) error {
@@ -1232,23 +1279,28 @@ func (c *ServiceUpgradeController) RollbackTask(ctx *gin.Context) {
 	if err != nil {
 		return
 	}
+	// A new business server may still be paired with the previous helper.
+	if record.Phase != upgrade.PhaseRolledBack && !upgrade.CanRequestRollback(record) {
+		c.FailAndAbort(ctx, "仅允许回退尚未恢复的切换任务", errors.New("task is not in recovery"), http.StatusConflict)
+		return
+	}
 	response, err := c.callUpgradeRPC(ctx.Request.Context(), upgrade.ProtocolRequest{Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionRollback, TaskID: record.TaskID})
 	if err != nil {
-		c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+		c.failHelperRPC(ctx, err)
 		return
 	}
 	if !response.OK {
 		c.FailAndAbort(ctx, "升级助手拒绝回退", errors.New(response.Error), http.StatusConflict)
 		return
 	}
-	c.SuccessWithMessage(ctx, "回退已提交给助手", publicUpgradeTask(response.Task))
+	c.SuccessWithMessage(ctx, "回退已提交给助手", publicTaskWithBackup(response.Task, response.Backups))
 }
 
 func (c *ServiceUpgradeController) getTask(ctx *gin.Context) (upgrade.TaskRecord, error) {
 	if !c.local {
 		response, err := c.callUpgradeRPC(ctx.Request.Context(), upgrade.ProtocolRequest{Protocol: upgrade.UpdaterProtocolVersion, Action: upgrade.ActionGetTask, TaskID: ctx.Param("id")})
 		if err != nil {
-			c.FailAndAbort(ctx, "升级助手不可用", err, http.StatusServiceUnavailable)
+			c.failHelperRPC(ctx, err)
 			return upgrade.TaskRecord{}, err
 		}
 		if !response.OK || response.Task == nil {
@@ -1309,7 +1361,7 @@ func normalizeEnvironmentDatabase(dialect string) string {
 func (c *ServiceUpgradeController) Environment(ctx *gin.Context) {
 	database := ""
 	if db := app.DB(); db != nil && db.Dialector != nil {
-		database = normalizeEnvironmentDatabase(db.Dialector.Name())
+		database = normalizeEnvironmentDatabase(db.Name())
 	}
 	c.Success(ctx, gin.H{
 		"deployment": c.deployment(),
@@ -1405,7 +1457,7 @@ func (c *ServiceUpgradeController) stagingRoot() string {
 	return filepath.Join(upgradeStateRoot(c.versionPath), "staging")
 }
 
-const maxUpgradeUploadSize int64 = 8 << 30
+const maxUpgradeUploadSize = upgrade.MaxUploadSize
 
 func (c *ServiceUpgradeController) inboxRoot() string {
 	if value := strings.TrimSpace(os.Getenv("UVP_UPGRADE_INBOX")); value != "" {
@@ -1423,80 +1475,9 @@ func (c *ServiceUpgradeController) inboxRoot() string {
 	return filepath.Join(upgradeStateRoot(c.versionPath), "staging")
 }
 
-func validateUpgradeInboxDirectory(root string) error {
-	root = filepath.Clean(root)
-	if !filepath.IsAbs(root) || root == "." {
-		return errors.New("upgrade inbox root must be an absolute path")
-	}
-	info, err := os.Lstat(root)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("upgrade inbox root must be a real directory")
-	}
-	return nil
-}
-
+func validateUpgradeInboxDirectory(root string) error { return upgrade.ValidateInboxDirectory(root) }
 func writeUpgradeInboxUpload(ctx context.Context, root string, input io.Reader) (string, error) {
-	if err := validateUpgradeInboxDirectory(root); err != nil {
-		return "", err
-	}
-	if input == nil {
-		return "", errors.New("upgrade upload is required")
-	}
-	temporary, err := os.CreateTemp(root, ".upload-*")
-	if err != nil {
-		return "", fmt.Errorf("create upgrade inbox temporary file: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	committed := ""
-	defer func() {
-		_ = temporary.Close()
-		if committed == "" {
-			_ = os.Remove(temporaryPath)
-		}
-	}()
-	written, err := io.Copy(temporary, io.LimitReader(input, maxUpgradeUploadSize+1))
-	if err != nil {
-		return "", fmt.Errorf("read upgrade upload: %w", err)
-	}
-	if written > maxUpgradeUploadSize {
-		return "", fmt.Errorf("upgrade upload exceeds %d bytes", maxUpgradeUploadSize)
-	}
-	if err := temporary.Sync(); err != nil {
-		return "", fmt.Errorf("sync upgrade upload: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return "", fmt.Errorf("close upgrade upload: %w", err)
-	}
-	for attempt := 0; attempt < 3; attempt++ {
-		var raw [16]byte
-		if _, err := rand.Read(raw[:]); err != nil {
-			return "", fmt.Errorf("create upgrade inbox token: %w", err)
-		}
-		token := hex.EncodeToString(raw[:])
-		destination := filepath.Join(root, token)
-		if _, err := os.Lstat(destination); err == nil {
-			continue
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", err
-		}
-		if err := os.Rename(temporaryPath, destination); err != nil {
-			if errors.Is(err, os.ErrExist) {
-				continue
-			}
-			return "", fmt.Errorf("commit upgrade upload: %w", err)
-		}
-		committed = destination
-		if err := syncUpgradeDirectory(root); err != nil {
-			_ = os.Remove(destination)
-			committed = ""
-			return "", fmt.Errorf("sync upgrade inbox: %w", err)
-		}
-		return destination, nil
-	}
-	return "", errors.New("unable to allocate upgrade inbox token")
+	return upgrade.WriteInboxUpload(ctx, root, input)
 }
 
 // syncUpgradeDirectory delegates to the upgrade package so that the platform
@@ -1646,21 +1627,22 @@ func activeTask(records []upgrade.TaskRecord) *upgrade.TaskRecord {
 // internals, preflight snapshots, compatibility declarations, and policy
 // credentials.
 type publicUpgradeTaskRecord struct {
-	ReleaseNotes   string            `json:"release_notes,omitempty"`
-	PublishedAt    string            `json:"published_at,omitempty"`
-	TaskID         string            `json:"task_id"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	Actor          string            `json:"actor"`
-	TargetDigest   string            `json:"target_digest"`
-	Source         string            `json:"source,omitempty"`
-	Version        string            `json:"version,omitempty"`
-	BuildID        string            `json:"build_id,omitempty"`
-	Phase          upgrade.TaskPhase `json:"phase"`
-	FailurePhase   upgrade.TaskPhase `json:"failure_phase,omitempty"`
-	Committed      bool              `json:"committed"`
-	Error          string            `json:"error,omitempty"`
-	PolicyVersion  uint64            `json:"policy_version,omitempty"`
-	UpdatedAt      string            `json:"updated_at,omitempty"`
+	Backup         *upgrade.BackupReport `json:"backup,omitempty"`
+	ReleaseNotes   string                `json:"release_notes,omitempty"`
+	PublishedAt    string                `json:"published_at,omitempty"`
+	TaskID         string                `json:"task_id"`
+	IdempotencyKey string                `json:"idempotency_key"`
+	Actor          string                `json:"actor"`
+	TargetDigest   string                `json:"target_digest"`
+	Source         string                `json:"source,omitempty"`
+	Version        string                `json:"version,omitempty"`
+	BuildID        string                `json:"build_id,omitempty"`
+	Phase          upgrade.TaskPhase     `json:"phase"`
+	FailurePhase   upgrade.TaskPhase     `json:"failure_phase,omitempty"`
+	Committed      bool                  `json:"committed"`
+	Error          string                `json:"error,omitempty"`
+	PolicyVersion  uint64                `json:"policy_version,omitempty"`
+	UpdatedAt      string                `json:"updated_at,omitempty"`
 }
 
 type publicUpgradeImportRecord struct {
@@ -1734,16 +1716,24 @@ func publicUpgradeTask(record *upgrade.TaskRecord) *publicUpgradeTaskRecord {
 	return &publicUpgradeTaskRecord{
 		TaskID: record.TaskID, IdempotencyKey: record.IdempotencyKey, Actor: record.Actor,
 		TargetDigest: record.TargetDigest, Source: record.Source, Version: record.Version,
-		BuildID: record.BuildID, Phase: record.Phase, FailurePhase: record.FailurePhase,
+		BuildID: record.BuildID, Phase: record.ReportedPhase(), FailurePhase: record.FailurePhase,
 		Committed: record.Committed, Error: record.Error, PolicyVersion: record.PolicyVersion,
 		UpdatedAt: record.UpdatedAt, ReleaseNotes: record.ReleaseNotes, PublishedAt: record.PublishedAt,
 	}
 }
 
-func publicUpgradeTasks(records []upgrade.TaskRecord) []*publicUpgradeTaskRecord {
+func publicTaskWithBackup(record *upgrade.TaskRecord, reports upgrade.BackupReports) *publicUpgradeTaskRecord {
+	task := publicUpgradeTask(record)
+	if task != nil {
+		task.Backup = reports.For(task.TaskID)
+	}
+	return task
+}
+
+func publicUpgradeTasks(records []upgrade.TaskRecord, reports upgrade.BackupReports) []*publicUpgradeTaskRecord {
 	result := make([]*publicUpgradeTaskRecord, 0, len(records))
 	for i := range records {
-		result = append(result, publicUpgradeTask(&records[i]))
+		result = append(result, publicTaskWithBackup(&records[i], reports))
 	}
 	return result
 }

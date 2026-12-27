@@ -138,9 +138,3 @@ func TestNftBackendSetSIPPortRewritesTableAndRollsBackOnFailure(t *testing.T) {
 	require.Error(t, backend.SetSIPPort(context.Background(), 5061))
 	require.Equal(t, uint16(5060), backend.Port())
 }
-
-func mustPort(t *testing.T, backend *reconfigurableMemoryBackend) uint16 {
-	t.Helper()
-	port, _, _ := backend.snapshot()
-	return port
-}

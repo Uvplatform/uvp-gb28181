@@ -155,6 +155,10 @@ func shouldSkipLog(c *gin.Context) bool {
 		return true
 	}
 
+	// 高频、只读的顶栏采样不写入操作日志。
+	if path == "/api/system/resources" && c.Request.Method == "GET" {
+		return true
+	}
 	// 跳过静态文件、健康检查等请求
 	skipPaths := []string{
 		"/swagger/",

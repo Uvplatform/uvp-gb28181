@@ -10,10 +10,6 @@ import (
 	"uvplatform.com/uvp-gb28181/internal/upgrade/tlsrecovery"
 )
 
-// windowsVendorDir 是发布包里的第三方运行时目录；升级时整目录换新，但其中
-// 混着客户上传的 HTTPS 证书等运行期 TLS 材料（出包时已从包内删掉）。
-const windowsVendorDir = "vendor"
-
 // windowsVendorTLSFiles 是 vendor 下必须跨升级保留的 TLS 文件（相对安装根）。
 // ⛔ 替换整个 vendor 会把它们删掉，随后控制脚本用包内自签证书补位 ⇒
 //

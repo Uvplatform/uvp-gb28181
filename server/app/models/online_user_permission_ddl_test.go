@@ -1,12 +1,12 @@
 package models
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
 )
 
 func TestOnlineUserPermissionMigrations(t *testing.T) {
@@ -17,7 +17,7 @@ func TestOnlineUserPermissionMigrations(t *testing.T) {
 		"2026-08-17-online-user-permissions-sqlserver.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, filename))
+			body, err := testsql.ReadFile(filepath.Join(root, filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			for _, token := range []string{
@@ -44,7 +44,7 @@ func TestOnlineUserPermissionDownMigrationsDeleteInDependencyOrder(t *testing.T)
 		"2026-08-17-online-user-permissions-sqlserver-down.sql",
 	} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, filename))
+			body, err := testsql.ReadFile(filepath.Join(root, filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			positions := []int{
@@ -72,7 +72,7 @@ func TestOnlineUserFreshInstallSnapshots(t *testing.T) {
 	root := filepath.Join("..", "..", "resource", "database")
 	for _, filename := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql"} {
 		t.Run(filename, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join(root, filename))
+			body, err := testsql.ReadFile(filepath.Join(root, filename))
 			require.NoError(t, err)
 			sql := strings.ToLower(string(body))
 			for _, token := range []string{

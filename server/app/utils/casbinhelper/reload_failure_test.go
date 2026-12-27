@@ -136,7 +136,7 @@ func TestSuccessfulInitializationClearsReloadFailure(t *testing.T) {
 	pool, err := db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 	require.NoError(t, helper.InitCasbin(db, testModelConfig))
 	defer helper.Close()
 	require.NoError(t, helper.AddRolesForUserByID(7, []uint{1}))

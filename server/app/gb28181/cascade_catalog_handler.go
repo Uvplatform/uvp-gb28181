@@ -405,7 +405,7 @@ func newCascadeMessageHandler(store *repository.GormRepository, clients *cascade
 					zap.String("call_id", cascadeCallID(req)),
 					zap.String("peer", cascadePeerLabel(req)),
 				}, details...)
-				app.ZapLog.Warn("级联设备控制被拒绝: "+reason, fields...)
+				app.ZapLog.Warn("级联设备控制被拒绝", fields...)
 			}
 			_ = tx.Respond(sip.NewResponseFromRequest(req, code, reason, nil))
 			return true

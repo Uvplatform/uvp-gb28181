@@ -18,16 +18,27 @@ package migration
 // 避免移植时撞名（同名文件 + 同名函数 = 重复声明）。
 
 import (
-	"os"
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uvplatform.com/uvp-gb28181/internal/testsql"
+	migrationsfs "uvplatform.com/uvp-gb28181/resource/database/gb28181"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func readContractMigration(name string) ([]byte, error) {
+	body, err := migrationsfs.FS.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return testsql.ReadArchived(name)
+	}
+	return body, err
+}
 
 // openWorkRecordingPermissionSQLite 开一个内存 sqlite 用于真跑迁移语句。
 // `SetMaxOpenConns(1)` 是必须的：内存库在连接关闭时销毁，多连接会各自看到不同的库。
@@ -68,7 +79,7 @@ func seedWorkRecordingPermissionSchema(t *testing.T, db *gorm.DB) {
 // 所以 `go test` 必须在本包目录内跑（用包路径跑即可，Go 会把工作目录设成包目录）。
 func readWorkRecordingPermissionMigration(t *testing.T, name string) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", name))
+	body, err := testsql.ReadFile(filepath.Join("../../../resource/database/gb28181/migrations", name))
 	require.NoError(t, err)
 	return string(body)
 }
@@ -77,7 +88,7 @@ func readWorkRecordingPermissionMigration(t *testing.T, name string) string {
 // 不受排版与方言写法影响。注意它会把换行折成空格 —— 所以**不能**用它切分语句
 // （切分要用原始文本，见 `splitStatements`）。
 func normalizeWorkRecordingPermissionSQL(sql string) string {
-	return strings.Join(strings.Fields(strings.ToLower(strings.NewReplacer("`", "", "[", "", "]", "").Replace(sql))), " ")
+	return strings.Join(strings.Fields(strings.ToLower(strings.NewReplacer("`", "", "[", "", "]", "", `"`, "", "N'", "'").Replace(sql))), " ")
 }
 
 // sqliteWorkRecordingPermissionSQL 把 MySQL/SQLServer 方言的写法改写成 sqlite 能跑的等价物：

@@ -73,7 +73,7 @@ func DiscoveryDB(ctx context.Context, db *gorm.DB) (*gorm.DB, bool) {
 		return q, false
 	}
 	// WithContext clones both Config and Statement; keep the caller untouched.
-	q.Config.ConnPool = p.reader
+	q.ConnPool = p.reader
 	q.Statement.ConnPool = p.reader
 	return q, true
 }

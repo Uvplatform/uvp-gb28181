@@ -368,7 +368,8 @@ func readExternIPIni(path string) (value string, found bool, err error) {
 // syncExternIPIni 把 ip 写进 config.ini 的 [rtc] externIP，返回旧值与是否改动。
 //
 // ⛔ 按段落定位（不能用 ini 解析库：这份 ini 有重名段 [general]）；
-//   键不存在时**报错而不是新增** —— 新增会掩盖"配置文件根本不是我们以为的那份"。
+//
+//	键不存在时**报错而不是新增** —— 新增会掩盖"配置文件根本不是我们以为的那份"。
 func syncExternIPIni(path, ip string) (old string, changed bool, err error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

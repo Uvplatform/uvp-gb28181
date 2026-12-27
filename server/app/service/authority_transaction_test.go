@@ -51,7 +51,7 @@ func TestAuthorityTransactionRollsBackBusinessAndPolicyTogether(t *testing.T) {
 	raw, err := db.DB()
 	require.NoError(t, err)
 	raw.SetMaxOpenConns(1)
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	oldConfig, oldDB := app.ConfigYml, app.GormDbSqlite
 	app.ConfigYml, app.GormDbSqlite = authorityTestConfig{}, db
 	defer func() { app.ConfigYml, app.GormDbSqlite = oldConfig, oldDB }()
@@ -87,7 +87,7 @@ func TestAuthorityRevocationAndQuickRegrantCannotReviveLink(t *testing.T) {
 	raw, err := db.DB()
 	require.NoError(t, err)
 	raw.SetMaxOpenConns(1)
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	previousConfig, previousDB := app.ConfigYml, app.GormDbSqlite
 	app.ConfigYml, app.GormDbSqlite = authorityTestConfig{}, db
 	defer func() { app.ConfigYml, app.GormDbSqlite = previousConfig, previousDB }()

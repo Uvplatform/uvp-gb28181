@@ -31,8 +31,8 @@ func TestDialectOfRecognizesSQLite(t *testing.T) {
 	// 两种形态都要覆盖 —— DialectOf 是 type switch，生产上可能拿到
 	// 值形式（sqlite.Open 的返回值）或指针形式（&sqlite.Dialector{}）。
 	cases := map[string]gorm.Dialector{
-	 "指针形态": &sqlite.Dialector{},
-	 "值形态":   sqlite.Dialector{},
+		"指针形态": &sqlite.Dialector{},
+		"值形态":  sqlite.Dialector{},
 	}
 	for name, dialector := range cases {
 		if got := DialectOf(dialector); got != DialectSQLite {

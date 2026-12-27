@@ -34,6 +34,13 @@ const runtimeError = computed(() => setup.status.value?.runtime?.errorSummary ??
 const step = ref(1);
 // reloadError 用于保存后热启动失败时,把后端的错误信息展示在 Modal 里,让用户改端口/IP 后重试.
 const reloadError = ref("");
+const stepBody = ref<HTMLElement | null>(null);
+
+// 切换步骤或启动失败后，从顶部展示新内容，避免沿用上一步的滚动位置。
+watch([step, reloadError], () => {
+  const body = stepBody.value?.closest(".arco-modal-body");
+  if (body) body.scrollTop = 0;
+});
 
 const canNext = computed(() => {
   if (step.value === 1) return setup.form.deploymentMode !== "";
@@ -144,7 +151,11 @@ function skipLater() {
     unmount-on-close
     @cancel="skipLater"
   >
-    <div v-if="!editing" class="sip-modal-intro" :class="{ 'sip-modal-intro--failed': runtimeFailed }">
+    <div
+      v-if="!editing && !reloadError && (step < 4 || runtimeFailed)"
+      class="sip-modal-intro"
+      :class="{ 'sip-modal-intro--failed': runtimeFailed }"
+    >
       <span class="sip-modal-intro-badge">
         <AlertCircle v-if="runtimeFailed" :size="14" />
         <Bell v-else :size="14" />
@@ -179,7 +190,7 @@ function skipLater() {
       </div>
     </div>
 
-    <div class="sip-modal-body">
+    <div ref="stepBody" class="sip-modal-body">
       <DeploymentStep v-if="step === 1" v-model="setup.form.deploymentMode" />
       <NetworkStep
         v-else-if="step === 2"
@@ -219,10 +230,31 @@ function skipLater() {
 <style lang="scss">
 /* uvp-system-dialog 大部分样式已由全局 arco-overrides / uvp-ui-language 提供;
    这里只补 SIP 引导页专有的排版. */
+.arco-modal.sip-setup-dialog {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-direction: column;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
 .sip-setup-dialog .arco-modal-body {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sip-setup-dialog .arco-modal-body > * {
+  flex-shrink: 0;
+}
+
+.sip-setup-dialog .sip-modal-intro-text,
+.sip-setup-dialog .sip-modal-error-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sip-setup-dialog .sip-modal-intro {
@@ -352,9 +384,60 @@ function skipLater() {
   flex: 1;
 }
 
-@media (width <= 640px) {
+@media (width <= 640px), (height <= 610px) {
   .sip-setup-dialog .sip-modal-steps .arco-steps-item-description {
     display: none;
+  }
+}
+
+@media (height <= 610px) {
+  .uvp-system-dialog.sip-setup-dialog .arco-modal-body {
+    gap: 8px;
+    padding-block: 12px !important;
+  }
+
+  .sip-setup-dialog .sip-modal-steps {
+    padding-block: 0;
+  }
+}
+
+@media (width <= 540px) {
+  .sip-setup-dialog .sip-modal-steps .arco-steps-item {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    margin-right: 0;
+  }
+
+  .sip-setup-dialog .sip-modal-steps .arco-steps-item-node {
+    margin-right: 0;
+  }
+
+  .sip-setup-dialog .sip-modal-steps .arco-steps-item-title {
+    padding-right: 0;
+  }
+
+  .sip-setup-dialog .sip-modal-steps .arco-steps-item:not(:last-child) .arco-steps-item-title::after {
+    content: none;
+  }
+}
+
+@media (width <= 440px) {
+  .sip-setup-dialog .arco-modal-footer {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-inline: 10px !important;
+  }
+
+  .uvp-system-dialog.sip-setup-dialog .arco-modal-footer > .arco-btn {
+    margin-left: 0;
+  }
+}
+
+@media (width <= 370px) {
+  .sip-setup-dialog .arco-modal-footer > .arco-btn-primary {
+    flex-basis: 100%;
   }
 }
 </style>

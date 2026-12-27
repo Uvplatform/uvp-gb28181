@@ -7,7 +7,7 @@ const opening = readme.split('## ')[0];
 const facts = readme.split('## 产品信息\n')[1]?.split(/\n## /)[0] || '';
 
 test('README 开头明确产品品类、标准版本和技术栈', () => {
-  assert.match(opening, /<h1[^>]*>UVP-GB28181[^<]*开源国标28181视频接入平台<\/h1>/);
+  assert.match(opening, /<h1[^>]*>UVP-GB28181[^<]*开源国标\s*28181\s*视频接入平台<\/h1>/);
   for (const text of ['Go（Golang）', 'Vue 3', 'ZLMediaKit', 'GB/T 28181-2016', 'GB/T 28181-2022', 'MIT']) {
     assert.ok(opening.includes(text), `开头缺少 ${text}`);
   }
@@ -31,7 +31,7 @@ test('产品信息引用可核验的仓库文件', () => {
 });
 
 test('README 直接展示联系与支持二维码', () => {
-  const contact = readme.split('## 联系我\n')[1] || '';
+  const contact = readme.split('## 联系我\n')[1]?.split(/\n## /)[0] || '';
   assert.ok(contact, '缺少联系我章节');
   assert.doesNotMatch(contact, /\]\(SUPPORT\.md\)|<details\b/, '联系信息应直接展示');
   for (const target of ['docs/contact/wechat-card.jpg', 'docs/contact/wechat-pay.jpg', 'docs/contact/alipay-pay.jpg']) {
