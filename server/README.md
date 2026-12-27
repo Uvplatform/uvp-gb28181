@@ -154,7 +154,7 @@ uvp-gb28181/
 
 1. 克隆项目
 ```bash
-git clone git@github.com:FrankUVP/uvp-gb28181.git
+git clone git@github.com:Uvplatform/uvp-gb28181.git
 cd uvp-gb28181/server
 ```
 
