@@ -4,16 +4,16 @@
 
 ## 启动
 
-在受信任的 Linux 服务器上安装 Docker，先检查默认端口 51000–51065 是否冲突。以下命令以已发布的 `1.2.14` 为例。如需最新发布版，将两处镜像名都换成 `uvplatform/uvp-gb28181:latest`。首次部署时，请确保 `/opt/uvp` 为空或尚未创建。已有实例请直接看[升级与回退](#升级与回退)。
+在受信任的 Linux 服务器上安装 Docker，先检查默认端口 51000–51065 是否冲突。以下命令以已发布的 `1.3.0` 为例。如需最新发布版，将两处镜像名都换成 `uvplatform/uvp-gb28181:latest`。首次部署时，请确保 `/opt/uvp` 为空或尚未创建。已有实例请直接看[升级与回退](#升级与回退)。
 
 ```bash
-docker pull uvplatform/uvp-gb28181:1.2.14 &&
+docker pull uvplatform/uvp-gb28181:1.3.0 &&
 docker run -d --name uvp-gb28181 \
   --network host \
   --restart unless-stopped \
   --stop-timeout 45 \
   -v /opt/uvp:/data \
-  uvplatform/uvp-gb28181:1.2.14
+  uvplatform/uvp-gb28181:1.3.0
 ```
 
 首次启动会生成本机密钥、自签证书、媒体节点标识和数据库。查看健康状态和最近的日志。
@@ -37,7 +37,7 @@ docker logs --tail 50 uvp-gb28181
 
 Docker 部署不支持在管理页面在线升级或导入离线升级包。请在宿主机操作。下面的命令使用与首次启动相同的容器名和挂载路径。若调整过路径、环境变量或额外挂载，请在备份和重建时一并保留。
 
-**1. 核对现有挂载并拉取目标版本。** 从 [Docker Hub 标签列表](https://hub.docker.com/r/uvplatform/uvp-gb28181/tags) 选择目标版本，在同一终端先设置 `VERSION`，例如 `VERSION=1.2.14`。记录原镜像 ID 和实际挂载，确认目标版本正确后再停服。
+**1. 核对现有挂载并拉取目标版本。** 从 [Docker Hub 标签列表](https://hub.docker.com/r/uvplatform/uvp-gb28181/tags) 选择目标版本，在同一终端先设置 `VERSION`，例如 `VERSION=1.3.0`。记录原镜像 ID 和实际挂载，确认目标版本正确后再停服。
 
 ```bash
 docker inspect --format '{{.Image}} {{range .Mounts}}{{.Source}} -> {{.Destination}} {{end}}' uvp-gb28181 &&

@@ -66,16 +66,16 @@ No need to deploy first — try it directly: the demo environment is open and co
 The [`uvplatform/uvp-gb28181` image on Docker Hub](https://hub.docker.com/r/uvplatform/uvp-gb28181) runs the full platform on Linux AMD64 and ARM64. For a new installation, make sure `/opt/uvp` on the host is empty or does not yet exist.
 
 ```bash
-docker pull uvplatform/uvp-gb28181:1.2.14 &&
+docker pull uvplatform/uvp-gb28181:1.3.0 &&
 docker run -d --name uvp-gb28181 \
   --network host \
   --restart unless-stopped \
   --stop-timeout 45 \
   -v /opt/uvp:/data \
-  uvplatform/uvp-gb28181:1.2.14
+  uvplatform/uvp-gb28181:1.3.0
 ```
 
-The example pins `1.2.14`. To use the latest release, use `uvplatform/uvp-gb28181:latest` in both commands. UVP stores configuration, keys, the database and recordings under `/opt/uvp/uvp/` by default. Keep `--network host` so devices can send media to the server.
+The example pins `1.3.0`. To use the latest release, use `uvplatform/uvp-gb28181:latest` in both commands. UVP stores configuration, keys, the database and recordings under `/opt/uvp/uvp/` by default. Keep `--network host` so devices can send media to the server.
 
 The first start initializes the database. Check the health status and recent logs below. Continue to step 2 when the status is `healthy`.
 
