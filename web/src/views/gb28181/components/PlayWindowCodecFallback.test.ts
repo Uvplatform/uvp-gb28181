@@ -12,6 +12,9 @@ afterEach(() => {
 });
 
 const fallbackCodes = [
+  "mseSourceBufferError",
+  "mseAddSourceBufferError",
+  "mediaSourceDecoderConfigurationError",
   "mediaSourceAppendBufferError",
   "mediaSourceH265NotSupport",
   "webcodecsH265NotSupport",

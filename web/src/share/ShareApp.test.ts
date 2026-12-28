@@ -486,6 +486,27 @@ describe("ShareApp anonymous component integration", () => {
     expect(requests("/api/public/video-share/viewers/status")).toHaveLength(1);
   });
 
+  it.each([
+    "mseSourceBufferError",
+    "mseAddSourceBufferError",
+    "mediaSourceDecoderConfigurationError",
+    "mediaSourceAppendBufferError"
+  ])("keeps the viewer alive during %s recovery and surfaces terminal failure", async code => {
+    const wrapper = mountShare();
+    await flushPromises();
+    playerEvents[0].error(code);
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("视频暂时无法播放");
+    expect(retryButton(wrapper)).toBeUndefined();
+    expect(playerDestroy).not.toHaveBeenCalled();
+    expect(playerPlay).toHaveBeenCalledOnce();
+    expect(requests("/api/public/video-share/viewers")).toHaveLength(1);
+    playerEvents[0].playFailedAndPaused(code);
+    await flushPromises();
+    expect(wrapper.text()).toContain("视频暂时无法播放");
+    expect(retryButton(wrapper)).toBeDefined();
+  });
+
   it("allows the bundled decoder to fall back before reporting terminal codec incompatibility", async () => {
     const wrapper = mountShare();
     await flushPromises();

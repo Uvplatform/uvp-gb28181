@@ -3,6 +3,7 @@ import { computed, ref, watch, onBeforeUnmount, shallowRef, nextTick } from "vue
 import { useUserStoreHook } from "@/store/modules/user";
 import { PlayerSmoothness, type SmoothnessSnapshot } from "./playerSmoothness";
 import { observePlayerFirstFrame } from "./playerFirstFrame";
+import { isDecoderFallbackError } from "./playerDecoderFallback";
 import { preparePlayerDecoder } from "./playerDecoderResources";
 
 interface Props {
@@ -53,14 +54,6 @@ interface VideoSize {
 
 // EasyPlayerPro 由 index.html 静态引入(public/easyplayer/EasyPlayer-pro.js),挂在 window
 declare const EasyPlayerPro: any;
-
-// 这些 error 通知先于库内的 WASM 兜底，最终失败由 playFailedAndPaused 确认。
-const decoderFallbackErrors = new Set([
-  "mediaSourceAppendBufferError",
-  "mediaSourceH265NotSupport",
-  "webcodecsH265NotSupport",
-  "webcodecsUnsupportedConfigurationError"
-]);
 
 /**
  * 库里「不是播放故障」的 error code。
@@ -345,7 +338,7 @@ async function play(u: string, token: number) {
     };
     p.on("error", (err: any) => {
       if (player.value !== p) return;
-      if (typeof err === "string" && decoderFallbackErrors.has(err)) {
+      if (isDecoderFallbackError(err)) {
         // EasyPlayer 在 error 回调返回后重建内核。保留实例，等新内核真正出画再撤下提示。
         switchingDecoder.value = true;
         startFirstFrameDetection(p, props.url, playToken, p.player);

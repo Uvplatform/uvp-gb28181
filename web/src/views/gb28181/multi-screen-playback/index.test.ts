@@ -601,11 +601,12 @@ describe("multi-screen playback page", () => {
     expect(source).not.toContain('class="countdown-label"');
   });
 
-  it("fills the playback window on tall large-screen slots", () => {
+  it("fills the slot without overriding EasyPlayer's intrinsic WASM canvas size", () => {
     const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/multi-screen-playback/index.vue"), "utf8");
 
     expect(source).toMatch(/\.slot-body :deep\(\.play-window\)\s*\{[^}]*height:\s*100%;[^}]*aspect-ratio:\s*auto;/s);
     expect(source).toMatch(/\.slot-body :deep\(\.play-window video\)\s*\{[^}]*object-fit:\s*contain !important;/s);
+    expect(source).not.toMatch(/:deep\(\.play-window canvas\)[^{]*\{[^}]*\b(?:width|height):\s*100%\s*!important/s);
   });
 
   it("overlays the channel header on hover and removes the footer layout", async () => {

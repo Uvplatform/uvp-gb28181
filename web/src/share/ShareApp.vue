@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { Copy, ExternalLink, Pause, Play, RefreshCw } from "@lucide/vue";
 import QRCode from "qrcode";
 import uvpLogo from "@/assets/logo/uvp-mark.png";
+import { isDecoderFallbackError } from "@/views/gb28181/components/playerDecoderFallback";
 import { preparePlayerDecoder } from "@/views/gb28181/components/playerDecoderResources";
 import { writeTextToClipboard } from "@/utils/app";
 import {
@@ -170,7 +171,7 @@ async function startPlayer(session: ViewerSession, generation: number): Promise<
   player = nextPlayer;
   const isCurrent = () => !disposed && generation === requestGeneration && player === nextPlayer;
   nextPlayer.on("error", (code: unknown, detail: unknown) => {
-    if (!isCurrent()) return;
+    if (!isCurrent() || isDecoderFallbackError(code)) return;
     if (typeof code === "string" && (unsupportedErrors.has(code) || manualPlayErrors.has(code))) return;
     showPlaybackError(code, detail);
   });

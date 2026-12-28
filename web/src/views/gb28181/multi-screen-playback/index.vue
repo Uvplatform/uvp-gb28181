@@ -1648,9 +1648,10 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 0;
 }
+
+/* WASM 画布由 EasyPlayer 按原始分辨率定位后再缩放。强制 100% 会导致二次缩放和裁切。 */
 .slot-body :deep(.play-window .player),
-.slot-body :deep(.play-window video),
-.slot-body :deep(.play-window canvas) {
+.slot-body :deep(.play-window video) {
   width: 100% !important;
   height: 100% !important;
 }

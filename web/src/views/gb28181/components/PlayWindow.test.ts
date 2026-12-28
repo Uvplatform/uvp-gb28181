@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PlayWindow from "./PlayWindow.vue";
@@ -9,6 +9,8 @@ const userState = vi.hoisted(() => ({
 }));
 
 vi.mock("@/store/modules/user", () => ({ useUserStoreHook: () => userState }));
+
+enableAutoUnmount(afterEach);
 
 describe("PlayWindow playback embedding", () => {
   it("prepares the decoder without pulling a stream and reuses it when the URL arrives", async () => {
