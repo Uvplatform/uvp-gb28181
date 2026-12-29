@@ -47,6 +47,10 @@ func NewUACCatalogTrigger(u *uac.UAC) CatalogTrigger {
 
 // Trigger 异步向设备发 Catalog 查询(失败仅记日志,不阻塞注册响应)
 func (t *uacCatalogTrigger) Trigger(ctx context.Context, deviceID, dest, transport string) {
+	t.trigger(ctx, deviceID, dest, transport, nil)
+}
+
+func (t *uacCatalogTrigger) trigger(ctx context.Context, deviceID, dest, transport string, refresh func()) {
 	if t.uac == nil {
 		return
 	}
@@ -56,6 +60,10 @@ func (t *uacCatalogTrigger) Trigger(ctx context.Context, deviceID, dest, transpo
 	scope := context.WithoutCancel(ctx)
 	tracker := catalogprogress.Default
 	unlock := tracker.LockDevice(deviceID)
+	if refresh != nil && tracker.DeferRefresh(deviceID, refresh) {
+		unlock()
+		return
+	}
 	sn := int(catalogQuerySN.Add(1)%999999 + 1)
 	registered := tracker.TryBeginQuery(deviceID, sn, catalogprogress.OperationIDFromContext(scope))
 	unlock()

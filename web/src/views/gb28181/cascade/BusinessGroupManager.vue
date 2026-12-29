@@ -23,8 +23,22 @@
         </div>
         <code>上级 ID　{{ platformState?.upstreamServerId || "—" }}</code>
       </div>
+      <template v-if="modern">
+        <template v-if="directory">
+          <a-tag color="purple">平台专属目录</a-tag>
+          <a-button data-action="back-to-shares" :disabled="saving" @click="selectSharingMode('channel')">
+            <template #icon><ArrowLeft :size="15" /></template>返回选择通道
+          </a-button>
+        </template>
+        <template v-else>
+          <PublicationModes :value="structureOf(publicationDraft)" :disabled="!canConfigure" @change="setStructure" />
+          <a-button class="uvp-btn-neutral" data-action="publication-settings" :disabled="saving" @click="settingsOpen = true">
+            <template #icon><SlidersHorizontal :size="15" /></template>发布设置
+          </a-button>
+        </template>
+      </template>
       <a-tabs
-        v-if="snapshot"
+        v-else-if="snapshot"
         class="business-group-sharing-tabs"
         aria-label="共享方式"
         :active-key="sharingMode"
@@ -69,10 +83,46 @@
       </a-alert>
 
       <div class="business-group-content">
-        <div class="business-group-workspace" :class="{ directory }">
+        <nav v-if="modern && !directory" class="workspace-switch" aria-label="共享工作区">
+          <button
+            v-for="(label, pane) in panes"
+            :key="pane"
+            type="button"
+            :aria-pressed="mobilePane === pane"
+            @click="mobilePane = pane"
+          >
+            {{ label }}<span v-if="pane === 'shared'"> {{ counts.sharedChannels }}</span>
+          </button>
+        </nav>
+        <div
+          class="business-group-workspace"
+          :class="{ directory, 'local-workspace': modern && !directory }"
+          :data-pane="mobilePane"
+        >
+          <aside v-if="modern && !directory" class="local-source">
+            <div v-if="localError" class="local-error">
+              <span>本地目录读取失败。仍可在右侧按通道选择。</span>
+              <a-button type="text" :disabled="localBusy" @click="loadLocal()">重新读取</a-button>
+            </div>
+            <ResourceTree
+              v-else
+              cascade
+              :nodes="sourceNodes"
+              :selected="folderId"
+              :view="sourceView"
+              :busy="localBusy"
+              :manage="false"
+              :assign="false"
+              :share="false"
+              @view="switchSource"
+              @pick="selectFolder"
+            />
+          </aside>
           <BusinessChannelPicker
             :key="platformId"
             :platform-name="platformName"
+            :scope="directory ? undefined : localScope"
+            :scope-name="directory ? undefined : sourceNode?.name"
             :directory="directory"
             :target-code="targetCode"
             :target-path="targetCode ? nodePath(targetCode) : ''"
@@ -287,6 +337,15 @@
                   {{ preview ? "收起筛选" : "查看全部" }}
                 </a-link>
               </div>
+              <div v-if="modern && !directory" class="publication-strip">
+                <span v-if="!publicationDraft.publishCivil && !publicationDraft.publishGroup">仅向此上级发布已选通道</span>
+                <span v-if="publicationDraft.publishCivil">{{ streetLabel }}</span>
+                <a-link v-if="usesPrivate" data-action="edit-private" @click="selectSharingMode('directory')"
+                  >维护专属目录</a-link
+                >
+                <span v-else-if="publicationDraft.publishGroup">复用资源目录</span>
+                <a-link data-action="upstream-preview" @click="showUpperPreview = true"><Eye :size="14" /> 上级预览</a-link>
+              </div>
               <div v-if="directory || preview" class="scope-bar">
                 <a-checkbox
                   v-if="canWrite"
@@ -369,7 +428,7 @@
                     :model-value="selectedChannelIds.includes(row.sourceChannelId)"
                     @change="toggleChannelSelection(row.sourceChannelId)"
                   />
-                  <Video v-else :size="15" />
+                  <Video v-else-if="!modern" :size="15" />
                   <a-tooltip :content="`查看 ${row.name} 详情`">
                     <a-link class="row-info" href="#" @click.prevent="detail = row">
                       <strong>{{ row.name || sourceChannelId(row.sourceChannelId) }}</strong
@@ -414,8 +473,8 @@
                   :page-size-options="[10, 20, 50, 100]"
                   :buffer-size="1"
                   show-total
-                  show-page-size
-                  show-jumper
+                  :show-page-size="filteredCurrentScopeChannels.length > 10"
+                  :show-jumper="filteredCurrentScopeChannels.length > channelPageSize"
                 />
               </footer>
             </template>
@@ -467,6 +526,31 @@
         </footer>
       </div>
     </template>
+    <PublicationSettings
+      v-if="settingsOpen"
+      :value="publicationDraft"
+      :platform="platformName"
+      :folders="localFolders"
+      :has-private="!!rootNode"
+      :read-only="!canConfigure"
+      :busy="localBusy"
+      :unavailable="localError"
+      @apply="applySettings"
+      @close="settingsOpen = false"
+    />
+    <UpperPreview
+      v-if="showUpperPreview && snapshot"
+      :platform-id="platformId"
+      :platform-name="platformName"
+      :publication="publicationDraft"
+      :revision="snapshot.revision"
+      :config-revision="configRevision"
+      :nodes="nodes"
+      :bindings="bindings"
+      :changes="resourceChanges"
+      :dirty="dirty"
+      @close="showUpperPreview = false"
+    />
     <a-modal
       v-model:visible="showChanges"
       title="未保存的修改"
@@ -642,6 +726,8 @@ import { IconDelete, IconEdit, IconPlus, IconSearch } from "@arco-design/web-vue
 import {
   ArrowLeft,
   ArrowRightLeft,
+  Eye,
+  SlidersHorizontal,
   CheckCircle2,
   Info,
   ListChecks,
@@ -699,6 +785,21 @@ import {
   searchBusinessNodeCodes
 } from "./businessGroupState";
 import BusinessChannelPicker from "./BusinessChannelPicker.vue";
+import PublicationModes from "./PublicationModes.vue";
+import PublicationSettings from "./PublicationSettings.vue";
+import UpperPreview from "./UpperPreview.vue";
+import ResourceTree from "../resources/ResourceTree.vue";
+import { queryFor, readTree, type Folder as SourceFolder, type View } from "../resources/directory";
+import {
+  changeStructure,
+  publicationFrom,
+  publicationKey,
+  streetModes,
+  structureLabel,
+  structureOf,
+  type Publication,
+  type Structure
+} from "./publication";
 import { getDevice, listChannels as listChannelPage, type ChannelVO } from "@/views/gb28181/device-mgmt/api";
 import { useDeviceStatusLabel } from "../useDeviceStatusDict";
 
@@ -754,7 +855,68 @@ const expandedNodeCodes = ref<string[]>([]);
 const publishGroup = ref(props.platform?.publishGroup ?? false);
 const configRevision = ref(props.platform?.configRevision ?? 0);
 const platformState = ref<CascadePlatform | null>(props.platform || null);
-const modeChanged = computed(() => (sharingMode.value === "directory") !== publishGroup.value);
+// 上一版接口没有 directoryOptions，只支持原来的两种共享方式。
+const modern = computed(() => !!snapshot.value?.directoryOptions);
+const settingsOpen = ref(false);
+const showUpperPreview = ref(false);
+const savedPublication = computed(() => publicationFrom(snapshot.value, platformState.value?.publishCivil));
+const publicationDraft = ref<Publication>(publicationFrom());
+const canConfigure = computed(() => !!(props.canManage && props.canWrite && !saving.value && !revisionConflict.value));
+const modeChanged = computed(() =>
+  modern.value
+    ? publicationKey(publicationDraft.value) !== publicationKey(savedPublication.value)
+    : (sharingMode.value === "directory") !== publishGroup.value
+);
+const usesPrivate = computed(
+  () => publicationDraft.value.publishGroup && publicationDraft.value.directoryOptions.groupSource === "privateFirst"
+);
+const streetLabel = computed(() => streetModes.find(m => m.key === publicationDraft.value.directoryOptions.streetMode)?.label);
+const localFolders = ref<SourceFolder[]>([]);
+const localBusy = ref(false);
+const localError = ref(false);
+const sourceView = ref<"civil" | "group">("civil");
+const folderId = ref(0);
+const panes = { source: "本地资源", pick: "选择通道", shared: "共享清单" };
+const mobilePane = ref<keyof typeof panes>("pick");
+function selectFolder(id: number) {
+  folderId.value = id;
+  mobilePane.value = "pick";
+}
+const sourceNodes = computed(() => localFolders.value.filter(n => n.kind === sourceView.value));
+const sourceNode = computed(() => sourceNodes.value.find(n => n.id === folderId.value));
+const localScope = computed(() => queryFor(sourceNode.value));
+function switchSource(view: View) {
+  if ((view !== "civil" && view !== "group") || view === sourceView.value) return;
+  folderId.value = 0;
+  sourceView.value = view;
+}
+async function loadLocal() {
+  const request = loadSequence;
+  localBusy.value = true;
+  localError.value = false;
+  try {
+    const data = await readTree();
+    if (request === loadSequence) localFolders.value = data.nodes.filter(node => node.kind === "civil" || node.kind === "group");
+  } catch {
+    if (request === loadSequence) localError.value = true;
+  } finally {
+    if (request === loadSequence) localBusy.value = false;
+  }
+}
+function setStructure(key: Structure) {
+  if (!canConfigure.value) return;
+  const next = changeStructure(publicationDraft.value, key);
+  if (next.publishGroup && !rootNode.value) next.directoryOptions.groupSource = "resource";
+  publicationDraft.value = next;
+  validationError.value = "";
+}
+function applySettings(value: Publication, editPrivate: boolean) {
+  if (!canConfigure.value) return;
+  settingsOpen.value = false;
+  validationError.value = "";
+  publicationDraft.value = value;
+  if (editPrivate) selectSharingMode("directory");
+}
 const resourceSyncPending = ref(false);
 const platformEnabled = ref(props.platform?.enabled ?? false);
 let exitResolver: ((allowed: boolean) => void) | null = null;
@@ -1022,6 +1184,11 @@ function reset() {
   loadSequence++;
   saving.value = false;
   snapshot.value = null;
+  settingsOpen.value = showUpperPreview.value = localBusy.value = localError.value = false;
+  sourceView.value = "civil";
+  localFolders.value = [];
+  folderId.value = 0;
+  mobilePane.value = "pick";
   nodes.value = [];
   bindings.value = [];
   channels.value = [];
@@ -1078,8 +1245,18 @@ async function load() {
     channels.value = result.channels.map(channel => ({ ...channel }));
     publishGroup.value = result.publishGroup ?? platform.publishGroup;
     configRevision.value = result.configRevision ?? platform.configRevision;
-    platformState.value = { ...platform, publishGroup: publishGroup.value, configRevision: configRevision.value };
-    sharingMode.value = publishGroup.value ? "directory" : "channel";
+    platformState.value = {
+      ...platform,
+      publishCivil: result.publishCivil ?? platform.publishCivil,
+      publishGroup: publishGroup.value,
+      configRevision: configRevision.value
+    };
+    publicationDraft.value = savedPublication.value;
+    if (modern.value) {
+      sourceView.value = publicationDraft.value.publishGroup && !publicationDraft.value.publishCivil ? "group" : "civil";
+      void loadLocal();
+    }
+    sharingMode.value = !modern.value && publishGroup.value ? "directory" : "channel";
     directoryScopeCode.value = defaultScope();
     selectedNodeCode.value = sharingMode.value === "directory" ? directoryScopeCode.value : ALL_SHARED_NODE;
     platformEnabled.value = platform.enabled;
@@ -1129,7 +1306,15 @@ const nodeDialogTitle = computed(() =>
 );
 function cancelNodeDialog() {
   nodeDialog.visible = false;
-  if (nodeDialog.returnToChannel) selectSharingMode("channel");
+  if (nodeDialog.returnToChannel) {
+    if (modern.value && !rootNode.value) {
+      publicationDraft.value = {
+        ...publicationDraft.value,
+        directoryOptions: { ...publicationDraft.value.directoryOptions, groupSource: "resource" }
+      };
+    }
+    selectSharingMode("channel");
+  }
 }
 /** 弹窗里的实时校验，返回空串即通过。⛔ 提交时必须再走一遍 —— 不能只靠按钮禁用来兜。 */
 const nodeDialogError = computed(() => {
@@ -1697,13 +1882,27 @@ const changeSummary = computed(() =>
     unshareChannelIds.value.length && `移除 ${unshareChannelIds.value.length} 路`,
     reassigned.value.length && `调整归属 ${reassigned.value.length} 路`,
     nodeChanges.value.length && `目录变更 ${nodeChanges.value.length} 项`,
-    modeChanged.value && "切换共享方式"
+    modeChanged.value && (modern.value ? "修改发布设置" : "切换共享方式")
   ]
     .filter(Boolean)
     .join(" · ")
 );
 const changeLines = computed(() => [
-  ...(modeChanged.value ? [directory.value ? "改为按目录共享" : "改为按通道共享，保留目录归属"] : []),
+  ...(modeChanged.value
+    ? [
+        modern.value
+          ? [
+              structureLabel(publicationDraft.value),
+              publicationDraft.value.publishCivil && streetLabel.value,
+              publicationDraft.value.publishGroup && (usesPrivate.value ? "专属目录优先" : "复用资源目录")
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : directory.value
+            ? "改为按目录共享"
+            : "改为按通道共享，保留目录归属"
+      ]
+    : []),
   ...nodeChanges.value,
   ...allSharedRows.value
     .filter(row => pendingIds.value.has(row.sourceChannelId))
@@ -1728,7 +1927,8 @@ function discardAndExit() {
   nodes.value = snapshot.value.nodes.map(node => ({ ...node }));
   bindings.value = snapshot.value.bindings.map(binding => ({ ...binding }));
   channels.value = baselineChannels.value.map(channel => ({ ...channel }));
-  sharingMode.value = publishGroup.value ? "directory" : "channel";
+  publicationDraft.value = savedPublication.value;
+  sharingMode.value = !modern.value && publishGroup.value ? "directory" : "channel";
   directoryScopeCode.value = defaultScope();
   selectScope(sharingMode.value === "directory" ? directoryScopeCode.value : ALL_SHARED_NODE);
   validationError.value = "";
@@ -1813,7 +2013,7 @@ async function save(): Promise<boolean> {
     validationError.value = "当前账号没有切换共享方式的管理权限。";
     return false;
   }
-  if (sharingMode.value === "directory") {
+  if (modern.value ? usesPrivate.value : sharingMode.value === "directory") {
     if (!nodes.value.some(node => node.kind === "group")) {
       validationError.value = "按照目录共享前，请先新建业务根和虚拟组织。";
       return false;
@@ -1829,7 +2029,11 @@ async function save(): Promise<boolean> {
         bindings: bindings.value.map(binding => ({ ...binding })),
         expectedProjectionRevision: snapshot.value.revision,
         expectedConfigRevision: configRevision.value,
-        publishGroup: sharingMode.value === "directory",
+        ...(modern.value
+          ? modeChanged.value
+            ? publicationDraft.value
+            : { publishGroup: publishGroup.value }
+          : { publishGroup: sharingMode.value === "directory" }),
         resourceChanges: { ...resourceChanges.value }
       })
     );
@@ -1846,12 +2050,14 @@ async function save(): Promise<boolean> {
     if (platformState.value) {
       platformState.value = {
         ...platformState.value,
+        publishCivil: result.publishCivil ?? platformState.value.publishCivil,
         publishGroup: publishGroup.value,
         configRevision: configRevision.value
       };
       emit("publishGroupUpdated", platformState.value);
     }
-    sharingMode.value = publishGroup.value ? "directory" : "channel";
+    publicationDraft.value = savedPublication.value;
+    if (!modern.value) sharingMode.value = publishGroup.value ? "directory" : "channel";
     nodes.value = result.nodes.map(node => ({ ...node }));
     bindings.value = result.bindings.map(binding => ({ ...binding }));
     channels.value = result.channels.map(channel => ({ ...channel }));
@@ -1976,6 +2182,7 @@ defineExpose({ requestExit });
 }
 .business-group-toolbar {
   flex: none;
+  flex-wrap: wrap;
   gap: 12px;
 }
 .identity {
@@ -2029,6 +2236,7 @@ defineExpose({ requestExit });
   font-weight: 500;
 }
 .business-group-content {
+  container: sharing / inline-size;
   overflow: hidden;
   background: var(--uvp-panel-bg);
   border: 1px solid var(--line);
@@ -2042,6 +2250,41 @@ defineExpose({ requestExit });
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 4fr) minmax(335px, 3fr);
   min-height: 0;
+}
+.local-workspace {
+  grid-template-columns: clamp(220px, 20%, 310px) minmax(0, 1.2fr) minmax(312px, 1fr);
+}
+.local-source {
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+}
+.local-error {
+  padding: 20px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.publication-strip {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 9px 14px;
+  font-size: 12px;
+  color: var(--uvp-text-secondary);
+  background: var(--uvp-dialog-control-bg);
+  border-bottom: 1px solid var(--line);
+}
+.publication-strip :deep(.arco-link) {
+  padding: 0;
+  font-size: 12px;
+}
+.publication-strip :deep(.arco-link:last-child) {
+  margin-left: auto;
+}
+.workspace-switch {
+  display: none;
 }
 .business-group-workspace :deep(.arco-checkbox-icon) {
   --color-bg-2: var(--uvp-dialog-control-bg);
@@ -2209,7 +2452,14 @@ defineExpose({ requestExit });
   min-height: 0;
   overflow: auto;
 }
+
+@container shared-pages (width < 520px) {
+  .business-group-pagination :deep(.arco-pagination-jumper) {
+    display: none;
+  }
+}
 .business-group-pagination {
+  container: shared-pages / inline-size;
   display: flex;
   flex: none;
   align-items: center;
@@ -2290,7 +2540,67 @@ defineExpose({ requestExit });
   }
 }
 
+@container sharing (width < 830px) {
+  .workspace-switch {
+    display: flex;
+    flex: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .workspace-switch button {
+    flex: 1;
+    padding: 11px 0;
+    font-size: 13px;
+    color: var(--uvp-text-secondary);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+  }
+  .workspace-switch button[aria-pressed="true"] {
+    font-weight: 600;
+    color: var(--uvp-brand-strong);
+    border-color: var(--brand);
+  }
+  .business-group-workspace.local-workspace {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .business-group-workspace.local-workspace > * {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    border: 0;
+  }
+  .local-workspace:not([data-pane="source"]) > .local-source,
+  .local-workspace:not([data-pane="pick"]) > .business-channel-picker,
+  .local-workspace:not([data-pane="shared"]) > .business-group-detail {
+    display: none;
+  }
+}
+
+@container sharing (width < 460px) {
+  .business-group-footer {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px;
+  }
+  .business-group-footer .footer-actions {
+    flex-wrap: wrap;
+  }
+}
+
 @media (width <= 560px) {
+  .business-group-toolbar:has(.structure-tabs) {
+    gap: 8px;
+  }
+  .business-group-toolbar:has(.structure-tabs) .identity {
+    flex: 1 1 130px;
+  }
+  .business-group-toolbar .structure-tabs {
+    order: 1;
+    width: 100%;
+  }
   .identity {
     flex-basis: calc(100% - 48px);
   }

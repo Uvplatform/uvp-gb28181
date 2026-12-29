@@ -417,9 +417,9 @@
             <div class="publish-heading">
               <strong><FolderTree :size="16" />目录发布</strong>
               <a-tooltip content="目录共享需先建立业务根和虚拟组织，未归类通道仍保留共享。">
-                <a-tag size="small" color="blue">{{ form.publishGroup ? "按照目录共享" : "按照通道共享" }}</a-tag>
+                <a-tag size="small" color="blue">{{ structureLabel(form) }}</a-tag>
               </a-tooltip>
-              <span>保存后可在“共享与目录”中调整共享方式和通道</span>
+              <span>保存后可在“共享与目录”中调整发布结构、街道层级和共享通道</span>
             </div>
             <div class="switch-grid">
               <label><span>发布平台目录</span><a-switch v-model="form.publishPlatform" /></label>
@@ -566,7 +566,7 @@
               <header>
                 <h4>
                   <FolderTree :size="16" />目录与发布
-                  <a-tag size="small" color="blue">{{ form.publishGroup ? "按照目录共享" : "按照通道共享" }}</a-tag>
+                  <a-tag size="small" color="blue">{{ structureLabel(form) }}</a-tag>
                 </h4>
                 <a-link :disabled="saving" @click="editorStep = 4">修改</a-link>
               </header>
@@ -701,6 +701,7 @@ import {
   validateCascadeStep,
   validateCascadePlatform
 } from "./cascadeState";
+import { structureLabel } from "./publication";
 
 import { deriveDomain } from "../sip/sipSetupRules";
 import UpstreamSubscriptions from "./UpstreamSubscriptions.vue";

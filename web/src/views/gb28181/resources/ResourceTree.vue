@@ -25,6 +25,7 @@ const props = defineProps<{
   manage: boolean;
   share: boolean;
   assign: boolean;
+  cascade?: boolean;
 }>();
 const emit = defineEmits<{ pick: [id: number]; view: [view: View]; action: [action: TreeAction, node?: Node] }>();
 const expanded = ref(new Set<number>()),
@@ -39,7 +40,7 @@ function reset() {
   keyword.value = "";
   hide.value = false;
   menu.value = 0;
-  expanded.value = new Set(props.view === "civil" ? [] : props.nodes.filter(n => !n.parentId).map(n => n.id));
+  expanded.value = new Set(props.view === "civil" && !props.cascade ? [] : props.nodes.filter(n => !n.parentId).map(n => n.id));
   if (containerProps.ref.value) scrollTo(0);
 }
 watch(() => props.view, reset, { immediate: true });
@@ -96,7 +97,11 @@ function changeHide(value: unknown) {
 <template>
   <aside class="resource-tree" aria-label="资源目录树">
     <header class="directory-head">
-      <DirectoryChooser :view="view" management @select="emit('view', managedView($event))" />
+      <template v-if="cascade">
+        <strong class="cascade-tree-title"><FolderTree :size="16" />本地资源</strong>
+        <a-link v-if="selected" @click="emit('pick', 0)">清除筛选</a-link>
+      </template>
+      <DirectoryChooser v-else :view="view" management @select="emit('view', managedView($event))" />
       <div class="directory-actions">
         <a-tooltip :content="openAll ? '展开全部' : '折叠全部'">
           <button
@@ -121,11 +126,24 @@ function changeHide(value: unknown) {
         </a-tooltip>
       </div>
     </header>
+    <div v-if="cascade" class="cascade-views" role="group" aria-label="本地资源筛选">
+      <button
+        v-for="key in ['civil', 'group'] as const"
+        :key="key"
+        type="button"
+        :aria-pressed="view === key"
+        @click="emit('view', key)"
+      >
+        {{ viewLabels[key] }}
+      </button>
+    </div>
     <label class="directory-search">
       <Search :size="13" />
       <input v-model="keyword" type="search" placeholder="搜索目录名称或编码" aria-label="搜索目录名称或编码" />
     </label>
-    <a-checkbox v-if="view === 'civil'" class="hide-empty" :model-value="hide" @change="changeHide">隐藏空区划</a-checkbox>
+    <a-checkbox v-if="!cascade && view === 'civil'" class="hide-empty" :model-value="hide" @change="changeHide"
+      >隐藏空区划</a-checkbox
+    >
     <a-spin :loading="busy" class="directory-tree-wrap">
       <div v-bind="containerProps" class="directory-tree" role="tree" @scroll.passive="menu = 0">
         <div v-bind="wrapperProps">
@@ -159,7 +177,7 @@ function changeHide(value: unknown) {
             >
               <component :is="view === 'civil' ? MapPin : view === 'group' ? FolderTree : Folder" :size="13" />
               <span class="node-name">{{ node.name }}</span>
-              <span class="node-count">{{ node.devices }}</span>
+              <span class="node-count">{{ cascade ? node.channels : node.devices }}</span>
             </button>
             <a-dropdown
               v-if="canOpen(node)"
@@ -200,7 +218,9 @@ function changeHide(value: unknown) {
         </div>
       </div>
     </a-spin>
-    <footer><Info :size="13" /><span>含下级 · 按设备去重计数</span></footer>
+    <footer>
+      <Info :size="13" /><span>{{ cascade ? "含下级 · 按通道去重计数" : "含下级 · 按设备去重计数" }}</span>
+    </footer>
   </aside>
 </template>
 <style scoped src="../components/directory-tree.css"></style>
@@ -213,6 +233,39 @@ function changeHide(value: unknown) {
   min-height: 0;
   overflow: hidden;
   color: var(--uvp-text-secondary);
+}
+.cascade-tree-title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--uvp-text-primary);
+  svg {
+    color: var(--uvp-brand);
+  }
+}
+.cascade-views {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  margin: 10px 12px 0;
+  background: var(--uvp-dialog-control-bg);
+  border: 1px solid var(--uvp-panel-border);
+  border-radius: 9px;
+  button {
+    flex: 1;
+    padding: 5px 0;
+    font-size: 13px;
+    color: var(--uvp-text-secondary);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    &[aria-pressed="true"] {
+      font-weight: 600;
+      color: var(--uvp-brand-strong);
+      background: var(--uvp-brand-soft);
+    }
+  }
 }
 .icon-button.create {
   color: var(--uvp-brand);

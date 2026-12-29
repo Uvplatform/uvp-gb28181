@@ -27,6 +27,8 @@ type cascadePermissionChecker interface {
 }
 
 type businessGroupRequest struct {
+	PublishCivil               *bool                                    `json:"publishCivil,omitempty"`
+	DirectoryOptions           *model.DirectoryOptions                  `json:"directoryOptions,omitempty"`
 	Nodes                      []repository.BusinessNodeInput           `json:"nodes"`
 	Bindings                   []repository.BusinessBindingInput        `json:"bindings"`
 	ShareChannelIDs            []uint64                                 `json:"shareChannelIds"`
@@ -37,21 +39,36 @@ type businessGroupRequest struct {
 }
 
 type businessGroupResponse struct {
-	PlatformID     uint64                           `json:"platformId"`
-	Revision       uint64                           `json:"revision"`
-	Nodes          []model.GbCascadeBusinessNode    `json:"nodes"`
-	Bindings       []model.GbCascadeBusinessBinding `json:"bindings"`
-	Channels       []shareChannelResponse           `json:"channels"`
-	PublishGroup   bool                             `json:"publishGroup"`
-	ConfigRevision uint64                           `json:"configRevision"`
-	RuntimeSynced  *bool                            `json:"runtimeSynced,omitempty"`
-	Warning        string                           `json:"warning,omitempty"`
+	PublishCivil     bool                             `json:"publishCivil"`
+	DirectoryOptions model.DirectoryOptions           `json:"directoryOptions"`
+	PlatformID       uint64                           `json:"platformId"`
+	Revision         uint64                           `json:"revision"`
+	Nodes            []model.GbCascadeBusinessNode    `json:"nodes"`
+	Bindings         []model.GbCascadeBusinessBinding `json:"bindings"`
+	Channels         []shareChannelResponse           `json:"channels"`
+	PublishGroup     bool                             `json:"publishGroup"`
+	ConfigRevision   uint64                           `json:"configRevision"`
+	RuntimeSynced    *bool                            `json:"runtimeSynced,omitempty"`
+	Warning          string                           `json:"warning,omitempty"`
 }
 
-func buildBusinessGroupResponse(id uint64, snapshot *repository.ProjectionSnapshot) businessGroupResponse {
+func buildBusinessGroupResponse(id uint64, snapshot *repository.ProjectionSnapshot) (businessGroupResponse, error) {
 	nodes := append([]model.GbCascadeBusinessNode{}, snapshot.Nodes...)
 	bindings := append([]model.GbCascadeBusinessBinding{}, snapshot.Bindings...)
-	return businessGroupResponse{PlatformID: id, Revision: snapshot.Revision, Nodes: nodes, Bindings: bindings, Channels: buildShareResponse(id, snapshot).Channels, PublishGroup: snapshot.Platform.PublishGroup, ConfigRevision: snapshot.Platform.ConfigRevision}
+	options, err := snapshot.Platform.DirectoryOptions()
+	if err != nil {
+		return businessGroupResponse{}, fmt.Errorf("%w：%s", service.ErrInvalidBusinessGroup, err)
+	}
+	if snapshot.Platform.DirectoryOptionsJSON == "" && len(nodes) == 0 && len(bindings) == 0 {
+		options.GroupSource = model.GroupResource
+		for _, ch := range snapshot.Channels {
+			if ch.ParentOverride != "" {
+				options.GroupSource = model.GroupPrivateFirst
+				break
+			}
+		}
+	}
+	return businessGroupResponse{PublishCivil: snapshot.Platform.PublishCivil, DirectoryOptions: options, PlatformID: id, Revision: snapshot.Revision, Nodes: nodes, Bindings: bindings, Channels: buildShareResponse(id, snapshot).Channels, PublishGroup: snapshot.Platform.PublishGroup, ConfigRevision: snapshot.Platform.ConfigRevision}, nil
 }
 
 func (c *ManagementController) GetBusinessGroup(ctx *gin.Context) {
@@ -67,7 +84,12 @@ func (c *ManagementController) GetBusinessGroup(ctx *gin.Context) {
 		c.fail(ctx, err)
 		return
 	}
-	ctx.JSON(http.StatusOK, buildBusinessGroupResponse(id, snapshot))
+	response, err := buildBusinessGroupResponse(id, snapshot)
+	if err != nil {
+		c.fail(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusOK, response)
 }
 
 func (c *ManagementController) ReplaceBusinessGroup(ctx *gin.Context) {
@@ -88,7 +110,7 @@ func (c *ManagementController) ReplaceBusinessGroup(ctx *gin.Context) {
 	if req.ResourceChanges != nil {
 		changes = *req.ResourceChanges
 	}
-	publication := repository.BusinessGroupPublicationUpdate{PublishGroup: req.PublishGroup, ExpectedConfigRevision: req.ExpectedConfigRevision}
+	publication := repository.BusinessGroupPublicationUpdate{PublishCivil: req.PublishCivil, DirectoryOptions: req.DirectoryOptions, PublishGroup: req.PublishGroup, ExpectedConfigRevision: req.ExpectedConfigRevision}
 	if changes.PublishGroup != nil {
 		if publication.PublishGroup != nil && *publication.PublishGroup != *changes.PublishGroup {
 			c.fail(ctx, service.ErrInvalidBusinessGroup)
@@ -108,8 +130,9 @@ func (c *ManagementController) ReplaceBusinessGroup(ctx *gin.Context) {
 	}
 	changes.PublishGroup = nil
 	changes.ExpectedConfigRevision = 0
+	publicationRequested := publication.PublishGroup != nil || publication.PublishCivil != nil || publication.DirectoryOptions != nil
 	var err error
-	if publication.PublishGroup != nil {
+	if publicationRequested {
 		err = c.service.ReplaceBusinessGroupWithOptions(ctx.Request.Context(), id, req.ExpectedProjectionRevision, req.Nodes, req.Bindings, req.ShareChannelIDs, changes, publication, c.businessGroupSourceAuthorizer(ctx), func() error {
 			return c.authorizeCascadeManage(ctx)
 		})
@@ -120,7 +143,7 @@ func (c *ManagementController) ReplaceBusinessGroup(ctx *gin.Context) {
 	} else {
 		err = c.service.ReplaceBusinessGroup(ctx.Request.Context(), id, req.ExpectedProjectionRevision, req.Nodes, req.Bindings)
 	}
-	resourceMutation := req.ResourceChanges != nil || len(req.ShareChannelIDs) > 0 || publication.PublishGroup != nil
+	resourceMutation := req.ResourceChanges != nil || len(req.ShareChannelIDs) > 0 || publicationRequested
 	runtimeSyncErr := err
 	if err != nil && (!resourceMutation || !errors.Is(err, service.ErrRuntimeSyncFailed)) {
 		c.fail(ctx, err)
@@ -131,7 +154,11 @@ func (c *ManagementController) ReplaceBusinessGroup(ctx *gin.Context) {
 		c.fail(ctx, err)
 		return
 	}
-	response := buildBusinessGroupResponse(id, snapshot)
+	response, err := buildBusinessGroupResponse(id, snapshot)
+	if err != nil {
+		c.fail(ctx, err)
+		return
+	}
 	if resourceMutation && errors.Is(runtimeSyncErr, service.ErrRuntimeSyncFailed) {
 		runtimeSynced := false
 		response.RuntimeSynced = &runtimeSynced

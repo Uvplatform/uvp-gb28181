@@ -1,7 +1,7 @@
 -- UVP-GB28181 SQL Server release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: recording_plan_retired_channels_2026_12_22
+-- Schema fingerprint: 363f5ca137a0895b8cad61506081b7c00e7766d817199a924367c7e3813b66be
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -291,6 +291,7 @@ BEGIN
     [publish_platform] BIT NOT NULL DEFAULT 0,
     [publish_civil] BIT NOT NULL DEFAULT 0,
     [publish_group] BIT NOT NULL DEFAULT 0,
+    [directory_options] NVARCHAR(MAX),
     [max_streams] INT NOT NULL DEFAULT 1,
     [ptz_enabled] BIT NOT NULL DEFAULT 0,
     [register_at] DATETIME2(3),
@@ -3822,7 +3823,8 @@ INSERT INTO [sys_api] ([id], [title], [path], [method], [api_group], [created_at
 (716, N'维护目录及分配资源', N'/api/gb28181/device-mgmt/resources', N'POST', N'资源目录', N'2026-12-29 12:00:00.000000', N'2026-12-29 12:00:00.000000', NULL, 1),
 (717, N'查询资源授权', N'/api/gb28181/device-mgmt/resources/grants', N'GET', N'资源目录', N'2026-12-29 12:00:00.000000', N'2026-12-29 12:00:00.000000', NULL, 1),
 (718, N'管理资源授权', N'/api/gb28181/device-mgmt/resources/grants', N'POST', N'资源目录', N'2026-12-29 12:00:00.000000', N'2026-12-29 12:00:00.000000', NULL, 1),
-(719, N'查看目录级联预览', N'/api/gb28181/device-mgmt/resources/cascade-preview', N'GET', N'资源目录', N'2026-12-29 12:00:00.000000', N'2026-12-29 12:00:00.000000', NULL, 1);
+(719, N'查看目录级联预览', N'/api/gb28181/device-mgmt/resources/cascade-preview', N'GET', N'资源目录', N'2026-12-29 12:00:00.000000', N'2026-12-29 12:00:00.000000', NULL, 1),
+(720, N'预览级联发布目录', N'/api/gb28181/cascade/platforms/:id/business-group/preview', N'POST', N'国标级联', N'2026-12-29 12:00:00.000000', N'2026-12-29 12:00:00.000000', NULL, 1);
 SET IDENTITY_INSERT [sys_api] OFF;
 SET IDENTITY_INSERT [sys_casbin_rule] ON;
 INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]) VALUES
@@ -4379,7 +4381,8 @@ INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]
 (10389, N'p', N'role_1', N'/api/gb28181/device-mgmt/resources', N'GET', N'*', N'', N''),
 (10390, N'p', N'role_1', N'/api/gb28181/device-mgmt/resources/grants', N'GET', N'*', N'', N''),
 (10391, N'p', N'role_1', N'/api/gb28181/device-mgmt/resources/grants', N'POST', N'*', N'', N''),
-(10392, N'p', N'role_1', N'/api/gb28181/device-mgmt/resources', N'POST', N'*', N'', N'');
+(10392, N'p', N'role_1', N'/api/gb28181/device-mgmt/resources', N'POST', N'*', N'', N''),
+(10393, N'p', N'role_1', N'/api/gb28181/cascade/platforms/:id/business-group/preview', N'POST', N'*', N'', N'');
 SET IDENTITY_INSERT [sys_casbin_rule] OFF;
 INSERT INTO [sys_civil_code] ([code], [name], [short_name], [parent_code], [level], [pinyin], [created_at], [updated_at]) VALUES
 (N'110000', N'北京市', N'北京市', N'', 1, N'', N'2026-07-18 17:27:38.000000', N'2026-07-18 17:27:38.000000'),
@@ -8769,6 +8772,7 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140373, 705),
 (140509, 706),
 (140509, 707),
+(140376, 720),
 (140376, 719),
 (140382, 715),
 (140383, 717),

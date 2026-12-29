@@ -79,6 +79,7 @@ func (p *Pipeline) IngestSnapshotWithIdentities(ctx context.Context, sender Send
 		}
 		civilNodeCache := make(map[string]*gbmodels.GbCatalogNode)
 		for _, it := range ordered {
+			it.fullSnapshot = true
 			if err := ingestOne(ctx, tx, sender, it, parents[it.DeviceID], civilNodeCache); err != nil {
 				return err
 			}
@@ -91,6 +92,53 @@ func (p *Pipeline) IngestSnapshotWithIdentities(ctx context.Context, sender Send
 		return 0, err
 	}
 	return withdrawn, nil
+}
+
+func standardGroupCode(code string) bool {
+	return len(code) == 20 && (code[10:13] == "215" || code[10:13] == "216") && isAllDigit(code)
+}
+
+// 查询期间新到的通知可能只声明一个通道或子分组。沿最终挂载保留其
+// 隐含的 215/216 祖先，只对本来源本次确实撤回的标准组织做软删除。
+func staleBusinessGroups(tx *gorm.DB, sender Sender, keep map[string]membership) ([]uint, error) {
+	scope := func() *gorm.DB {
+		return tx.Model(&gbmodels.GbCatalogNode{}).Where("owner_dept_id = ? AND source_device_id = ? AND source = ?",
+			sender.OwnerDeptID, sender.SourceDeviceID, gbmodels.NodeSourceCatalog)
+	}
+	types := []gbmodels.NodeType{gbmodels.NodeTypeBizGroup, gbmodels.NodeTypeVirtualOrg}
+	var groups []gbmodels.GbCatalogNode
+	if err := scope().Select("id, code, parent_id").Where("node_type IN ?", types).Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	stale := make(map[uint]*uint)
+	for _, group := range groups {
+		if m := keep[group.Code]; !m.untyped && !m.channel && standardGroupCode(group.Code) {
+			stale[group.ID] = group.ParentID
+		}
+	}
+	if len(stale) == 0 {
+		return nil, nil
+	}
+	parents := scope().Select("id").Where("node_type IN ?", types)
+	var children []gbmodels.GbCatalogNode
+	if err := scope().Select("code, parent_id").Where("parent_id IN (?)", parents).Find(&children).Error; err != nil {
+		return nil, err
+	}
+	for _, child := range children {
+		if m := keep[child.Code]; !m.untyped && !m.channel {
+			continue
+		}
+		for id := child.ParentID; id != nil; {
+			next := stale[*id]
+			delete(stale, *id)
+			id = next
+		}
+	}
+	ids := make([]uint, 0, len(stale))
+	for id := range stale {
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func reconcileChannels(tx *gorm.DB, sender Sender, keep map[string]membership) (int, error) {
@@ -126,7 +174,10 @@ func reconcileChannels(tx *gorm.DB, sender Sender, keep map[string]membership) (
 		sender.OwnerDeptID, sender.SourceDeviceID, gbmodels.NodeSourceCatalog, gbmodels.NodeTypeReportedArea).Find(&areas).Error; err != nil {
 		return 0, err
 	}
-	stale = stale[:0]
+	stale, err := staleBusinessGroups(tx, sender, keep)
+	if err != nil {
+		return 0, err
+	}
 	for _, area := range areas {
 		if m := keep[area.Code]; !m.area && !m.untyped {
 			stale = append(stale, area.ID)

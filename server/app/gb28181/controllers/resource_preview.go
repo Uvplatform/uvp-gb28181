@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -68,13 +67,10 @@ func (dc *DirectoryController) CascadePreview(c *gin.Context) {
 		dc.Fail(c, "无法生成上级目录，请检查平台共享配置", err, http.StatusBadRequest)
 		return
 	}
-	byID := map[string]catalog.CatalogItem{}
 	ids := slices.Clone(snapshot.SkippedChannelIDs)
 	for _, item := range snapshot.Items {
 		if t, ok := snapshot.LookupPublishedChannel(item.ID); ok {
 			ids = append(ids, t.SourceChannelID)
-		} else {
-			byID[item.ID] = item
 		}
 	}
 	visible := map[uint64]bool{}
@@ -88,48 +84,6 @@ func (dc *DirectoryController) CascadePreview(c *gin.Context) {
 			visible[key] = true
 		}
 	}
-	list := make([]gin.H, 0, len(visible))
-	for _, item := range snapshot.Items {
-		t, ok := snapshot.LookupPublishedChannel(item.ID)
-		if !ok || !visible[t.SourceChannelID] {
-			continue
-		}
-		var civil []string
-		if platform.PublishCivil {
-			for i := 2; i <= len(item.CivilCode); i += 2 {
-				if n := byID[item.CivilCode[:i]]; n.Kind == catalog.CatalogItemCivil {
-					civil = append(civil, n.Name)
-				}
-			}
-		}
-		var group []string
-		parent := item.ParentID
-		if _, org, grouped := strings.Cut(parent, "/"); grouped {
-			parent = org
-		}
-		for len(group) < 18 && parent != "" {
-			n, ok := byID[parent]
-			if !ok || n.Kind == catalog.CatalogItemPlatform && len(group) > 0 {
-				break
-			}
-			name := n.Name
-			if name == "" {
-				name = n.ID
-			}
-			group = append(group, name)
-			parent = n.ParentID
-			if parent == "" && n.Kind == catalog.CatalogItemVirtualOrganization {
-				parent = n.BusinessGroupID
-			}
-		}
-		slices.Reverse(group)
-		list = append(list, gin.H{"channelId": t.SourceChannelID, "name": item.Name, "publishedId": item.ID, "civil": strings.Join(civil, " / "), "group": strings.Join(group, " / ")})
-	}
-	skipped := 0
-	for _, id := range snapshot.SkippedChannelIDs {
-		if visible[id] {
-			skipped++
-		}
-	}
+	list, skipped := snapshot.PreviewRows(visible, platform.PublishCivil)
 	dc.Success(c, gin.H{"list": list, "skipped": skipped})
 }

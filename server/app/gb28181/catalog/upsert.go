@@ -173,10 +173,17 @@ func upsertChannel(
 	if parentNode != nil {
 		parentCivilCode = parentNode.CivilCode
 	}
-	standardCivilCode := resolveCivilCode(item.CivilCode, cls.CivilCode, parentCivilCode)
+	rawCivil := strings.TrimSpace(item.CivilCode)
+	standardCivilCode := resolveCivilCode(rawCivil, cls.CivilCode, parentCivilCode)
+	unit := item.reportedCivil && len(rawCivil) == 8
+	street := (item.reportedCivil || item.CatalogType == "1") && len(rawCivil) == 9
+	if (unit || street) && isAllDigit(rawCivil) {
+		// 这里保存的是上级再次级联用的区县码，不能从另一个地区的通道 ID 反推。
+		standardCivilCode = rawCivil[:6]
+	}
 	resolvedCivilCode := standardCivilCode
 	// 扩展视频的 CivilCode 是目录原码，不能按行政区字典降级或截断。
-	if code := strings.TrimSpace(item.CivilCode); nodeType == gbmodels.NodeTypeChannel && item.CatalogType == "1" && code != "" && len(code) <= 32 {
+	if code := strings.TrimSpace(item.CivilCode); nodeType == gbmodels.NodeTypeChannel && (item.CatalogType == "1" || item.reportedCivil) && code != "" && len(code) <= 32 {
 		resolvedCivilCode = code
 	}
 
@@ -290,6 +297,19 @@ func upsertChannel(
 		}
 		if strings.TrimSpace(item.ParentID) != "" {
 			updates["parent_id"] = strings.TrimSpace(item.ParentID)
+		} else if item.fullSnapshot && ch.ParentID != "" {
+			// 完整快照不再声明旧的 215/216，仍保留组合父码中的物理设备。
+			codes := SplitParentIDs(ch.ParentID)
+			var physical []string
+			for _, code := range codes {
+				if !standardGroupCode(code) {
+					physical = append(physical, code)
+				}
+			}
+			if len(physical) != len(codes) {
+				updates["parent_id"] = strings.Join(physical, "/")
+				item.detachGroup = true
+			}
 		}
 		// ⛔⛔ 坐标是三通路共用的落点，**不能无条件写** —— 原实现把 item.Longitude/Latitude
 		// 直接放进 updates，造成两个丢数据点：
@@ -366,7 +386,7 @@ func upsertChannel(
 	}
 	// 本地按通道原码关联下级目录，级联沿用原有六位区划。稀疏通知不覆盖已解析的值。
 	updates := map[string]any{}
-	if item.CatalogType == "1" && item.CivilCode != "" && node.CivilCode != standardCivilCode {
+	if (item.CatalogType == "1" || item.reportedCivil) && item.CivilCode != "" && node.CivilCode != standardCivilCode {
 		updates["civil_code"] = standardCivilCode
 	}
 	if node.ChannelID == nil || *node.ChannelID != chIDCopy {
@@ -383,14 +403,18 @@ func upsertChannel(
 	}
 
 	// 3. 主挂载 gb_channel_mount 建/找(parentNode = 该通道默认挂载点)
-	if parentNode != nil {
-		// ParentID/BusinessGroupID 是本次目录关系的权威声明；状态更新没有
-		// 关系字段时只复用现有挂载，不能把合法人工挂载一起清掉。
-		if strings.TrimSpace(item.ParentID) != "" || strings.TrimSpace(item.BusinessGroupID) != "" {
-			if err := removeStaleCatalogMounts(ctx, db, ch.OwnerDeptID, ch.ID, parentNode.ID); err != nil {
-				return nil, nil, err
-			}
+	// 仅在收到明确关系或完整快照撤销旧分组时清理，稀疏通知沿用挂载。
+	declared := strings.TrimSpace(item.ParentID) != "" || strings.TrimSpace(item.BusinessGroupID) != ""
+	if item.detachGroup || parentNode != nil && declared {
+		var keep uint
+		if parentNode != nil {
+			keep = parentNode.ID
 		}
+		if err := removeStaleCatalogMounts(ctx, db, ch.OwnerDeptID, ch.ID, keep); err != nil {
+			return nil, nil, err
+		}
+	}
+	if parentNode != nil {
 		if err := ensurePrimaryMount(ctx, db, ch.OwnerDeptID, ch.ID, parentNode.ID, item.Name); err != nil {
 			return nil, nil, err
 		}

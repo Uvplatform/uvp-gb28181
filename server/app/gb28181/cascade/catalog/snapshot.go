@@ -98,7 +98,8 @@ type Snapshot struct {
 	Items      []CatalogItem
 
 	// Only used to report incomplete mappings after applying the viewer's scope.
-	SkippedChannelIDs []uint64 `json:"-"`
+	SkippedChannelIDs []uint64                     `json:"-"`
+	Streets           map[uint64]StreetPublication `json:"-"`
 
 	publishedIDs    map[string]struct{}
 	channels        map[string]PublishedChannelTarget

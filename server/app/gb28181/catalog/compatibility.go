@@ -11,9 +11,20 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/videoshare"
 )
 
+func isNativeArea(it CatalogItem) bool {
+	switch len(it.DeviceID) {
+	case 2, 4, 6, 8:
+		return it.CatalogType == "" && isAllDigit(it.DeviceID) && strings.TrimSpace(it.Name) != ""
+	}
+	return false
+}
+
 // Parents are ingested before their children even when a device reverses the list.
 func orderCatalogItems(items []CatalogItem, keep map[string]membership) ([]CatalogItem, map[string]bool) {
 	byCode := make(map[string]int, len(items))
+	// 标准行政区划项只有 DeviceID、Name。只把下级明确列出的编码作为目录，
+	// 不用设备国标编码或通道的 CivilCode 凭空生成一棵下级树。
+	areas := make(map[string]bool)
 	parents := make(map[string]bool)
 	identities := make(map[string]membership, len(items))
 	for code, m := range keep {
@@ -23,6 +34,9 @@ func orderCatalogItems(items []CatalogItem, keep map[string]membership) ([]Catal
 	}
 	for i, it := range items {
 		code := strings.TrimSpace(it.DeviceID)
+		if it.CatalogType == "0" || isNativeArea(it) {
+			areas[code] = true
+		}
 		if it.CatalogType != "" {
 			m := identities[code]
 			m.area = m.area || it.CatalogType == "0"
@@ -48,6 +62,16 @@ func orderCatalogItems(items []CatalogItem, keep map[string]membership) ([]Catal
 		visited[i] = true
 		it := items[i]
 		it.identities = identities
+		it.reportedCivil = areas[strings.TrimSpace(it.CivilCode)]
+		if isNativeArea(it) && it.ParentID == "" {
+			// 仅标准短码有固定的层级语义。厂商 0/1 扩展仍严格沿 ParentID 连接。
+			for end := len(it.DeviceID) - 2; end >= 2; end -= 2 {
+				if areas[it.DeviceID[:end]] {
+					it.ParentID = it.DeviceID[:end]
+					break
+				}
+			}
+		}
 		for _, parent := range append(SplitParentIDs(it.ParentID), SplitParentIDs(it.BusinessGroupID)...) {
 			if j, ok := byCode[parent]; ok {
 				visit(j)

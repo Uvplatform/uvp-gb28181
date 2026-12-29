@@ -239,7 +239,7 @@
   },
   {
     "file": "app/gb28181/cascade_catalog_handler.go",
-    "sha256": "9ac7ccbfbcd6205dc30c8e396369f65c0c855782b187677f94275f6b6e1417ed",
+    "sha256": "55a0dd4f1c78fdc6c30cc22645961e90a194012611005267f992ca0a4032bd1b",
     "reason": "SIP rejection logs use a fixed event. The local rejection closure takes typed fields from its fixed call sites to preserve platform and request-target diagnostics.",
     "calls": [
       {

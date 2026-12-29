@@ -28,6 +28,10 @@ func (r *GormRepository) SetPublishGroup(ctx context.Context, platformID, expect
 		if platform.ConfigRevision != expectedRevision {
 			return ErrRevisionConflict
 		}
+		next := platform
+		if err := applyDirectorySettings(&next, BusinessGroupPublicationUpdate{PublishGroup: &publishGroup}); err != nil {
+			return err
+		}
 		if publishGroup {
 			if len(platform.LocalDeviceID) != 20 || !allASCIIDigits(platform.LocalDeviceID) || platform.LocalDeviceID[10:13] != "200" {
 				return invalidBusinessGroup("发布业务分组要求本平台设备 ID 为有效的 20 位 200 类型系统编码")
@@ -37,7 +41,7 @@ func (r *GormRepository) SetPublishGroup(ctx context.Context, platformID, expect
 				Where("platform_id = ? AND kind = ? AND parent_code = ''", platformID, "group").Count(&rootCount).Error; err != nil {
 				return err
 			}
-			if rootCount != 1 {
+			if rootCount != 1 && !platform.UsesResourceGroups() {
 				return invalidBusinessGroup("发布业务分组前必须配置唯一的 215 根节点")
 			}
 			nodes, bindings, err := loadBusinessGroupInputs(tx, platformID)

@@ -55,6 +55,9 @@ type CatalogItem struct {
 
 	preserveIdentity bool                  // UPDATE 未携带的目录关系沿用已有值
 	notification     bool                  // 单次通知不代表另一类同码资源已消失
+	detachGroup      bool                  // 完整目录撤销了上一次的业务挂载
+	fullSnapshot     bool                  // 已核实的完整目录声明，允许撤销旧业务关系
+	reportedCivil    bool                  // 同一批目录单独声明了该通道使用的区划编码
 	identities       map[string]membership // 同批次显式类型，含快照期间较新的通知
 
 	// ⚠️ 以下字段已在 manscdp 层解析,但本仓尚无对应列,故不进本 DTO(只解析不落库):

@@ -99,13 +99,7 @@ export const applyGrants = (
 ) => request<{ changed: number }>("post", "/grants", data);
 export type PreviewPlatform = Pick<import("@/api/gb28181").CascadePlatform, "id" | "name" | "publishCivil" | "publishGroup">;
 export const previewPlatforms = () => request<{ list: PreviewPlatform[] }>("get", "/cascade-preview");
-export interface PreviewRow {
-  channelId: number;
-  name: string;
-  publishedId: string;
-  civil: string;
-  group: string;
-}
+export type PreviewRow = import("@/api/gb28181").CascadePreviewRow;
 export const previewCascade = (platformId: number, civil: boolean, group: boolean, node?: Folder) =>
   request<{ list: PreviewRow[]; skipped?: number }>("get", "/cascade-preview", undefined, {
     platformId,

@@ -458,7 +458,15 @@ export interface BusinessBinding {
   nodeCode: string;
 }
 
+export interface CascadeDirectoryOptions {
+  groupSource: "resource" | "privateFirst";
+  streetMode: "standard" | "mapping" | "business" | "uvp";
+  streetMappings?: Record<string, string>;
+}
+
 export interface CascadeBusinessGroup {
+  publishCivil?: boolean;
+  directoryOptions?: CascadeDirectoryOptions;
   platformId: number;
   revision: number;
   configRevision?: number;
@@ -561,10 +569,31 @@ export const replaceCascadeBusinessGroup = (
       expectedConfigRevision?: number;
     };
     publishGroup?: boolean;
+    publishCivil?: boolean;
+    directoryOptions?: CascadeDirectoryOptions;
     expectedConfigRevision?: number;
     expectedProjectionRevision: number;
   }
 ) => http.request<CascadeBusinessGroup>("put", baseUrlApi(`gb28181/cascade/platforms/${id}/business-group`), { data });
+
+export interface CascadePreviewRow {
+  channelId: number;
+  name: string;
+  publishedId: string;
+  civil: string;
+  group: string;
+  civilPath?: { code: string; name: string }[];
+  groupPath?: { code: string; name: string }[];
+  street?: { code: string; name: string; mode: CascadeDirectoryOptions["streetMode"]; target?: string };
+}
+
+export const previewCascadeDraft = (id: number, data: Parameters<typeof replaceCascadeBusinessGroup>[1]) =>
+  http.request<{ list: CascadePreviewRow[]; skipped?: number }>(
+    "post",
+    baseUrlApi(`gb28181/cascade/platforms/${id}/business-group/preview`),
+    { data, timeout: 60000 },
+    { showErrorMessage: false }
+  );
 
 // ===== 多屏播放方案 =====
 

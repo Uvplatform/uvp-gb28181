@@ -6,7 +6,7 @@
     "live_table_count": 121,
     "included_table_count": 118,
     "excluded_table_count": 20,
-    "schema_fingerprint": "recording_plan_retired_channels_2026_12_22",
+    "schema_fingerprint": "363f5ca137a0895b8cad61506081b7c00e7766d817199a924367c7e3813b66be",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -2034,6 +2034,15 @@
           "comment": "",
           "collation": null,
           "boolean": true
+        },
+        {
+          "name": "directory_options",
+          "type": "longtext",
+          "nullable": true,
+          "default": null,
+          "extra": "",
+          "comment": "上级目录发布设置",
+          "collation": "utf8mb4_general_ci"
         },
         {
           "name": "max_streams",

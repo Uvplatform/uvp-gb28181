@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -11,7 +12,10 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 )
 
-type resourcePaths struct{ civil, group []resource.Node }
+type resourcePaths struct {
+	civil, group []resource.Node
+	generated    bool
+}
 
 // Only an owner's local classification can decorate an already authorized
 // channel. Neither a personal folder nor a received share can add a leaf.
@@ -87,9 +91,6 @@ func loadResourcePaths(db *gorm.DB, platform model.GbCascadePlatform, s Snapshot
 		if id != 0 || len(path) == 0 {
 			continue
 		}
-		if kind == resource.Civil && len(path[0].Code) == 9 {
-			path = path[1:]
-		}
 		slices.Reverse(path)
 		if kind == resource.Civil {
 			p.civil = path
@@ -115,7 +116,7 @@ func (s *Snapshot) applyCivilPaths(paths map[uint64]resourcePaths) map[string]st
 		}
 		valid := true
 		for i, n := range p.civil {
-			if !validCivilCode(n.Code) || i > 0 && !strings.HasPrefix(n.Code, p.civil[i-1].Code) {
+			if (!validCivilCode(n.Code) && !isStreetCode(n.Code)) || i > 0 && !strings.HasPrefix(n.Code, p.civil[i-1].Code) {
 				valid = false
 				break
 			}
@@ -134,10 +135,10 @@ func (s *Snapshot) applyCivilPaths(paths map[uint64]resourcePaths) map[string]st
 	return names
 }
 
-func (s *Snapshot) attachGroupPaths(project repository.ProjectionSnapshot, paths map[uint64]resourcePaths) {
+func (s *Snapshot) attachGroupPaths(project repository.ProjectionSnapshot, paths map[uint64]resourcePaths) error {
 	platform := project.Platform
 	if !platform.PublishGroup || len(paths) == 0 || validatePublishedID(platform.LocalDeviceID) != nil || platform.LocalDeviceID[10:13] != "200" {
-		return
+		return nil
 	}
 	explicit := map[uint64]bool{}
 	for _, b := range project.Bindings {
@@ -157,7 +158,20 @@ func (s *Snapshot) attachGroupPaths(project repository.ProjectionSnapshot, paths
 	if s.HasPublishedID(platform.LocalDeviceID) && !slices.ContainsFunc(s.Items, func(item CatalogItem) bool {
 		return item.ID == platform.LocalDeviceID && item.Kind == CatalogItemPlatform
 	}) {
-		return
+		return nil
+	}
+	// Identical civil codes from distinct departments can share one generated
+	// branch, but generated IDs must never collide with real group IDs.
+	generated := map[string]string{}
+	for _, path := range paths {
+		if path.generated {
+			for _, n := range path.group {
+				if reserved[n.Code] || s.HasPublishedID(n.Code) || (generated[n.Code] != "" && generated[n.Code] != n.Name) {
+					return fmt.Errorf("%w: 街道分组编码冲突 %s", ErrInvalidProjection, n.Code)
+				}
+				generated[n.Code] = n.Name
+			}
+		}
 	}
 	added := map[string]uint{}
 	var folders, leaves []CatalogItem
@@ -175,7 +189,10 @@ func (s *Snapshot) attachGroupPaths(project repository.ProjectionSnapshot, paths
 				if i > 0 {
 					code = "216"
 				}
-				if validatePublishedID(n.Code) != nil || n.Code[10:13] != code || reserved[n.Code] || s.HasPublishedID(n.Code) && added[n.Code] != n.ID {
+				if !paths[t.SourceChannelID].generated && generated[n.Code] != "" {
+					return fmt.Errorf("%w: 本地分组与街道分组编码冲突 %s", ErrInvalidProjection, n.Code)
+				}
+				if validatePublishedID(n.Code) != nil || n.Code[10:13] != code || reserved[n.Code] || s.HasPublishedID(n.Code) && added[n.Code] != n.ID && generated[n.Code] == "" {
 					valid = false
 					break
 				}
@@ -213,4 +230,5 @@ func (s *Snapshot) attachGroupPaths(project repository.ProjectionSnapshot, paths
 	}
 	s.Items = append(folders, leaves...)
 	s.SumNum = len(s.Items)
+	return nil
 }

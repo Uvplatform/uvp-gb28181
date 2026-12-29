@@ -53,6 +53,10 @@ type BusinessGroupResourceStore interface {
 }
 
 type BusinessGroupPublicationUpdate struct {
+	// Validate the actual post-save projection before the transaction commits.
+	Validate               func(*gorm.DB, *ProjectionSnapshot) error
+	PublishCivil           *bool
+	DirectoryOptions       *model.DirectoryOptions
 	PublishGroup           *bool
 	ExpectedConfigRevision uint64
 }
@@ -297,6 +301,11 @@ func (r *GormRepository) UpdatePlatformConfig(ctx context.Context, platform *mod
 				return err
 			}
 		}
+		// The platform edit form does not own per-directory mapping rules.
+		platform.DirectoryOptionsJSON = current.DirectoryOptionsJSON
+		if err := applyDirectorySettings(platform, BusinessGroupPublicationUpdate{}); err != nil {
+			return err
+		}
 		identitiesChanged := current.LocalDeviceID != platform.LocalDeviceID || current.UpstreamServerID != platform.UpstreamServerID
 		validateGroupPublication := platform.PublishGroup && (!current.PublishGroup || identitiesChanged)
 		if validateGroupPublication {
@@ -308,7 +317,7 @@ func (r *GormRepository) UpdatePlatformConfig(ctx context.Context, platform *mod
 				Where("platform_id = ? AND kind = ? AND parent_code = ''", platform.ID, "group").Count(&rootCount).Error; err != nil {
 				return err
 			}
-			if rootCount != 1 {
+			if rootCount != 1 && !platform.UsesResourceGroups() {
 				return fmt.Errorf("%w: 发布业务分组前必须配置唯一的 215 根节点", ErrInvalidProjection)
 			}
 		}
@@ -340,7 +349,7 @@ func (r *GormRepository) UpdatePlatformConfig(ctx context.Context, platform *mod
 		updates["updated_at"] = time.Now().UTC()
 		query := tx.Model(&model.GbCascadePlatform{}).
 			Where("id = ? AND config_revision = ?", platform.ID, expectedRevision)
-		if current.PublishGroup != platform.PublishGroup || identitiesChanged {
+		if current.PublishGroup != platform.PublishGroup || current.PublishCivil != platform.PublishCivil || identitiesChanged {
 			// 发布开关和业务树都占用 ProjectionRevision，使"校验根后开启发布"与
 			// "移除/替换根"在数据库中串行化，避免检查通过后根被并发清空。
 			query = query.Where("projection_revision = ?", current.ProjectionRevision)
@@ -797,30 +806,34 @@ func deactivateAbsentChannels(tx *gorm.DB, platformID uint64, desired []uint64) 
 func (r *GormRepository) ProjectionSnapshot(ctx context.Context, platformID uint64) (*ProjectionSnapshot, error) {
 	snapshot := &ProjectionSnapshot{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if result := tx.Limit(1).Find(&snapshot.Platform, platformID); result.Error != nil {
-			return result.Error
-		} else if result.RowsAffected == 0 {
-			return ErrPlatformNotFound
-		}
-		if err := tx.Where("platform_id = ? AND active = ?", platformID, true).Order("id").Find(&snapshot.Devices).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("platform_id = ? AND active = ?", platformID, true).Order("id").Find(&snapshot.Channels).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("platform_id = ?", platformID).Order("sort, id").Find(&snapshot.Nodes).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("platform_id = ?", platformID).Order("id").Find(&snapshot.Bindings).Error; err != nil {
-			return err
-		}
-		snapshot.Revision = snapshot.Platform.ProjectionRevision
-		return nil
+		return loadProjectionSnapshot(tx, platformID, snapshot)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return snapshot, nil
+}
+
+func loadProjectionSnapshot(tx *gorm.DB, platformID uint64, snapshot *ProjectionSnapshot) error {
+	if result := tx.Limit(1).Find(&snapshot.Platform, platformID); result.Error != nil {
+		return result.Error
+	} else if result.RowsAffected == 0 {
+		return ErrPlatformNotFound
+	}
+	if err := tx.Where("platform_id = ? AND active = ?", platformID, true).Order("id").Find(&snapshot.Devices).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("platform_id = ? AND active = ?", platformID, true).Order("id").Find(&snapshot.Channels).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("platform_id = ?", platformID).Order("sort, id").Find(&snapshot.Nodes).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("platform_id = ?", platformID).Order("id").Find(&snapshot.Bindings).Error; err != nil {
+		return err
+	}
+	snapshot.Revision = snapshot.Platform.ProjectionRevision
+	return nil
 }
 
 func (r *GormRepository) CreateMediaSession(ctx context.Context, session *model.GbCascadeMediaSession) error {

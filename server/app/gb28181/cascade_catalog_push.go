@@ -70,7 +70,7 @@ func (p *cascadeCatalogPusher) PushCatalog(ctx context.Context, platformID uint6
 	}
 	var fits func([]byte) bool
 	if strings.EqualFold(matched.Transport, "UDP") {
-		fits = outbound.transactions.MessageFitsUDP
+		fits = outbound.transactions.CatalogPushFitsUDP
 	}
 	responses, err := catalog.PlanCatalogResponsesWithinLimit(profile, matched.LocalDeviceID, snapshot, matched.CatalogBatchSize, queryBody, fits)
 	if err != nil {
@@ -100,7 +100,7 @@ func (p *cascadeCatalogPusher) PushCatalog(ctx context.Context, platformID uint6
 		if !current.Enabled || current.ConfigRevision != matched.ConfigRevision || current.ProjectionRevision != snapshot.Revision {
 			return len(snapshot.Items), sent, fmt.Errorf("cascade catalog authorization changed during publication")
 		}
-		result := outbound.transactions.SendMessage(ctx, response.Body, fmt.Sprintf("catalog-push-%d-%d", matched.ID, time.Now().UnixNano()))
+		result := outbound.transactions.SendCatalogPush(ctx, response.Body, fmt.Sprintf("catalog-push-%d-%d", matched.ID, time.Now().UnixNano()), sent+1 == len(responses))
 		if !result.Success {
 			app.Log(ctx).Warn("级联目录手动推送失败",
 				zap.String("event", "cascade.catalog.push_failed"),

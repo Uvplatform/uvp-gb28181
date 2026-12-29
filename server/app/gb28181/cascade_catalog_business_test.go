@@ -125,6 +125,7 @@ func TestCascadeCatalogHandlerAndPusherUseBusinessSnapshot(t *testing.T) {
 	require.Equal(t, sip.StatusOK, (<-tx.responses).StatusCode)
 	var queryIDs []string
 	for _, request := range transport.requests {
+		require.Nil(t, request.GetHeader(protocol.CatalogPushHeader))
 		var response manscdp.CatalogResponse
 		require.NoError(t, manscdp.DecodeProfiledXML(protocol.ProfileFor(protocol.Version2016), request.Body(), &response))
 		require.Equal(t, 91, response.SN)
@@ -199,7 +200,14 @@ func TestCascadeCatalogHandlerAndPusherUseBusinessSnapshot(t *testing.T) {
 	require.Equal(t, 5, items)
 	require.Equal(t, len(transport.requests), batches)
 	var pushedIDs []string
-	for _, request := range transport.requests {
+	for i, request := range transport.requests {
+		marker := request.GetHeader(protocol.CatalogPushHeader)
+		require.NotNil(t, marker)
+		if i == len(transport.requests)-1 {
+			require.Equal(t, protocol.CatalogPushFinal, marker.Value())
+		} else {
+			require.Equal(t, protocol.CatalogPushPart, marker.Value())
+		}
 		var pushed manscdp.CatalogResponse
 		require.NoError(t, manscdp.DecodeProfiledXML(protocol.ProfileFor(protocol.Version2016), request.Body(), &pushed))
 		require.Equal(t, 5, pushed.SumNum)

@@ -1,7 +1,7 @@
 -- UVP-GB28181 PostgreSQL release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: recording_plan_retired_channels_2026_12_22
+-- Schema fingerprint: 363f5ca137a0895b8cad61506081b7c00e7766d817199a924367c7e3813b66be
 -- Contains production table structures and release baseline data only.
 
 SET client_min_messages TO WARNING;
@@ -245,6 +245,7 @@ CREATE TABLE "gb_cascade_platform" (
   "publish_platform" BOOLEAN NOT NULL DEFAULT false,
   "publish_civil" BOOLEAN NOT NULL DEFAULT false,
   "publish_group" BOOLEAN NOT NULL DEFAULT false,
+  "directory_options" TEXT,
   "max_streams" INTEGER NOT NULL DEFAULT 1,
   "ptz_enabled" BOOLEAN NOT NULL DEFAULT false,
   "register_at" TIMESTAMP(3),
@@ -269,6 +270,7 @@ CREATE TABLE "gb_cascade_platform" (
   CONSTRAINT "uk_cascade_platform_connection" UNIQUE ("local_device_id", "local_domain", "upstream_server_id", "host", "port", "transport"),
   CONSTRAINT "uk_cascade_platform_name" UNIQUE ("name")
 );
+COMMENT ON COLUMN "gb_cascade_platform"."directory_options" IS '上级目录发布设置';
 CREATE INDEX "idx_cascade_platform_deleted_at" ON "gb_cascade_platform" ("deleted_at");
 CREATE INDEX "idx_cascade_platform_enabled" ON "gb_cascade_platform" ("enabled");
 
@@ -3569,7 +3571,8 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (716, '维护目录及分配资源', '/api/gb28181/device-mgmt/resources', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
 (717, '查询资源授权', '/api/gb28181/device-mgmt/resources/grants', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
 (718, '管理资源授权', '/api/gb28181/device-mgmt/resources/grants', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
-(719, '查看目录级联预览', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
+(719, '查看目录级联预览', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
+(720, '预览级联发布目录', '/api/gb28181/cascade/platforms/:id/business-group/preview', 'POST', '国标级联', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
 (6266, 'g', 'user_1', 'role_1', '*', '', '', ''),
 (8166, 'p', 'role_3', '/api/users/logout', 'POST', '*', '', ''),
@@ -4124,7 +4127,8 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10389, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'GET', '*', '', ''),
 (10390, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'GET', '*', '', ''),
 (10391, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'POST', '*', '', ''),
-(10392, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'POST', '*', '', '');
+(10392, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'POST', '*', '', ''),
+(10393, 'p', 'role_1', '/api/gb28181/cascade/platforms/:id/business-group/preview', 'POST', '*', '', '');
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
 ('110100', '北京市市辖区', '市辖区', '110000', 2, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8505,6 +8509,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140373, 705),
 (140509, 706),
 (140509, 707),
+(140376, 720),
 (140376, 719),
 (140382, 715),
 (140383, 717),
@@ -8757,8 +8762,8 @@ INSERT INTO "sys_users" ("id", "username", "password", "email", "status", "dept_
 -- 自增水位：种子行用的是显式 id，PostgreSQL 的序列不会自己前进，
 -- 不补这一步，全新装环境第一次 INSERT 就会撞主键。
 SELECT setval(pg_get_serial_sequence('gb_sip_security_policy', 'id'), 1, true);
-SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 719, true);
-SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10392, true);
+SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 720, true);
+SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10393, true);
 SELECT setval(pg_get_serial_sequence('sys_department', 'id'), 1, true);
 SELECT setval(pg_get_serial_sequence('sys_dict', 'id'), 38, true);
 SELECT setval(pg_get_serial_sequence('sys_dict_item', 'id'), 299, true);

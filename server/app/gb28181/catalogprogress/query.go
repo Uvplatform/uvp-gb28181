@@ -15,6 +15,7 @@ type catalogQuery struct {
 	expiresAt     time.Time
 	timer         *time.Timer
 	release       func()
+	refresh       func()
 	notifications map[CatalogIdentity]bool
 	statuses      map[string]ChannelStatusNotification
 }
@@ -126,6 +127,19 @@ func (t *Tracker) AttachAggregation(deviceID string, sn int, release func()) {
 	query.release = release
 }
 
+// DeferRefresh is called under LockDevice before starting a push-triggered
+// query. Coalesce pushes while a manual query is running without cancelling
+// its progress or accepting a different SN.
+func (t *Tracker) DeferRefresh(deviceID string, refresh func()) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if pending := t.pendingQueryLocked(deviceID); pending != nil {
+		pending.refresh = refresh
+		return true
+	}
+	return false
+}
+
 // AcceptQuery distinguishes legacy unsolicited responses from current queries.
 // Once this device has a query history, every other or terminal SN is rejected.
 func (t *Tracker) AcceptQuery(deviceID string, sn int) (tracked, accepted bool) {
@@ -235,6 +249,11 @@ func (query *catalogQuery) stopReception() {
 func (query *catalogQuery) close() {
 	query.stopReception()
 	query.pending = false
+	if refresh := query.refresh; refresh != nil {
+		query.refresh = nil
+		// The callback reacquires device and tracker locks. Never run it inline.
+		go refresh()
+	}
 	query.notifications = nil
 	query.statuses = nil
 }

@@ -494,6 +494,33 @@ func (c *TransactionClient) SendMessage(ctx context.Context, body []byte, callID
 	return c.execute(ctx, request)
 }
 
+// SendCatalogPush keeps the standard XML for all peers. A UVP peer treats the
+// final marker as a request to issue its own authenticated, tracked query.
+func (c *TransactionClient) SendCatalogPush(ctx context.Context, body []byte, callID string, last bool) TransactionResult {
+	if c == nil || c.factory == nil {
+		return TransactionResult{BuildErr: fmt.Errorf("cascade SIP transaction client is unavailable")}
+	}
+	request, err := c.factory.BuildMessage(body, callID)
+	if err != nil {
+		return TransactionResult{BuildErr: err}
+	}
+	value := protocol.CatalogPushPart
+	if last {
+		value = protocol.CatalogPushFinal
+	}
+	request.AppendHeader(sip.NewHeader(protocol.CatalogPushHeader, value))
+	return c.execute(ctx, request)
+}
+
+func (c *TransactionClient) CatalogPushFitsUDP(body []byte) bool {
+	request, err := c.factory.BuildMessage(body, "catalog-push-18446744073709551615-9223372036854775807")
+	if err != nil {
+		return false
+	}
+	request.AppendHeader(sip.NewHeader(protocol.CatalogPushHeader, protocol.CatalogPushFinal))
+	return len(request.String())+96 <= sip.UDPMTUSize-200
+}
+
 // MessageFitsUDP includes the SIP envelope and headroom for transaction-added headers.
 func (c *TransactionClient) MessageFitsUDP(body []byte) bool {
 	request, err := c.factory.BuildMessage(body, "catalog-18446744073709551615-9223372036854775807")

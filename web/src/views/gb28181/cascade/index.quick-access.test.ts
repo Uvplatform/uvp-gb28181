@@ -263,7 +263,7 @@ describe("级联快速接入与原表单集成", () => {
     const review = wrapper.get(".cascade-confirm");
     expect(review.text()).not.toContain(payload.password);
     expect(review.text()).toContain("保存后启用级联");
-    expect(review.text()).toContain("按照通道共享");
+    expect(review.findAll(".cascade-confirm-card").at(-1)!.get("h4").text()).toContain("行政区划");
     const states = () => Object.fromEntries(review.findAll("dl > div").map(row => [row.get("dt").text(), row.get("dd").text()]));
     expect(states()).toMatchObject({
       "RTCP 保活": "开启",
@@ -286,7 +286,7 @@ describe("级联快速接入与原表单集成", () => {
     });
     await flushPromises();
     expect(review.text()).toContain("不向上级注册");
-    expect(review.text()).toContain("按照目录共享");
+    expect(review.findAll(".cascade-confirm-card").at(-1)!.get("h4").text()).toContain("业务分组");
     expect(states()).toMatchObject({ "RTCP 保活": "关闭", 发布行政区划: "不发布", 设备维护: "禁止", 设备升级: "允许" });
     await review.findAll("a")[3].trigger("click");
     expect(vm.editorStep).toBe(4);

@@ -10,12 +10,13 @@ import (
 const CatalogItemCivil CatalogItemKind = "civil"
 
 type PublicationSettings struct {
-	PlatformName string
-	Manufacturer string
-	Model        string
-	CivilCode    string
-	Address      string
-	CivilName    func(string) string
+	PlatformName  string
+	Manufacturer  string
+	Model         string
+	CivilCode     string
+	Address       string
+	CivilName     func(string) string
+	StreetParents map[string]string
 }
 
 // Publish retains the authorization map while exposing only selected channels
@@ -79,7 +80,7 @@ func (s Snapshot) Publish(platform model.GbCascadePlatform, settings Publication
 		if target.PTZAllowed {
 			item.PTZType = metadata.PTZType
 		}
-		if !validCivilCode(item.CivilCode) {
+		if !validCivilCode(item.CivilCode) && settings.StreetParents[item.CivilCode] == "" {
 			item.CivilCode = settings.CivilCode
 		}
 		if platform.PublishPlatform && !hasBusinessDirectory {
@@ -102,6 +103,10 @@ func (s Snapshot) Publish(platform model.GbCascadePlatform, settings Publication
 	if platform.PublishCivil {
 		codes := make(map[string]struct{})
 		add := func(code string) {
+			if parent := settings.StreetParents[code]; parent != "" {
+				codes[code] = struct{}{}
+				code = parent
+			}
 			if !validCivilCode(code) {
 				return
 			}
@@ -131,7 +136,7 @@ func (s Snapshot) Publish(platform model.GbCascadePlatform, settings Publication
 					name = resolved
 				}
 			}
-			prefix = append(prefix, CatalogItem{ID: code, Name: name, Kind: CatalogItemCivil})
+			prefix = append(prefix, CatalogItem{ID: code, Name: name, Kind: CatalogItemCivil, ParentID: settings.StreetParents[code]})
 		}
 	}
 	out.Items = append(prefix, out.Items...)

@@ -11,8 +11,8 @@ describe("cascade platform editor layout", () => {
   });
   it("shows sharing mode as a summary and directs changes to the resource workspace", () => {
     expect(source).not.toContain('v-model="form.publishGroup"');
-    expect(source).toContain('form.publishGroup ? "按照目录共享" : "按照通道共享"');
-    expect(source).toContain("保存后可在“共享与目录”中调整共享方式和通道");
+    expect(source).toContain("structureLabel(form)");
+    expect(source).toContain("保存后可在“共享与目录”中调整发布结构、街道层级和共享通道");
   });
   it("separates publishing, upstream permissions and registration without changing the switch bindings", () => {
     const step = source.slice(
@@ -132,7 +132,7 @@ describe("cascade platform editor layout", () => {
     expect(source).toContain("step === 3) return [registerExpiresField, keepaliveIntervalField]");
     expect(source).toContain("step === 4) return [maxStreamsField]");
     expect(source).toContain("form.authUsername || form.localDeviceId");
-    expect(source).toContain('form.publishGroup ? "按照目录共享" : "按照通道共享"');
+    expect(source).toContain("structureLabel(form)");
     for (const field of ["upstreamDomain", "localDomain", "authUsername"]) {
       expect(source).toContain(`:value="form.${field}.length"`);
     }

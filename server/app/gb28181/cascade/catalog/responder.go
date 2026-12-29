@@ -148,6 +148,11 @@ func ValidateCatalogRequestTargets(snapshot Snapshot, localDeviceID, toID, reque
 	return nil
 }
 
+func civilContains(parent, code string) bool {
+	// 8 位接入单位和 9 位街道同级，不能通过前缀查询到对方的通道。
+	return !(len(parent) == 8 && len(code) == 9) && strings.HasPrefix(code, parent)
+}
+
 func catalogItemsForQuery(snapshot Snapshot, localDeviceID, requestedID string) ([]CatalogItem, error) {
 	if requestedID == strings.TrimSpace(localDeviceID) {
 		return snapshot.Items, nil
@@ -174,7 +179,7 @@ func catalogItemsForQuery(snapshot Snapshot, localDeviceID, requestedID string) 
 	if target.Kind == CatalogItemCivil {
 		items := make([]CatalogItem, 0)
 		for _, item := range snapshot.Items {
-			if (item.Kind == CatalogItemCivil && strings.HasPrefix(item.ID, requestedID)) || (item.Kind == CatalogItemChannel && strings.HasPrefix(item.CivilCode, requestedID)) {
+			if (item.Kind == CatalogItemCivil && civilContains(requestedID, item.ID)) || (item.Kind == CatalogItemChannel && civilContains(requestedID, item.CivilCode)) {
 				items = append(items, item)
 			}
 		}
@@ -311,6 +316,7 @@ type catalogItemXML struct {
 	// emitted inside <Info>, whose shape depends on the protocol edition. Zero
 	// means "publish nothing".
 	ptzType         int
+	CatalogType     string              `xml:"CatalogType,omitempty"`
 	DeviceID        string              `xml:"DeviceID"`
 	Name            string              `xml:"Name"`
 	Manufacturer    string              `xml:"Manufacturer"`
@@ -337,6 +343,14 @@ type catalogItemInfoXML struct {
 
 func (item catalogItemXML) MarshalXML(encoder *xml.Encoder, start xml.StartElement) error {
 	if item.kind == CatalogItemCivil {
+		if isStreetCode(item.DeviceID) && item.ParentID != "" {
+			return encoder.EncodeElement(struct {
+				DeviceID    string `xml:"DeviceID"`
+				Name        string `xml:"Name"`
+				CatalogType string `xml:"CatalogType"`
+				ParentID    string `xml:"ParentID"`
+			}{item.DeviceID, item.Name, "0", item.ParentID}, start)
+		}
 		return encoder.EncodeElement(struct {
 			DeviceID string `xml:"DeviceID"`
 			Name     string `xml:"Name"`
@@ -397,6 +411,9 @@ func marshalCatalogResponse(profile protocol.Profile, query manscdp.CatalogQuery
 				ParentID:     item.ParentID,
 				Secrecy:      item.Secrecy,
 				Status:       string(item.Status),
+			}
+			if item.Kind == CatalogItemChannel && isStreetCode(item.CivilCode) {
+				wireItem.CatalogType = "1"
 			}
 			// <Info> carries PTZType in both editions and BusinessGroupID only in
 			// 2016; build it when either has a real value to publish.

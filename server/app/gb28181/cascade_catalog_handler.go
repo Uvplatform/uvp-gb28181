@@ -61,8 +61,21 @@ func matchCascadeCatalogPeer(req *sip.Request, p model.GbCascadePlatform) bool {
 	if !matchCascadeCatalogPeerIdentity(req, p) {
 		return false
 	}
-	return req.To() != nil &&
-		(req.To().Address.User == p.LocalDeviceID || (p.PublishCivil && cascadeCivilTarget(req.To().Address.User)))
+	if req.To() == nil {
+		return false
+	}
+	id := req.To().Address.User
+	if id == p.LocalDeviceID {
+		return true
+	}
+	if !p.PublishCivil {
+		return false
+	}
+	if len(id) == 9 {
+		options, err := p.DirectoryOptions()
+		return err == nil && options.StreetMode == model.StreetUVP && cascadeCivilTarget(id[:6]) && strings.Trim(id[6:], "0123456789") == ""
+	}
+	return cascadeCivilTarget(id)
 }
 
 func matchCascadeCatalogPeerIdentity(req *sip.Request, p model.GbCascadePlatform) bool {

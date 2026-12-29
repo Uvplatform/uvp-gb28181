@@ -123,6 +123,21 @@ func (item catalogNotifyItemXML) MarshalXML(e *xml.Encoder, start xml.StartEleme
 			return err
 		}
 	}
+	// Match the Catalog response extension on ADD/UPDATE only. Native short
+	// codes and status-only events keep the standard notification shape.
+	if item.kind == CatalogItemCivil && isStreetCode(item.DeviceID) && item.ParentID != "" {
+		if err := e.EncodeElement("0", xml.StartElement{Name: xml.Name{Local: "CatalogType"}}); err != nil {
+			return err
+		}
+		if err := e.EncodeElement(item.ParentID, xml.StartElement{Name: xml.Name{Local: "ParentID"}}); err != nil {
+			return err
+		}
+	}
+	if item.kind == CatalogItemChannel && isStreetCode(item.CivilCode) {
+		if err := e.EncodeElement("1", xml.StartElement{Name: xml.Name{Local: "CatalogType"}}); err != nil {
+			return err
+		}
+	}
 	if item.kind != CatalogItemCivil {
 		if item.ParentID != "" {
 			if err := e.EncodeElement(item.ParentID, xml.StartElement{Name: xml.Name{Local: "ParentID"}}); err != nil {

@@ -81,6 +81,30 @@ func (r *GormRepository) ReplaceBusinessGroupWithOptions(ctx context.Context, pl
 	return r.replaceBusinessGroup(ctx, platformID, expectedProjectionRevision, nodes, bindings, legacyShareChannelIDs, changes, publication, authorize, authorizePublication)
 }
 
+func applyDirectorySettings(platform *model.GbCascadePlatform, publication BusinessGroupPublicationUpdate) error {
+	if publication.PublishCivil != nil {
+		platform.PublishCivil = *publication.PublishCivil
+	}
+	if publication.PublishGroup != nil {
+		platform.PublishGroup = *publication.PublishGroup
+	}
+	if publication.DirectoryOptions != nil {
+		encoded, err := publication.DirectoryOptions.Encode()
+		if err != nil {
+			return invalidBusinessGroup(err.Error())
+		}
+		platform.DirectoryOptionsJSON = encoded
+	}
+	options, err := platform.DirectoryOptions()
+	if err != nil {
+		return invalidBusinessGroup(err.Error())
+	}
+	if options.StreetMode == model.StreetBusiness && platform.PublishCivil && !platform.PublishGroup {
+		return invalidBusinessGroup("街道转为业务分组时请同时开启区划和分组发布")
+	}
+	return nil
+}
+
 func (r *GormRepository) replaceBusinessGroup(ctx context.Context, platformID uint64, expectedProjectionRevision uint64, nodes []BusinessNodeInput, bindings []BusinessBindingInput, legacyShareChannelIDs []uint64, changes BusinessGroupResourceChanges, publication BusinessGroupPublicationUpdate, authorize BusinessGroupSourceAuthorizer, authorizePublication BusinessGroupPublicationAuthorizer) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var platform model.GbCascadePlatform
@@ -94,7 +118,11 @@ func (r *GormRepository) replaceBusinessGroup(ctx context.Context, platformID ui
 		if platform.ProjectionRevision != expectedProjectionRevision {
 			return ErrRevisionConflict
 		}
-		modeChanged := publication.PublishGroup != nil && platform.PublishGroup != *publication.PublishGroup
+		previous := platform
+		if err := applyDirectorySettings(&platform, publication); err != nil {
+			return err
+		}
+		modeChanged := platform.PublishCivil != previous.PublishCivil || platform.PublishGroup != previous.PublishGroup || platform.DirectoryOptionsJSON != previous.DirectoryOptionsJSON
 		if modeChanged {
 			if publication.ExpectedConfigRevision == 0 || platform.ConfigRevision != publication.ExpectedConfigRevision {
 				return ErrRevisionConflict
@@ -105,14 +133,7 @@ func (r *GormRepository) replaceBusinessGroup(ctx context.Context, platformID ui
 				}
 			}
 		}
-		if platform.PublishGroup && (len(nodes) == 0 || (publication.PublishGroup != nil && !*publication.PublishGroup)) {
-			// Turning publication off may retain or edit the tree without preserving
-			// directory ownership. The off switch and edits still commit atomically.
-			if publication.PublishGroup != nil && !*publication.PublishGroup {
-				platform.PublishGroup = false
-			}
-		}
-		if platform.PublishGroup && len(nodes) == 0 {
+		if platform.PublishGroup && len(nodes) == 0 && previous.PublishGroup && !platform.UsesResourceGroups() {
 			return invalidBusinessGroup("发布业务分组期间不能清空分组树，请先关闭发布")
 		}
 		if err := applyBusinessGroupResourceChanges(tx, platform, bindings, legacyShareChannelIDs, changes, authorize); err != nil {
@@ -122,16 +143,13 @@ func (r *GormRepository) replaceBusinessGroup(ctx context.Context, platformID ui
 
 		var storedNodes []model.GbCascadeBusinessNode
 		var err error
-		if platform.PublishGroup || (publication.PublishGroup != nil && *publication.PublishGroup) {
+		if platform.PublishGroup {
 			storedNodes, err = validatePublishedBusinessGroup(tx, platform, nodes, bindings)
 		} else {
 			storedNodes, err = validateBusinessGroup(tx, platform, nodes, bindings)
 		}
 		if err != nil {
 			return err
-		}
-		if publication.PublishGroup != nil && *publication.PublishGroup {
-			platform.PublishGroup = true
 		}
 		now := time.Now().UTC()
 		if err := tx.Where("platform_id = ?", platformID).Delete(&model.GbCascadeBusinessBinding{}).Error; err != nil {
@@ -160,7 +178,9 @@ func (r *GormRepository) replaceBusinessGroup(ctx context.Context, platformID ui
 		query := tx.Model(&model.GbCascadePlatform{}).Where("id = ? AND projection_revision = ?", platformID, expectedProjectionRevision)
 		if modeChanged {
 			query = query.Where("config_revision = ?", publication.ExpectedConfigRevision)
-			updates["publish_group"] = *publication.PublishGroup
+			updates["publish_group"] = platform.PublishGroup
+			updates["publish_civil"] = platform.PublishCivil
+			updates["directory_options"] = platform.DirectoryOptionsJSON
 			updates["config_revision"] = gorm.Expr("config_revision + ?", 1)
 		}
 		write := query.Updates(updates)
@@ -169,6 +189,13 @@ func (r *GormRepository) replaceBusinessGroup(ctx context.Context, platformID ui
 		}
 		if write.RowsAffected == 0 {
 			return ErrRevisionConflict
+		}
+		if publication.Validate != nil && platform.DirectoryOptionsJSON != "" && (platform.PublishCivil || platform.PublishGroup) {
+			var snapshot ProjectionSnapshot
+			if err := loadProjectionSnapshot(tx, platformID, &snapshot); err != nil {
+				return err
+			}
+			return publication.Validate(tx, &snapshot)
 		}
 		return nil
 	})
@@ -393,60 +420,78 @@ func uniqueUint64(ids []uint64) []uint64 {
 	return unique
 }
 
-func addBusinessGroupShares(tx *gorm.DB, platform model.GbCascadePlatform, shareChannelIDs []uint64, authorize BusinessGroupSourceAuthorizer) error {
+// A draft and a real save must use the same data scope, source checks and ID allocation.
+// Preparing a plan never reserves an ID or writes to the database.
+type businessSharePlan struct {
+	sources       []businessGroupShareSource
+	deviceRows    map[uint64]model.GbCascadeDeviceProjection
+	channelRows   map[uint64]model.GbCascadeChannelProjection
+	channelInputs []ChannelProjectionInput
+}
+
+func prepareBusinessGroupShares(tx *gorm.DB, platform model.GbCascadePlatform, shareChannelIDs []uint64, authorize BusinessGroupSourceAuthorizer) (*businessSharePlan, error) {
 	selected := make(map[uint64]struct{}, len(shareChannelIDs))
 	for _, id := range shareChannelIDs {
 		if id == 0 {
-			return invalidBusinessGroup("所选通道编号无效")
+			return nil, invalidBusinessGroup("所选通道编号无效")
 		}
 		if _, exists := selected[id]; exists {
-			return invalidBusinessGroup("所选通道不能重复")
+			return nil, invalidBusinessGroup("所选通道不能重复")
 		}
 		selected[id] = struct{}{}
 	}
 	sources, err := loadBusinessGroupShareSources(tx, shareChannelIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	deviceIDs := uniqueBusinessGroupSourceDeviceIDs(sources)
 	if authorize != nil {
 		if err := authorize(tx, deviceIDs, append([]uint64(nil), shareChannelIDs...)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	deviceRows, err := loadBusinessGroupDeviceProjections(tx, platform.ID, sources)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	channelRows, err := loadBusinessGroupChannelProjections(tx, platform.ID, shareChannelIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	deviceInputs := businessGroupDeviceInputs(sources, deviceRows)
 	channelInputs := businessGroupNewChannelInputs(sources, channelRows, platform.PTZEnabled)
 	allocationDevices, err := businessGroupAllocationDevices(tx, platform.ID, sources, deviceRows)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := allocatePublishedChannelIDs(tx, platform.ID, allocationDevices, channelInputs); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateProjectionInputs(deviceInputs, channelInputs); err != nil {
-		return err
+		return nil, err
 	}
 	for _, input := range deviceInputs {
 		if !publishedIDPattern.MatchString(input.PublishedDeviceID) {
-			return invalidBusinessGroup("源设备编号必须是 20 位数字")
+			return nil, invalidBusinessGroup("源设备编号必须是 20 位数字")
 		}
 	}
 	if err := validateProjectionBusinessCodeCollisions(tx, platform.ID, deviceInputs, channelInputs); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateBusinessGroupShareIdentityCollisions(tx, platform, deviceInputs, channelInputs); err != nil {
-		return err
+		return nil, err
 	}
 
+	return &businessSharePlan{sources, deviceRows, channelRows, channelInputs}, nil
+}
+
+func addBusinessGroupShares(tx *gorm.DB, platform model.GbCascadePlatform, shareChannelIDs []uint64, authorize BusinessGroupSourceAuthorizer) error {
+	plan, err := prepareBusinessGroupShares(tx, platform, shareChannelIDs, authorize)
+	if err != nil {
+		return err
+	}
+	sources, deviceRows, channelRows, channelInputs := plan.sources, plan.deviceRows, plan.channelRows, plan.channelInputs
 	deviceProjectionIDs := make(map[uint64]uint64, len(sources))
 	for _, source := range sources {
 		deviceSourceID := uint64(source.device.ID)
@@ -815,29 +860,45 @@ func validateBusinessGroup(tx *gorm.DB, platform model.GbCascadePlatform, nodes 
 		return nil, err
 	}
 
+	if len(bindings) > 0 {
+		var ids []uint64
+		if err := tx.Model(&model.GbCascadeChannelProjection{}).Where("platform_id = ? AND active = ?", platform.ID, true).Pluck("source_channel_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		allowed := make(map[uint64]bool, len(ids))
+		for _, id := range ids {
+			allowed[id] = true
+		}
+		if err := validateTreeBindings(nodes, bindings, allowed); err != nil {
+			return nil, err
+		}
+	}
+	return stored, nil
+}
+
+func validateTreeBindings(nodes []BusinessNodeInput, bindings []BusinessBindingInput, allowed map[uint64]bool) error {
+	byCode := make(map[string]BusinessNodeInput, len(nodes))
+	for _, node := range nodes {
+		byCode[node.Code] = node
+	}
 	bindingChannels := make(map[uint64]struct{}, len(bindings))
 	for _, binding := range bindings {
 		if binding.SourceChannelID == 0 {
-			return nil, invalidBusinessGroup("挂载通道不能为空")
+			return invalidBusinessGroup("挂载通道不能为空")
 		}
 		if _, exists := bindingChannels[binding.SourceChannelID]; exists {
-			return nil, invalidBusinessGroup("同一通道在一个上级下只能挂载到一个组织")
+			return invalidBusinessGroup("同一通道在一个上级下只能挂载到一个组织")
 		}
 		bindingChannels[binding.SourceChannelID] = struct{}{}
 		node, exists := byCode[binding.NodeCode]
 		if !exists || node.Kind != "organization" {
-			return nil, invalidBusinessGroup("通道只能挂载到当前业务树中的虚拟组织")
+			return invalidBusinessGroup("通道只能挂载到当前业务树中的虚拟组织")
 		}
-		var count int64
-		if err := tx.Model(&model.GbCascadeChannelProjection{}).
-			Where("platform_id = ? AND source_channel_id = ? AND active = ?", platform.ID, binding.SourceChannelID, true).Count(&count).Error; err != nil {
-			return nil, err
-		}
-		if count != 1 {
-			return nil, invalidBusinessGroup("只能挂载当前上级已共享的有效通道")
+		if !allowed[binding.SourceChannelID] {
+			return invalidBusinessGroup("只能挂载当前上级已共享的有效通道")
 		}
 	}
-	return stored, nil
+	return nil
 }
 
 func validatePublishedBusinessGroup(tx *gorm.DB, platform model.GbCascadePlatform, nodes []BusinessNodeInput, bindings []BusinessBindingInput) ([]model.GbCascadeBusinessNode, error) {
@@ -854,7 +915,7 @@ func validatePublishedBusinessGroup(tx *gorm.DB, platform model.GbCascadePlatfor
 			rootCount++
 		}
 	}
-	if rootCount != 1 {
+	if rootCount != 1 && !(len(nodes) == 0 && platform.UsesResourceGroups()) {
 		return nil, invalidBusinessGroup("发布业务分组前必须配置唯一的 215 根节点")
 	}
 	return storedNodes, nil

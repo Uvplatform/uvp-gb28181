@@ -201,6 +201,7 @@ CREATE TABLE IF NOT EXISTS "gb_cascade_platform" (
   "publish_platform" INTEGER NOT NULL CHECK ("publish_platform" IS NULL OR typeof("publish_platform") = 'integer') CHECK ("publish_platform" IS NULL OR "publish_platform" IN (0, 1)) DEFAULT 0,
   "publish_civil" INTEGER NOT NULL CHECK ("publish_civil" IS NULL OR typeof("publish_civil") = 'integer') CHECK ("publish_civil" IS NULL OR "publish_civil" IN (0, 1)) DEFAULT 0,
   "publish_group" INTEGER NOT NULL CHECK ("publish_group" IS NULL OR typeof("publish_group") = 'integer') CHECK ("publish_group" IS NULL OR "publish_group" IN (0, 1)) DEFAULT 0,
+  "directory_options" TEXT NULL,
   "max_streams" INTEGER NOT NULL CHECK ("max_streams" IS NULL OR typeof("max_streams") = 'integer') DEFAULT 1,
   "ptz_enabled" INTEGER NOT NULL CHECK ("ptz_enabled" IS NULL OR typeof("ptz_enabled") = 'integer') CHECK ("ptz_enabled" IS NULL OR "ptz_enabled" IN (0, 1)) DEFAULT 0,
   "register_at" DATETIME NULL,
@@ -223,6 +224,7 @@ CREATE TABLE IF NOT EXISTS "gb_cascade_platform" (
   "maintenance_enabled" INTEGER NOT NULL CHECK ("maintenance_enabled" IS NULL OR typeof("maintenance_enabled") = 'integer') CHECK ("maintenance_enabled" IS NULL OR "maintenance_enabled" IN (0, 1)) DEFAULT 0,
   "upgrade_enabled" INTEGER NOT NULL CHECK ("upgrade_enabled" IS NULL OR typeof("upgrade_enabled") = 'integer') CHECK ("upgrade_enabled" IS NULL OR "upgrade_enabled" IN (0, 1)) DEFAULT 0
 );
+  -- "directory_options": 上级目录发布设置
 CREATE TABLE IF NOT EXISTS "gb_cascade_snapshot_session" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
   "platform_id" INTEGER NOT NULL CHECK ("platform_id" IS NULL OR (typeof("platform_id") = 'integer' AND "platform_id" >= 0)),
@@ -3251,7 +3253,8 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (716, '维护目录及分配资源', '/api/gb28181/device-mgmt/resources', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
 (717, '查询资源授权', '/api/gb28181/device-mgmt/resources/grants', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
 (718, '管理资源授权', '/api/gb28181/device-mgmt/resources/grants', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
-(719, '查看目录级联预览', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
+(719, '查看目录级联预览', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
+(720, '预览级联发布目录', '/api/gb28181/cascade/platforms/:id/business-group/preview', 'POST', '国标级联', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
 (6266, 'g', 'user_1', 'role_1', '*', '', '', ''),
 (8166, 'p', 'role_3', '/api/users/logout', 'POST', '*', '', ''),
@@ -3804,7 +3807,8 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10389, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'GET', '*', '', ''),
 (10390, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'GET', '*', '', ''),
 (10391, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'POST', '*', '', ''),
-(10392, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'POST', '*', '', '');
+(10392, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'POST', '*', '', ''),
+(10393, 'p', 'role_1', '/api/gb28181/cascade/platforms/:id/business-group/preview', 'POST', '*', '', '');
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
 ('110100', '北京市市辖区', '市辖区', '110000', 2, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8165,6 +8169,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140373, 705),
 (140509, 706),
 (140509, 707),
+(140376, 720),
 (140376, 719),
 (140382, 715),
 (140383, 717),

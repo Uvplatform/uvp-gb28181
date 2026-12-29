@@ -5,6 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"gorm.io/gorm"
+
+	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/catalog"
 	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/repository"
 )
 
@@ -43,6 +47,15 @@ func (s *ManagementService) ReplaceBusinessGroupWithOptions(ctx context.Context,
 	store, ok := s.store.(repository.BusinessGroupOptionsStore)
 	if !ok {
 		return fmt.Errorf("%w：业务分组存储不支持原子发布模式变更", ErrInvalidBusinessGroup)
+	}
+	// A syntactically valid mapping can still collide with another published
+	// unit or organization. Check using the same rows and IDs as Catalog.
+	publication.Validate = func(tx *gorm.DB, snapshot *repository.ProjectionSnapshot) error {
+		_, err := catalog.PublishProjection(ctx, tx, snapshot, &snapshot.Platform)
+		if errors.Is(err, catalog.ErrInvalidProjection) {
+			return fmt.Errorf("%w：%s", ErrInvalidBusinessGroup, strings.TrimPrefix(err.Error(), catalog.ErrInvalidProjection.Error()+": "))
+		}
+		return err
 	}
 	if err := store.ReplaceBusinessGroupWithOptions(ctx, platformID, revision, nodes, bindings, legacyShareChannelIDs, changes, publication, authorize, authorizePublication); err != nil {
 		return mapBusinessGroupError(err)

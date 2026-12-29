@@ -2,7 +2,8 @@
   <section class="business-channel-picker" :aria-label="`${platformName} 本地通道`">
     <header class="picker-header">
       <h2>
-        <Video :size="18" />本地通道 <a-tag color="arcoblue" size="small">{{ localTotal }}</a-tag>
+        <Video :size="18" /><span :title="scopeName" class="picker-scope">{{ scopeName || "本地通道" }}</span>
+        <a-tag color="arcoblue" size="small">{{ localTotal }}</a-tag>
       </h2>
       <a-checkbox v-model="onlyUnshared" data-action="only-unshared">
         {{ directory ? "仅看本页未共享" : "仅看本页未选" }}
@@ -53,9 +54,9 @@
     </div>
     <div v-else-if="!items.length" class="picker-state">
       <a-empty v-if="onlyUnshared && rows.length" :description="directory ? '本页没有未共享通道' : '本页没有未选通道'" />
-      <template v-else-if="query || status">
+      <template v-else-if="query || status || scopeName">
         <a-empty description="没有符合条件的通道" />
-        <a-button type="text" size="small" data-action="reset" @click="resetFilters">清除筛选</a-button>
+        <a-button type="text" size="small" v-if="query || status" data-action="reset" @click="resetFilters">清除筛选</a-button>
       </template>
       <a-empty v-else description="当前账号没有可访问的本地通道" />
     </div>
@@ -85,11 +86,10 @@
         >
           <CircleCheck v-if="locate" :size="16" class="picker-locate" />
           <span class="picker-channel">
-            <span class="picker-camera"><Cctv :size="18" /></span>
             <span class="picker-info">
               <strong>{{ name }}</strong>
               <code>{{ channel.channelId }}</code>
-              <small v-if="directory">{{ device }} · {{ folder }}</small>
+              <small>{{ directory ? device + " · " + folder : device }}</small>
             </span>
           </span>
           <span v-if="directory" class="picker-device">{{ folder }}</span>
@@ -107,8 +107,8 @@
     <footer class="picker-footer uvp-pagination-bar">
       <a-pagination
         show-total
-        show-page-size
-        show-jumper
+        :show-page-size="total > 10"
+        :show-jumper="total > pageSize"
         :page-size-options="[10, 20, 50, 100]"
         :buffer-size="1"
         :current="page"
@@ -136,16 +136,19 @@ import {
   Tag as ATag,
   Tooltip as ATooltip
 } from "@arco-design/web-vue";
-import { Cctv, CircleCheck, Folder, Search, Video } from "@lucide/vue";
+import { CircleCheck, Folder, Search, Video } from "@lucide/vue";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, withModifiers } from "vue";
 import type { BusinessBinding, BusinessNode, CascadeChannelProjection } from "@/api/gb28181";
 import { listChannels, type ChannelVO } from "@/views/gb28181/device-mgmt/api";
+import type { DirectoryQuery } from "@/views/gb28181/device-mgmt/api";
 import { formatBusinessNodePath } from "./businessGroupState";
 
 defineOptions({ name: "BusinessChannelPicker" });
 
 const props = defineProps<{
   platformName: string;
+  scope?: DirectoryQuery;
+  scopeName?: string;
   targetPath: string;
   targetCode: string;
   channels: CascadeChannelProjection[];
@@ -252,7 +255,7 @@ async function loadChannels() {
   const request = ++sequence;
   loading.value = true;
   loadError.value = "";
-  const params = { q: query.value || undefined, status: status.value || undefined };
+  const params = { ...props.scope, q: query.value || undefined, status: status.value || undefined };
   try {
     const response = await listChannels({ ...params, page: page.value, pageSize: pageSize.value });
     if (request !== sequence) return;
@@ -286,7 +289,7 @@ watch(keyword, () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(commitSearch, 250);
 });
-watch([query, status, pageSize], () => changePage(1));
+watch([query, status, pageSize, () => props.scope?.directoryKey], () => changePage(1));
 onMounted(loadChannels);
 onUnmounted(() => {
   clearTimeout(searchTimer);
@@ -307,6 +310,12 @@ onUnmounted(() => {
   line-height: 1.5;
   color: var(--uvp-text-secondary);
   container-type: inline-size;
+}
+.picker-scope {
+  max-width: 34cqw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .picker-row:focus-visible {
   outline: 2px solid var(--uvp-brand);
@@ -404,19 +413,6 @@ h2 svg,
 .picker-list .is-selected:hover {
   background: var(--uvp-table-row-checked-hover-bg);
 }
-.picker-camera {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  background: var(--uvp-table-header-bg);
-  border: 1px solid var(--uvp-border);
-  border-radius: 8px;
-}
-.is-selected .picker-camera {
-  background: var(--uvp-bg);
-}
 .picker-info {
   min-width: 0;
 }
@@ -463,6 +459,12 @@ h2 svg,
   padding: 12px;
 }
 
+@container (width < 520px) {
+  .picker-footer :deep(.arco-pagination-jumper) {
+    display: none;
+  }
+}
+
 @container (width < 490px) {
   .business-channel-picker > * {
     --inset: 12px;
@@ -471,19 +473,8 @@ h2 svg,
     grid-template-columns: 17px minmax(0, 1fr) 48px;
     gap: 0 8px;
   }
-  .picker-device,
-  .picker-channel code {
+  .picker-device {
     display: none;
-  }
-  .picker-device.picker-info {
-    display: block;
-    grid-area: 2 / 2 / auto / -1;
-    padding-left: 42px;
-  }
-  .picker-device strong {
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--uvp-text-secondary);
   }
   .picker-info small {
     display: block;

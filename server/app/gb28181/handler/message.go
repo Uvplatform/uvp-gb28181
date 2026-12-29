@@ -500,7 +500,10 @@ func (h *MessageHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 				}
 			}
 		case manscdp.CmdCatalog:
-			// Catalog 应答(设备→平台),解析通道入库
+			// 主动推送的 SN 由下级选择，绝不将其当成上级查询的权威应答。
+			if h.handleCatalogPush(ctx, req, head) {
+				break
+			}
 			HandleCatalogResponse(ctx, req.Body(), head.DeviceID, callID, cseq)
 		case manscdp.CmdDeviceInfo:
 			// DeviceInfo 应答(设备→平台),回写 gb_device 本体元数据

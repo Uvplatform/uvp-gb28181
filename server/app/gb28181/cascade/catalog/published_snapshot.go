@@ -35,11 +35,30 @@ func PublishedSnapshot(ctx context.Context, db *gorm.DB, store *repository.GormR
 	if err != nil {
 		return Snapshot{}, err
 	}
+	return PublishProjection(ctx, db, projection, platform)
+}
+
+// PublishProjection consumes an isolated projection. Preview feeds the same
+// projection builder as the SIP responder without committing the draft.
+func PublishProjection(ctx context.Context, db *gorm.DB, projection *repository.ProjectionSnapshot, platform *model.GbCascadePlatform) (Snapshot, error) {
 	// The preview may override either switch on its private copy. Build and
 	// Publish must see the same switches, including explicit platform bindings.
 	projection.Platform.PublishGroup = platform.PublishGroup
 	projection.Platform.PublishCivil = platform.PublishCivil
 	projection.Platform.PublishPlatform = platform.PublishPlatform
+	options, err := platform.DirectoryOptions()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if options.GroupSource == model.GroupResource {
+		// This is a private copy. Switching back to the upstream tree restores
+		// the original bindings without overwriting them on disk.
+		projection.Nodes = nil
+		projection.Bindings = nil
+		for i := range projection.Channels {
+			projection.Channels[i].ParentOverride = ""
+		}
+	}
 	facts := SourceFacts{DeviceOnline: map[uint64]bool{}, ChannelOnline: map[uint64]bool{}, ChannelStatusEvent: map[uint64]ResourceStatus{}, ChannelMetadata: map[uint64]ChannelMetadata{}}
 	// Read only the resources selected for this upstream, never the entire device catalog.
 	type statusRow struct {
@@ -142,8 +161,14 @@ func PublishedSnapshot(ctx context.Context, db *gorm.DB, store *repository.GormR
 	if err != nil {
 		return Snapshot{}, err
 	}
+	streetParents, streets, err := applyStreetPolicy(*projection, paths, options)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	names := snapshot.applyCivilPaths(paths)
-	snapshot.attachGroupPaths(*projection, paths)
+	if err = snapshot.attachGroupPaths(*projection, paths); err != nil {
+		return Snapshot{}, err
+	}
 
 	lookup := func(code string) string {
 		if name, ok := names[code]; ok {
@@ -163,8 +188,9 @@ func PublishedSnapshot(ctx context.Context, db *gorm.DB, store *repository.GormR
 	}
 	snapshot = snapshot.Publish(*platform, PublicationSettings{
 		PlatformName: settings.PlatformName, Manufacturer: settings.Manufacturer, Model: settings.Model,
-		CivilCode: settings.CivilCode, Address: settings.Address, CivilName: lookup,
+		CivilCode: settings.CivilCode, Address: settings.Address, CivilName: lookup, StreetParents: streetParents,
 	})
+	snapshot.Streets = streets
 	snapshot.SkippedChannelIDs = skipped
 	return snapshot, nil
 }

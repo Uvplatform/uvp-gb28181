@@ -255,6 +255,12 @@ var baselineColumnMigrations = map[string]baselineColumnRequirement{
 	"2026-12-16-alarm-binding-channel-id-sqlserver.sql":  {table: "gb_alarm_binding", column: "alarm_channel_id"},
 	"2026-12-16-alarm-binding-channel-id-sqlite.sql":     {table: "gb_alarm_binding", column: "alarm_channel_id"},
 	"2026-12-16-alarm-binding-channel-id-dm.sql":         {table: "gb_alarm_binding", column: "alarm_channel_id"},
+
+	"2026-12-29-cascade-directory-options.sql":                 {table: "gb_cascade_platform", column: "directory_options"},
+	"2026-12-29-cascade-directory-options-sqlite.sql":          {table: "gb_cascade_platform", column: "directory_options"},
+	"2026-12-29-cascade-directory-options-postgresql.sql":      {table: "gb_cascade_platform", column: "directory_options"},
+	"2026-12-29-cascade-directory-options-dm.sql":              {table: "gb_cascade_platform", column: "directory_options"},
+	"2026-12-29-cascade-directory-options-sqlserver.sql":       {table: "gb_cascade_platform", column: "directory_options"},
 }
 
 // baselineTableMigrations lists additive table migrations that must still run
@@ -298,6 +304,11 @@ type baselinePermissionRequirement struct {
 }
 
 var baselinePermissionMigrations = map[string]baselinePermissionRequirement{
+	"2026-12-29-cascade-directory-preview.sql":                          {path: "/api/gb28181/cascade/platforms/:id/business-group/preview", method: "POST", permission: "gb28181:cascade:view"},
+	"2026-12-29-cascade-directory-preview-postgresql.sql":               {path: "/api/gb28181/cascade/platforms/:id/business-group/preview", method: "POST", permission: "gb28181:cascade:view"},
+	"2026-12-29-cascade-directory-preview-sqlserver.sql":                {path: "/api/gb28181/cascade/platforms/:id/business-group/preview", method: "POST", permission: "gb28181:cascade:view"},
+	"2026-12-29-cascade-directory-preview-sqlite.sql":                   {path: "/api/gb28181/cascade/platforms/:id/business-group/preview", method: "POST", permission: "gb28181:cascade:view"},
+	"2026-12-29-cascade-directory-preview-dm.sql":                       {path: "/api/gb28181/cascade/platforms/:id/business-group/preview", method: "POST", permission: "gb28181:cascade:view"},
 	"2026-10-13-cascade-publish-group-permission.sql":                   {path: "/api/gb28181/cascade/platforms/:id/publish-group", method: "PUT", permission: "gb28181:cascade:manage"},
 	"2026-10-13-cascade-publish-group-permission-postgresql.sql":        {path: "/api/gb28181/cascade/platforms/:id/publish-group", method: "PUT", permission: "gb28181:cascade:manage"},
 	"2026-10-13-cascade-publish-group-permission-sqlserver.sql":         {path: "/api/gb28181/cascade/platforms/:id/publish-group", method: "PUT", permission: "gb28181:cascade:manage"},

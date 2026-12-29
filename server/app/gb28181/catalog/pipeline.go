@@ -209,10 +209,25 @@ func ingestOne(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogItem, 
 		it.ParentID = sender.SourceDeviceID
 	}
 
+	// NOTIFY 可以将区划和通道分拆为单条事件。只关联本来源已声明的目录，
+	// 不用本地行政区划或其他下级的同码节点推断归属。
+	if it.notification && !it.reportedCivil && it.CatalogType == "" && cls.NodeType == gbmodels.NodeTypeChannel &&
+		len(it.CivilCode) >= 2 && len(it.CivilCode) <= 8 && len(it.CivilCode)%2 == 0 && isAllDigit(it.CivilCode) {
+		area, err := findSourceNode(tx, sender, gbmodels.NodeTypeReportedArea, it.CivilCode)
+		if err != nil {
+			return err
+		}
+		it.reportedCivil = area != nil
+	}
 	// 1. 行政区链(优先 item.CivilCode,没有则回退 classify 结果)
 	var civilNode *gbmodels.GbCatalogNode
 	if it.CivilCode != "" {
-		n, err := findOrCreateCivilCodeChain(tx, sender.OwnerDeptID, it.CivilCode, civilNodeCache)
+		code := it.CivilCode
+		// 九位统计街道与八位基层接入单位是平行的两种编码，不能截出一个虚构的八位节点。
+		if (it.reportedCivil || it.CatalogType == "1") && len(code) == 9 && isAllDigit(code) {
+			code = code[:6]
+		}
+		n, err := findOrCreateCivilCodeChain(tx, sender.OwnerDeptID, code, civilNodeCache)
 		if err != nil {
 			return err
 		}
@@ -225,7 +240,25 @@ func ingestOne(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogItem, 
 		civilNode = n
 	}
 
-	parentNode, err := resolveBusinessParent(tx, sender, it, cls, civilNode)
+	// 同时保留部门级标准区划链和来源隔离的发布树。前者供历史挂载使用，
+	// 后者让同一平台的不同通道分别归入区县、基层接入单位。
+	if cls.NodeType == gbmodels.NodeTypeCivilCode && sender.SourceDeviceID != "" && isNativeArea(it) {
+		if it.notification && it.ParentID == "" {
+			for end := len(it.DeviceID) - 2; end >= 2; end -= 2 {
+				parent, err := findSourceNode(tx, sender, gbmodels.NodeTypeReportedArea, it.DeviceID[:end])
+				if err != nil {
+					return err
+				}
+				if parent != nil {
+					it.ParentID = parent.Code
+					break
+				}
+			}
+		}
+		it.CatalogType = "0"
+		return upsertReportedArea(tx, sender, it)
+	}
+	parentNode, err := resolveBusinessParent(tx, sender, &it, cls, civilNode)
 	if err != nil {
 		return err
 	}
@@ -237,7 +270,7 @@ func ingestOne(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogItem, 
 
 // resolveBusinessParent 选择业务父节点。2022 ParentID 可为 A/B;目录树只能
 // 选择一个展示父节点,完整关系由资源关系表保留
-func resolveBusinessParent(tx *gorm.DB, sender Sender, it CatalogItem, cls Classification, civilNode *gbmodels.GbCatalogNode) (*gbmodels.GbCatalogNode, error) {
+func resolveBusinessParent(tx *gorm.DB, sender Sender, it *CatalogItem, cls Classification, civilNode *gbmodels.GbCatalogNode) (*gbmodels.GbCatalogNode, error) {
 	parentNode := civilNode
 	classification := cls
 	// NOTIFY 的状态 UPDATE 常常只带 DeviceID/Status。此时不能把已有通道
@@ -258,7 +291,13 @@ func resolveBusinessParent(tx *gorm.DB, sender Sender, it CatalogItem, cls Class
 				return nil, parentResult.Error
 			}
 			if parentResult.RowsAffected == 1 {
-				return &existingParent, nil
+				if !it.fullSnapshot || !standardGroupCode(existingParent.Code) {
+					return &existingParent, nil
+				}
+				it.detachGroup = true
+			} else if it.fullSnapshot {
+				// A returned channel can still reference a previously withdrawn group.
+				it.detachGroup = true
 			}
 		}
 	}

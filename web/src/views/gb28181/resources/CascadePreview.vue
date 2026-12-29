@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { isAxiosError } from "axios";
+import { streetModes } from "../cascade/publication";
+const streetLabels = Object.fromEntries(streetModes.map(v => [v.key, v.label]));
 
 import { previewPlatforms, type PreviewPlatform, previewCascade, type PreviewRow, type Folder } from "./directory";
 const props = defineProps<{ node?: Folder }>();
@@ -104,10 +106,22 @@ onMounted(load);
               ></a-table-column
             >
             <a-table-column title="发布区划" data-index="civil"
-              ><template #cell="{ record }">{{ record.civil || "—" }}</template></a-table-column
+              ><template #cell="{ record }"
+                >{{ record.civil || "—" }}
+                <small v-if="record.street && record.street.mode !== 'business'">
+                  {{
+                    record.street.mode === "standard"
+                      ? record.street.name + " · 按上级区划发布"
+                      : streetLabels[record.street.mode] + " · " + record.street.target
+                  }}
+                </small></template
+              ></a-table-column
             >
             <a-table-column title="发布父节点" data-index="group"
-              ><template #cell="{ record }">{{ record.group || "—" }}</template></a-table-column
+              ><template #cell="{ record }"
+                >{{ record.group || "—" }}
+                <small v-if="record.street?.mode === 'business'">{{ record.street.target }}</small></template
+              ></a-table-column
             >
           </template>
           <template #empty><a-empty description="当前目录中没有可预览的通道" /></template>

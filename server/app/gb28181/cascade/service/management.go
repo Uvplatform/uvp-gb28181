@@ -301,6 +301,7 @@ func (s *ManagementService) Update(ctx context.Context, id, expectedRevision uin
 		return nil, err
 	}
 	updated.ID = stored.ID
+	updated.DirectoryOptionsJSON = stored.DirectoryOptionsJSON
 	if updated.PublishGroup && (!stored.PublishGroup || updated.LocalDeviceID != stored.LocalDeviceID) {
 		if !validGBID(updated.LocalDeviceID) || updated.LocalDeviceID[10:13] != "200" {
 			return nil, fmt.Errorf("%w：发布业务目录需要类型为 200 的本平台系统 ID", ErrInvalidBusinessGroup)
@@ -315,7 +316,7 @@ func (s *ManagementService) Update(ctx context.Context, id, expectedRevision uin
 				rootCount++
 			}
 		}
-		if rootCount != 1 {
+		if rootCount != 1 && !updated.UsesResourceGroups() {
 			return nil, fmt.Errorf("%w：请先配置业务分组根，再开启发布", ErrInvalidBusinessGroup)
 		}
 	}

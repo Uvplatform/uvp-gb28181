@@ -1,7 +1,7 @@
 -- UVP-GB28181 达梦 DM8 release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: recording_plan_retired_channels_2026_12_22
+-- Schema fingerprint: 363f5ca137a0895b8cad61506081b7c00e7766d817199a924367c7e3813b66be
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -267,6 +267,7 @@ CREATE TABLE "gb_cascade_platform" (
   "publish_platform" TINYINT NOT NULL DEFAULT 0,
   "publish_civil" TINYINT NOT NULL DEFAULT 0,
   "publish_group" TINYINT NOT NULL DEFAULT 0,
+  "directory_options" TEXT,
   "max_streams" INT NOT NULL DEFAULT 1,
   "ptz_enabled" TINYINT NOT NULL DEFAULT 0,
   "register_at" TIMESTAMP(3),
@@ -292,6 +293,7 @@ CREATE TABLE "gb_cascade_platform" (
   CONSTRAINT "gb_cascade_platform__uk_cascade_platform_connection" UNIQUE ("local_device_id", "local_domain", "upstream_server_id", "host", "port", "transport"),
   CONSTRAINT "gb_cascade_platform__uk_cascade_platform_name" UNIQUE ("name")
 );
+COMMENT ON COLUMN "gb_cascade_platform"."directory_options" IS '上级目录发布设置';
 CREATE INDEX "gb_cascade_platform__idx_cascade_platform_deleted_at" ON "gb_cascade_platform" ("deleted_at");
 CREATE INDEX "gb_cascade_platform__idx_cascade_platform_enabled" ON "gb_cascade_platform" ("enabled");
 
@@ -3684,7 +3686,8 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (716, '维护目录及分配资源', '/api/gb28181/device-mgmt/resources', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
 (717, '查询资源授权', '/api/gb28181/device-mgmt/resources/grants', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
 (718, '管理资源授权', '/api/gb28181/device-mgmt/resources/grants', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
-(719, '查看目录级联预览', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
+(719, '查看目录级联预览', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
+(720, '预览级联发布目录', '/api/gb28181/cascade/platforms/:id/business-group/preview', 'POST', '国标级联', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
 SET IDENTITY_INSERT "sys_api" OFF;
 SET IDENTITY_INSERT "sys_casbin_rule" ON;
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
@@ -4241,7 +4244,8 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10389, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'GET', '*', '', ''),
 (10390, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'GET', '*', '', ''),
 (10391, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'POST', '*', '', ''),
-(10392, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'POST', '*', '', '');
+(10392, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'POST', '*', '', ''),
+(10393, 'p', 'role_1', '/api/gb28181/cascade/platforms/:id/business-group/preview', 'POST', '*', '', '');
 SET IDENTITY_INSERT "sys_casbin_rule" OFF;
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8631,6 +8635,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140373, 705),
 (140509, 706),
 (140509, 707),
+(140376, 720),
 (140376, 719),
 (140382, 715),
 (140383, 717),
