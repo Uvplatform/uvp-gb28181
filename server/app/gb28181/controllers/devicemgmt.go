@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	gbplayback "uvplatform.com/uvp-gb28181/app/gb28181/playback"
 	"uvplatform.com/uvp-gb28181/app/gb28181/ptz"
+	"uvplatform.com/uvp-gb28181/app/gb28181/recordcache"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordquery"
 	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/gb28181/sdp"
@@ -101,6 +103,7 @@ type channelListRow struct {
 	Rights     *resource.Rights `json:"rights,omitempty"`
 	SharedOnly bool             `json:"sharedOnly,omitempty"`
 	*gbmodels.GbChannel
+	gbdirectory.ChannelArea
 	VideoShare *videoshare.StatusSummary `json:"videoShare,omitempty"`
 	// 所属设备名称（设备名 + 用户别名），通道列表页「所属设备」列要显示人看得懂的名字，
 	// 只给 20 位编码老板认不出是哪台。两者都可能为空（设备行已被删/未同步），前端自行回退。
@@ -263,11 +266,12 @@ type videoCapabilitySummary struct {
 	MaxDownloadSpeed     int        `json:"maxDownloadSpeed"`
 	Resolutions          []string   `json:"resolutions"`
 	ChannelCount         int64      `json:"channelCount"`
+	CatalogChannelCount  int64      `json:"catalogChannelCount"`
 	ObservedChannelCount int64      `json:"observedChannelCount"`
 	ObservedAt           *time.Time `json:"observedAt,omitempty"`
 }
 
-func (dc *DeviceMgmtController) videoCapability(c *gin.Context, db *gorm.DB, devicePK uint, channelCount int64) (*videoCapabilitySummary, error) {
+func (dc *DeviceMgmtController) videoCapability(c *gin.Context, db *gorm.DB, devicePK uint, deviceCode string, channelCount int64) (*videoCapabilitySummary, error) {
 	var rows []struct {
 		TargetCode  string
 		PayloadJSON string
@@ -279,11 +283,21 @@ func (dc *DeviceMgmtController) videoCapability(c *gin.Context, db *gorm.DB, dev
 	if result.Error != nil {
 		return nil, result.Error
 	}
-	if len(rows) == 0 {
-		return &videoCapabilitySummary{ChannelCount: channelCount}, nil
-	}
 	summary := &videoCapabilitySummary{ChannelCount: channelCount}
 	speedSet := make(map[int]struct{})
+	configured := make(map[string]bool)
+	addSpeeds := func(raw string) bool {
+		found := false
+		for _, value := range strings.Split(raw, "/") {
+			speed, err := strconv.Atoi(strings.TrimSpace(value))
+			if err == nil && slices.Contains(recordcache.DownloadSpeedOptions, speed) {
+				speedSet[speed] = struct{}{}
+				summary.MaxDownloadSpeed = max(summary.MaxDownloadSpeed, speed)
+				found = true
+			}
+		}
+		return found
+	}
 	resolutionSet := make(map[string]struct{})
 	for _, row := range rows {
 		var payload struct {
@@ -293,24 +307,34 @@ func (dc *DeviceMgmtController) videoCapability(c *gin.Context, db *gorm.DB, dev
 		if err := json.Unmarshal([]byte(row.PayloadJSON), &payload); err != nil {
 			continue
 		}
-		if strings.TrimSpace(row.TargetCode) != "" {
+		if strings.TrimSpace(row.TargetCode) != "" && row.TargetCode != deviceCode {
 			summary.ObservedChannelCount++
 		}
 		if row.ObservedAt.After(summaryTime(summary.ObservedAt)) {
 			observed := row.ObservedAt
 			summary.ObservedAt = &observed
 		}
-		for _, value := range strings.Split(payload.DownloadSpeed, "/") {
-			if speed, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && speed > 0 {
-				speedSet[speed] = struct{}{}
-				if speed > summary.MaxDownloadSpeed {
-					summary.MaxDownloadSpeed = speed
-				}
-			}
+		if addSpeeds(payload.DownloadSpeed) {
+			configured[row.TargetCode] = true
 		}
 		for _, value := range strings.Split(payload.Resolution, "/") {
 			if value = strings.TrimSpace(value); value != "" {
 				resolutionSet[value] = struct{}{}
+			}
+		}
+	}
+	// 只补充可见、在册且没有有效配置回读的通道，不把目录上报计作配置回读。
+	if channelCount > 0 {
+		var catalogRows []struct{ ChannelID, DownloadSpeed string }
+		err := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(visibleScope(c)).
+			Select("channel_id, download_speed").Where("device_id = ? AND deleted_at IS NULL AND download_speed <> ''", deviceCode).
+			Find(&catalogRows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range catalogRows {
+			if !configured[row.ChannelID] && addSpeeds(row.DownloadSpeed) {
+				summary.CatalogChannelCount++
 			}
 		}
 	}
@@ -646,7 +670,7 @@ func (dc *DeviceMgmtController) GetDevice(c *gin.Context) {
 		return
 	}
 	stats := dc.channelAggregate(c, db, d.DeviceID)
-	videoCapability, err := dc.videoCapability(c, db, d.ID, stats.total)
+	videoCapability, err := dc.videoCapability(c, db, d.ID, d.DeviceID, stats.total)
 	if err != nil {
 		dc.FailAndAbort(c, "查询视频能力失败", err)
 		return
@@ -744,6 +768,8 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 		return
 	}
 
+	// 区划是附属展示信息，字典暂不可用时仍返回原有通道数据。
+	areas, _ := gbdirectory.ResolveChannelAreas(c.Request.Context(), db, list)
 	codes := make([]string, 0, len(list))
 	for _, ch := range list {
 		codes = append(codes, ch.DeviceID)
@@ -760,6 +786,7 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 			list[i] = resource.ChannelSummary(list[i])
 		}
 		rows[i].GbChannel = &list[i]
+		rows[i].ChannelArea = areas[list[i].ID]
 	}
 	if err := sharedChannelRights(c, db, rows); err != nil {
 		dc.FailAndAbort(c, "读取通道权限失败", err)
@@ -922,12 +949,14 @@ func (dc *DeviceMgmtController) GetChannel(c *gin.Context) {
 		dc.FailAndAbort(c, "查询所属设备失败", err)
 		return
 	}
+	areas, _ := gbdirectory.ResolveChannelAreas(c.Request.Context(), db, []gbmodels.GbChannel{ch})
 	dc.Success(c, struct {
 		*gbmodels.GbChannel
+		gbdirectory.ChannelArea
 		Transport   string `json:"transport"`
 		DeviceName  string `json:"deviceName"`
 		DeviceAlias string `json:"deviceAlias"`
-	}{GbChannel: &ch, Transport: device.Transport, DeviceName: device.Name, DeviceAlias: device.Alias})
+	}{GbChannel: &ch, ChannelArea: areas[ch.ID], Transport: device.Transport, DeviceName: device.Name, DeviceAlias: device.Alias})
 }
 
 // UpdateChannelStreamTransport 更新通道流传输模式或播放码流配置。

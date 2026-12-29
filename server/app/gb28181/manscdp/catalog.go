@@ -52,6 +52,7 @@ func BuildCatalogQueryWithProfile(profile protocol.Profile, deviceID string, sn 
 // `effective_version` 对历史行有 `default:2016` 兜底,靠它分支会误伤 2022 设备。
 type CatalogInfo struct {
 	// 两版共有(都在 <Info> 内)
+	DownloadSpeed   string `xml:"DownloadSpeed"`
 	PTZType         string `xml:"PTZType"`         // 云台类型:2016 1-4 / 2022 1-7
 	RoomType        string `xml:"RoomType"`        // 室内外:1-室外 2-室内
 	SupplyLightType string `xml:"SupplyLightType"` // 补光方式
@@ -85,8 +86,9 @@ type CatalogItem struct {
 	Address         string `xml:"Address"`
 	Parental        int    `xml:"Parental"`
 	ParentalPresent bool   `xml:"-"`
-	RegisterWay     int    `xml:"RegisterWay"`
-	Secrecy         int    `xml:"Secrecy"`
+	RegisterWay     string `xml:"RegisterWay"`
+	Secrecy         string `xml:"Secrecy"`
+	StreamNum       string `xml:"StreamNum"`
 	// PTZTypeAtItem 兼容把 PTZType 直接写在 Item 层的非合规设备(旧实现只认这里,
 	// 而标准要求写在 <Info> 内 —— 取值优先级见 normalize())。
 	PTZTypeAtItem int     `xml:"PTZType"`
@@ -140,6 +142,7 @@ func (it *CatalogItem) normalize() {
 	}
 	// 属性文本统一去空白:设备常在元素内带换行/缩进(国标示例报文就是多行缩进),
 	// 不去掉会把 "\n  2\n" 这类值直接写进库。
+	info.DownloadSpeed = strings.TrimSpace(info.DownloadSpeed)
 	info.PTZType = strings.TrimSpace(info.PTZType)
 	info.RoomType = strings.TrimSpace(info.RoomType)
 	info.SupplyLightType = strings.TrimSpace(info.SupplyLightType)

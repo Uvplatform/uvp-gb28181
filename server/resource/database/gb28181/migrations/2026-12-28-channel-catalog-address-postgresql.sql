@@ -1,0 +1,1 @@
+ALTER TABLE "gb_channel" ADD COLUMN IF NOT EXISTS "address" VARCHAR(512) NULL;

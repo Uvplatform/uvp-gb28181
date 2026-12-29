@@ -497,6 +497,9 @@ const canRebootDevice = computed(() => hasPermission("gb28181:device:reboot"));
  *    在 casbin 层就与普通设备控制同码，独立权限码会形同虚设）。
  */
 const canFormatStorageCard = computed(() => hasPermission("gb28181:device:format_sd"));
+const canUseFirmwareRepository = computed(() =>
+  router.getRoutes().some((route: { path?: string }) => route.path === "/gb28181/firmware-repo/index")
+);
 const canUpgradeDevice = computed(() => hasPermission("gb28181:device:upgrade"));
 const canAddDevice = computed(() => hasPermission("gb28181:device:add"));
 const canEditDevice = computed(() => hasPermission("gb28181:device:edit"));
@@ -4822,6 +4825,7 @@ onUnmounted(() => {
                         <DeviceMaintenanceMenu
                           v-if="canViewMaintenance"
                           :can-upgrade="canUpgradeDevice"
+                          :can-use-repository="canUseFirmwareRepository"
                           :can-reboot="canRebootDevice"
                           @upgrade="openDeviceUpgrade(record)"
                           @records="openMaintenanceRecords(record)"
@@ -5544,6 +5548,22 @@ onUnmounted(() => {
                 channelDetail.deviceId
               }}</em></strong
             >
+            <template v-if="channelDetail.resolvedCivilName">
+              <span>行政区划</span>
+              <strong>
+                {{ channelDetail.resolvedCivilName }}
+                <em v-if="channelDetail.resolvedCivilCode" class="device-code-hint">{{ channelDetail.resolvedCivilCode }}</em>
+                <em
+                  v-if="
+                    channelDetail.civilCode &&
+                    channelDetail.civilCode !== '000000' &&
+                    channelDetail.civilCode !== channelDetail.resolvedCivilCode
+                  "
+                  class="coord-source"
+                  >原区划码 {{ channelDetail.civilCode }}</em
+                >
+              </strong>
+            </template>
             <span>厂商型号</span><strong>{{ vendorText(channelDetail) }}</strong> <span>摄像头类型</span
             ><strong>{{ cameraTypeText(channelDetail.ptzType) }}</strong> <span>父级通道</span
             ><strong>{{ channelDetail.parentId || "无" }}</strong> <span>坐标</span
@@ -5730,7 +5750,7 @@ onUnmounted(() => {
                 <span class="seg-right">
                   <span class="seg-cnt">
                     {{ deviceDetail.videoCapability?.observedChannelCount || 0 }} /
-                    {{ deviceDetail.videoCapability?.channelCount ?? deviceDetail.channelCount }} 通道已获取
+                    {{ deviceDetail.videoCapability?.channelCount ?? deviceDetail.channelCount }} 通道已回读
                   </span>
                 </span>
               </div>
@@ -5753,7 +5773,11 @@ onUnmounted(() => {
                       : "未获取"
                   }}
                 </span>
-                <span class="k">最近获取</span>
+                <template v-if="deviceDetail.videoCapability?.catalogChannelCount">
+                  <span class="k">目录补充</span>
+                  <span class="v">{{ deviceDetail.videoCapability.catalogChannelCount }} 路通道上报下载倍速</span>
+                </template>
+                <span class="k">最近回读</span>
                 <span class="v mono">
                   {{ deviceDetail.videoCapability?.observedAt ? dateTime(deviceDetail.videoCapability.observedAt) : "未获取" }}
                 </span>

@@ -12,6 +12,14 @@ import (
 )
 
 func BuildNationalTree(ctx context.Context, db *gorm.DB, ownerDeptID uint, lookup CivilCodeLookup) ([]DirectoryNodeVO, error) {
+	return buildAreaTree(ctx, db, ownerDeptID, lookup, true)
+}
+
+func buildAreaTree(ctx context.Context, db *gorm.DB, ownerDeptID uint, lookup CivilCodeLookup, includeOrganizations bool) ([]DirectoryNodeVO, error) {
+	areaPrefix := "administrative:area:"
+	if includeOrganizations {
+		areaPrefix = "national:area:"
+	}
 	placements, err := ResolveNationalPlacements(ctx, db, ownerDeptID, lookup)
 	if err != nil {
 		return nil, err
@@ -65,7 +73,7 @@ func BuildNationalTree(ctx context.Context, db *gorm.DB, ownerDeptID uint, looku
 		for _, code := range codes {
 			agg := aggregates[code]
 			result = append(result, DirectoryNodeVO{
-				Key: "national:area:" + code, Name: agg.projection.Name, Type: "area", Code: code,
+				Key: areaPrefix + code, Name: agg.projection.Name, Type: "area", Code: code,
 				ReadOnly: true, Count: len(agg.devices), OnlineCount: len(agg.online), Depth: depth,
 				Children: build(code, depth+1),
 			})
@@ -73,12 +81,16 @@ func BuildNationalTree(ctx context.Context, db *gorm.DB, ownerDeptID uint, looku
 		return result
 	}
 	tree := build("", 0)
-	organizations, organizationDevices, err := buildCatalogOrganizations(ctx, db, ownerDeptID, placements, online, deviceByID)
-	if err != nil {
-		return nil, err
-	}
-	for areaCode, nodes := range organizations {
-		attachOrganizations(tree, areaCode, nodes)
+	var organizationDevices map[uint]struct{}
+	if includeOrganizations {
+		var organizations map[string][]DirectoryNodeVO
+		organizations, organizationDevices, err = buildCatalogOrganizations(ctx, db, ownerDeptID, placements, online, deviceByID)
+		if err != nil {
+			return nil, err
+		}
+		for areaCode, nodes := range organizations {
+			attachOrganizations(tree, areaCode, nodes)
+		}
 	}
 	var unknownNodes []DirectoryNodeVO
 	deviceIDs := make([]uint, 0, len(placements))

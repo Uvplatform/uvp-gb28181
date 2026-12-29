@@ -18,12 +18,13 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/directory"
 	"uvplatform.com/uvp-gb28181/app/gb28181/handler"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/subscribe"
 )
 
 type reportedCivilLookup struct{}
 
 func (reportedCivilLookup) Lookup(code string) any {
-	if code == "510184" {
+	if code == "510184" || code == "340200" || code == "350200" {
 		return code
 	}
 	return nil
@@ -180,4 +181,183 @@ func TestReportedAreaHiddenSource(t *testing.T) {
 			require.Equal(t, dept == 10, strings.Contains(w.Body.String(), code), w.Body.String())
 		}
 	}
+}
+
+// NVR 只分批上报子通道，通道的 CivilCode 与设备、通道两者的编码前缀均冲突。
+func TestDirectoryNVRChannelCivilCodeConflict(t *testing.T) {
+	r, db := newDeviceMgmtRouter(t)
+	r.GET("/tree", gbcontrollers.NewDirectoryController(func() *gorm.DB { return db }).Tree)
+	require.NoError(t, db.AutoMigrate(&civilcode.SysCivilCode{}, &gbmodels.GbDeviceConfig{}))
+	require.NoError(t, db.Create(&[]civilcode.SysCivilCode{
+		{Code: "340000", Name: "安徽省", Level: 1}, {Code: "340200", Name: "芜湖市", ParentCode: "340000", Level: 2},
+		{Code: "350000", Name: "福建省", Level: 1}, {Code: "350200", Name: "厦门市", ParentCode: "350000", Level: 2},
+	}).Error)
+	const nvr = "35020000001180000001"
+	device := gbmodels.GbDevice{DeviceID: nvr, Name: "NVR", Model: "DH-NVR4216-HDS3/I", OwnerDeptID: 1, Status: gbmodels.DeviceStatusOnline}
+	require.NoError(t, db.Create(&device).Error)
+	previous := catalogprogress.Default
+	catalogprogress.Default = catalogprogress.NewTracker(time.Minute, time.Minute)
+	catalog.SetCivilCodeLookup(reportedCivilLookup{})
+	handler.SetCatalogPipeline(catalog.New(db))
+	t.Cleanup(func() {
+		handler.SetCatalogPipeline(nil)
+		catalog.SetCivilCodeLookup(nil)
+		catalogprogress.Default = previous
+	})
+	catalogprogress.Default.BeginQuery(nvr, 128842, "")
+	samples := []struct{ code, model, streams, port string }{
+		{"35020000001310000001", "DH-IPC-HDBW4453R1-ZYL-PV-SA", "0/1", "<Port>37777</Port>"},
+		{"35020000001310000002", "DH-P40T1-PV", "0/1/2/3", "<Port>37777</Port>"},
+		{"35020000001310000017", device.Model, "0", ""},
+	}
+	// 模拟升级前已被父设备型号污染的存量通道，首次刷新应恢复真实型号。
+	require.NoError(t, db.Create(&gbmodels.GbChannel{DeviceID: nvr, ChannelID: samples[0].code, Model: device.Model, OwnerDeptID: 1}).Error)
+	for i, ch := range samples {
+		body := fmt.Sprintf(`<?xml version="1.0" encoding="GB18030" standalone="yes" ?>
+<Response><CmdType>Catalog</CmdType><SN>128842</SN><DeviceID>%s</DeviceID><SumNum>3</SumNum>
+<DeviceList Num="1"><Item><DeviceID>%s</DeviceID><Name>IPC</Name><Manufacturer>Dahua</Manufacturer>
+<Model>%s</Model><Owner>0</Owner><CivilCode>340200</CivilCode><Address>入口</Address><Parental>0</Parental>
+<ParentID>%s</ParentID><RegisterWay>1</RegisterWay><Secrecy>0</Secrecy><StreamNum>2</StreamNum>%s<Status>ON</Status>
+<Info><PTZType>3</PTZType><DownloadSpeed>1/2/4/8</DownloadSpeed><StreamNumberList>%s</StreamNumberList></Info>
+</Item></DeviceList></Response>`, nvr, ch.code, ch.model, nvr, ch.port, ch.streams)
+		encoded, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(body))
+		require.NoError(t, err)
+		handler.HandleCatalogResponse(t.Context(), encoded, nvr, "test", fmt.Sprint(i+1))
+	}
+	processor := subscribe.NewCatalogProcessor(catalog.New(db))
+	notify := func(code, fields string) {
+		t.Helper()
+		body := fmt.Sprintf(`<Notify><CmdType>Catalog</CmdType><SN>128843</SN><DeviceID>%s</DeviceID><SumNum>1</SumNum>
+<DeviceList Num="1"><Item><DeviceID>%s</DeviceID>%s</Item></DeviceList></Notify>`, nvr, code, fields)
+		require.NoError(t, processor.Process(t.Context(), &device, subscribe.Notification{Body: []byte(body)}))
+	}
+	for _, ch := range samples[:2] {
+		notify(ch.code, "<Event>UPDATE</Event><Model>"+device.Model+"</Model><Manufacturer>NVR vendor</Manufacturer><LoginName>demo-user</LoginName><Password>demo-secret</Password>")
+	}
+
+	query := func(path string, out any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "demo-user")
+		require.NotContains(t, w.Body.String(), "demo-secret")
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), out))
+	}
+	var tree struct {
+		Data struct{ List []directory.DirectoryNodeVO }
+	}
+	query("/tree?view=administrative", &tree)
+	require.Len(t, tree.Data.List, 1)
+	province := tree.Data.List[0]
+	require.Equal(t, "福建省", province.Name)
+	require.Len(t, province.Children, 1)
+	city := province.Children[0]
+	require.Equal(t, "厦门市", city.Name)
+	require.Len(t, city.Children, 1)
+	require.Equal(t, nvr, city.Children[0].Code)
+	require.Equal(t, 3, city.Children[0].Count)
+	require.Equal(t, 3, city.Children[0].OnlineCount)
+
+	const base = "/api/gb28181/device-mgmt/"
+	type row struct {
+		ID                                                                                    uint
+		ChannelID, Name, Manufacturer, Model, Owner, Address, StreamNumberList, DownloadSpeed string
+		RegisterWay, Secrecy, StreamNum                                                       *int
+		Port                                                                                  int
+		DeviceID, CivilCode, ResolvedCivilCode, ResolvedCivilName                             string
+	}
+	var detailDevice struct {
+		Data struct {
+			VideoCapability struct {
+				MaxDownloadSpeed, CatalogChannelCount, ObservedChannelCount int
+			}
+		}
+	}
+	query(fmt.Sprintf("%sdevice/%d", base, device.ID), &detailDevice)
+	require.Equal(t, 8, detailDevice.Data.VideoCapability.MaxDownloadSpeed)
+	require.Equal(t, 3, detailDevice.Data.VideoCapability.CatalogChannelCount)
+	require.Zero(t, detailDevice.Data.VideoCapability.ObservedChannelCount)
+	for _, ch := range samples[:2] {
+		require.NoError(t, db.Create(&gbmodels.GbDeviceConfig{
+			DeviceID: device.ID, TargetCode: ch.code, ConfigType: "VideoParamOpt", PayloadJSON: `{"DownloadSpeed":"1/2/4/8"}`, ObservedAt: time.Now(),
+		}).Error)
+	}
+	query(fmt.Sprintf("%sdevice/%d", base, device.ID), &detailDevice)
+	require.Equal(t, 1, detailDevice.Data.VideoCapability.CatalogChannelCount)
+	require.Equal(t, 2, detailDevice.Data.VideoCapability.ObservedChannelCount)
+	for _, tc := range []struct {
+		area              string
+		devices, channels int
+	}{{"350200", 1, 3}, {"340200", 0, 0}} {
+		filter := "directoryView=administrative&directoryKey=administrative:area:" + tc.area
+		var devices, channels, branch struct{ Data struct{ List []row } }
+		query(base+"devices?"+filter, &devices)
+		query(base+"channels?"+filter, &channels)
+		query(base+"map/channel-tree?branch=1&deviceId="+nvr+"&"+filter, &branch)
+		require.Len(t, devices.Data.List, tc.devices)
+		require.Len(t, channels.Data.List, tc.channels)
+		require.Len(t, branch.Data.List, tc.channels)
+		var stats struct{ Data struct{ Total int } }
+		query(base+"map/no-coord-count?"+filter, &stats)
+		require.Equal(t, tc.channels, stats.Data.Total)
+		if tc.channels > 0 {
+			for _, sample := range samples {
+				var actual row
+				for _, r := range channels.Data.List {
+					if r.ChannelID == sample.code {
+						actual = r
+					}
+				}
+				require.Equal(t, sample.model, actual.Model)
+				require.Equal(t, "Dahua", actual.Manufacturer)
+				require.Equal(t, "IPC", actual.Name)
+				require.Equal(t, "0", actual.Owner)
+				require.Equal(t, "入口", actual.Address)
+				require.Equal(t, sample.streams, actual.StreamNumberList)
+				require.Equal(t, "1/2/4/8", actual.DownloadSpeed)
+				if sample.port == "" {
+					require.Zero(t, actual.Port)
+				} else {
+					require.Equal(t, 37777, actual.Port)
+				}
+				require.NotNil(t, actual.RegisterWay)
+				require.Equal(t, 1, *actual.RegisterWay)
+				require.NotNil(t, actual.StreamNum)
+				require.Equal(t, 2, *actual.StreamNum)
+				require.NotNil(t, actual.Secrecy)
+				require.Zero(t, *actual.Secrecy)
+			}
+			first := channels.Data.List[0]
+			require.Equal(t, nvr, first.DeviceID)
+			require.Equal(t, "340200", first.CivilCode)
+			require.Equal(t, "350200", first.ResolvedCivilCode)
+			require.Equal(t, "厦门市", first.ResolvedCivilName)
+			var detail struct{ Data row }
+			query(fmt.Sprintf("%schannel/%d", base, first.ID), &detail)
+			require.Equal(t, first, detail.Data)
+		}
+	}
+	var codes []string
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("device_id = ?", nvr).Pluck("civil_code", &codes).Error)
+	require.Equal(t, []string{"340200", "340200", "340200"}, codes)
+
+	// 不带 Event 的目录通知也要保护已有型号。显式零值、真正更换的型号仍然生效。
+	code := samples[0].code
+	read := func() gbmodels.GbChannel {
+		var ch gbmodels.GbChannel
+		require.NoError(t, db.Where("device_id = ? AND channel_id = ?", nvr, code).Take(&ch).Error)
+		return ch
+	}
+	notify(code, "<Model>"+device.Model+"</Model><Secrecy>1</Secrecy><StreamNum>invalid</StreamNum>")
+	ch := read()
+	require.Equal(t, samples[0].model, ch.Model)
+	require.Equal(t, 1, *ch.Secrecy)
+	require.Equal(t, 2, *ch.StreamNum)
+	notify(code, "<Event>UPDATE</Event><Model>replacement-IPC</Model><Secrecy>0</Secrecy><Status>OFF</Status><Info><DownloadSpeed>1/2</DownloadSpeed></Info>")
+	ch = read()
+	require.Equal(t, "replacement-IPC", ch.Model)
+	require.Zero(t, *ch.Secrecy)
+	require.Equal(t, "1/2", ch.DownloadSpeed)
+	require.Equal(t, gbmodels.ChannelStatusOffline, ch.Status)
 }

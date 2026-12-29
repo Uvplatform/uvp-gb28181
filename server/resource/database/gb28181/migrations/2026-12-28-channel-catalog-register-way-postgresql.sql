@@ -1,0 +1,1 @@
+ALTER TABLE "gb_channel" ADD COLUMN IF NOT EXISTS "register_way" SMALLINT NULL;

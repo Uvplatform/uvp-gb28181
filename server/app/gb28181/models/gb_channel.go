@@ -87,6 +87,12 @@ type GbChannel struct {
 	// 后者只有 DownloadSpeed + Resolution 两个字段，跟码流数量无关。
 	// 之前 B-2 那批判定它属"点播取流能力"而只解析不落库，本轮面板需要它，故补落。
 	StreamNumberList string `gorm:"column:stream_number_list;size:32;default:'';comment:支持的码流编号 2022独有,可多值 / 分隔,如 0/1 或 0/1/2" json:"streamNumberList"`
+	// 目录声明的辅助信息。数量与编号列表可能不一致，实际码流选择沿用 StreamNumberList。
+	StreamNum     *int   `gorm:"column:stream_num;type:smallint" json:"streamNum"`
+	DownloadSpeed string `gorm:"column:download_speed;size:64" json:"downloadSpeed"`
+	Address       string `gorm:"column:address;size:512" json:"address"`
+	RegisterWay   *int   `gorm:"column:register_way;type:smallint" json:"registerWay"`
+	Secrecy       *int   `gorm:"column:secrecy;type:smallint" json:"secrecy"`
 	// IPAddress / Port 来自 Catalog Item 层(不是 <Info>),为设备声明的通道取流地址
 	IPAddress string  `gorm:"column:ip_address;size:64;default:'';comment:设备声明的通道 IP(Catalog Item 层)" json:"ipAddress"`
 	Port      int     `gorm:"column:port;default:0;comment:设备声明的通道端口(Catalog Item 层)" json:"port"`

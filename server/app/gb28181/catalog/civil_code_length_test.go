@@ -115,3 +115,25 @@ func TestPipelineIngestToleratesAbnormalCivilCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestDeviceRetainsOwnCivilCodeUnderOrganization(t *testing.T) {
+	db := newPipelineTestDB(t)
+	p := catalog.New(db)
+	sender := catalog.Sender{OwnerDeptID: 1, SourceDeviceID: "35020000002000000001"}
+	org := catalog.CatalogItem{DeviceID: "35020000002150000001", Name: "园区", CivilCode: "350200"}
+	dev := catalog.CatalogItem{DeviceID: "35020000001180000001", Name: "NVR", CivilCode: "340200", ParentID: org.DeviceID, Parental: 1}
+	require.NoError(t, p.Ingest(t.Context(), sender, []catalog.CatalogItem{org, dev}))
+	check := func(want string) {
+		t.Helper()
+		var node gbmodels.GbCatalogNode
+		require.NoError(t, db.Where("node_type = ? AND code = ?", gbmodels.NodeTypeDevice, dev.DeviceID).First(&node).Error)
+		require.Equal(t, want, node.CivilCode)
+		require.NotNil(t, node.DeviceID)
+	}
+	check("340200")
+	dev.CivilCode = ""
+	require.NoError(t, p.IngestNotification(t.Context(), sender, []catalog.CatalogItem{dev}))
+	check("340200")
+	require.NoError(t, p.Ingest(t.Context(), sender, []catalog.CatalogItem{dev}))
+	check("")
+}

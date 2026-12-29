@@ -2,7 +2,6 @@ package directory
 
 import (
 	"context"
-	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -58,47 +57,74 @@ func ResolveNationalPlacements(ctx context.Context, db *gorm.DB, ownerDeptID uin
 	placements := make(map[uint]NationalPlacementVO, len(devices))
 	for _, device := range devices {
 		placement := NationalPlacementVO{DeviceID: device.ID, Key: "national:unknown", Source: PlacementUnknown}
-		candidates := deviceNodes[device.ID]
-		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].ID < candidates[j].ID })
-		for _, node := range candidates {
+		// 节点按 id 读取，同一优先级保留最早的有效记录。
+		best := priorityUnknown
+		consider := func(code string, source PlacementSource, priority placementPriority) {
+			if priority <= best || code == "" {
+				return
+			}
+			projected := ProjectCivilCode(code, "", lookup)
+			if projected.Reason != "" {
+				if best == priorityUnknown {
+					placement.Reason = projected.Reason
+				}
+				return
+			}
+			best = priority
+			placement.Key = projected.Key
+			placement.ResolvedCode = projected.Code
+			placement.Name = projected.Name
+			placement.Source = source
+			placement.Reason = ""
+		}
+		for _, node := range deviceNodes[device.ID] {
 			code, source := nearestCivilCode(node, byID)
 			if code == "" {
 				continue
 			}
-			placement.RawCode = code
-			projected := ProjectCivilCode(code, "", lookup)
-			if projected.Reason == "" {
-				placement.Key = projected.Key
-				placement.ResolvedCode = projected.Code
-				placement.Name = projected.Name
-				placement.Source = source
-				placement.Reason = ""
-				break
+			priority := deviceAreaPriority(node, byID)
+			if best == priorityUnknown || priority > best {
+				placement.RawCode = code
 			}
-			placement.Reason = projected.Reason
+			consider(code, source, priority)
 		}
-		if placement.ResolvedCode == "" {
-			code := ""
-			if len(device.DeviceID) >= 6 {
-				code = device.DeviceID[:6]
+		if code := idCivilCode(device.DeviceID); code != "" {
+			consider(code, PlacementDeviceID, priorityDeviceID)
+			if best == priorityUnknown && placement.RawCode == "" {
+				placement.RawCode = code
 			}
-			projected := ProjectCivilCode(code, "", lookup)
-			if projected.Reason == "" {
-				placement.Key = projected.Key
-				placement.ResolvedCode = projected.Code
-				placement.Name = projected.Name
-				placement.Source = PlacementDeviceID
-				placement.Reason = ""
-			} else {
-				placement.Reason = projected.Reason
-				if placement.RawCode == "" {
-					placement.RawCode = code
-				}
-			}
+		} else if best == priorityUnknown && placement.Reason == "" {
+			placement.Reason = UnknownInvalidCode
 		}
 		placements[device.ID] = placement
 	}
 	return placements, nil
+}
+
+type placementPriority int
+
+const (
+	priorityUnknown placementPriority = iota
+	priorityInherited
+	priorityDeviceID
+	priorityReported
+	priorityManual
+)
+
+// resolveBusinessParent 按通道 ParentID 补建的占位设备没有 device_id，
+// 所在区划来自先到的子通道。只有 upsertDevice 收到设备项后才会绑定设备主键。
+func deviceAreaPriority(node gbmodels.GbCatalogNode, nodes map[uint]gbmodels.GbCatalogNode) placementPriority {
+	if node.Source == gbmodels.NodeSourceManual {
+		return priorityManual
+	}
+	if strings.TrimSpace(node.CivilCode) != "" {
+		return priorityReported
+	}
+	// 旧数据的设备项只在直属行政区节点保存区划。
+	if node.DeviceID != nil && node.ParentID != nil && nodes[*node.ParentID].NodeType == gbmodels.NodeTypeCivilCode {
+		return priorityReported
+	}
+	return priorityInherited
 }
 
 func nearestCivilCode(start gbmodels.GbCatalogNode, byID map[uint]gbmodels.GbCatalogNode) (string, PlacementSource) {

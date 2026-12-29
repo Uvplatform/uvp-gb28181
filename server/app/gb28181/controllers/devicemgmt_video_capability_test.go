@@ -16,7 +16,7 @@ import (
 func TestVideoCapabilityAggregatesSpeedResolutionAndObservation(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbDeviceConfig{}))
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbDeviceConfig{}, &gbmodels.GbChannel{}))
 	first := time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
 	second := first.Add(time.Minute)
 	require.NoError(t, db.Create(&[]gbmodels.GbDeviceConfig{
@@ -29,7 +29,7 @@ func TestVideoCapabilityAggregatesSpeedResolutionAndObservation(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("GET", "/", nil)
 	controller := NewDeviceMgmtController()
-	summary, err := controller.videoCapability(ctx, db, 7, 3)
+	summary, err := controller.videoCapability(ctx, db, 7, "D1", 3)
 	require.NoError(t, err)
 	require.Equal(t, []int{1, 2, 4, 8}, summary.DownloadSpeeds)
 	require.Equal(t, 8, summary.MaxDownloadSpeed)

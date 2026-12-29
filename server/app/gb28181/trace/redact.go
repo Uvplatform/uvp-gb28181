@@ -10,7 +10,7 @@ import (
 var (
 	ErrSensitiveAccessDenied = errors.New("sensitive SIP trace access denied")
 	ErrAuditContextRequired  = errors.New("sensitive SIP trace audit context required")
-	passwordElementPattern   = regexp.MustCompile(`(?is)(<(?:Password|DevicePassword)(?:\s[^>]*)?>)(.*?)(</(?:Password|DevicePassword)\s*>)`)
+	passwordElementPattern   = regexp.MustCompile(`(?is)(<(?:Password|DevicePassword|LoginName)(?:\s[^>]*)?>)(.*?)(</(?:Password|DevicePassword|LoginName)\s*>)`)
 )
 
 type DisclosureContext struct {

@@ -96,3 +96,12 @@ func validDigits(value string) bool {
 	}
 	return true
 }
+
+// 仅从完整的 20 位国标编码推导区划，避免把厂商私有码的数字前缀当成有效地区。
+func idCivilCode(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) != 20 || !validDigits(id) {
+		return ""
+	}
+	return id[:6]
+}

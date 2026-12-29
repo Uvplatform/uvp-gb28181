@@ -1291,7 +1291,21 @@ describe("device-mgmt round-2 修复回归", () => {
     });
 
     it("通道详情沿用所属设备名和编码，切回普通设备叶子只按设备查", async () => {
-      const channel = { ...coordinatedChannel, deviceName: "下级平台 A", deviceId: "34020000002000000088" };
+      const channel = {
+        ...coordinatedChannel,
+        deviceName: "下级平台 A",
+        deviceId: "35020000001180000001",
+        channelId: "35020000001310000001",
+        civilCode: "340200",
+        resolvedCivilCode: "350200",
+        resolvedCivilName: "福建省厦门市",
+        address: "入口",
+        registerWay: 1,
+        secrecy: 0,
+        streamNum: 2,
+        streamNumberList: "0/1/2/3",
+        downloadSpeed: "1/2/4/8"
+      };
       api.listChannels.mockResolvedValue(okList(1, [channel]));
       api.getChannel.mockResolvedValueOnce({ code: 0, data: channel });
       api.listChannelMounts.mockResolvedValueOnce(okList());
@@ -1305,6 +1319,20 @@ describe("device-mgmt round-2 修复回归", () => {
       const details = wrapper.get(".drawer-body .kv-grid");
       expect(details.text()).toContain(channel.deviceName);
       expect(details.get(".device-code-hint").text()).toBe(channel.deviceId);
+      expect(details.text()).toContain("福建省厦门市");
+      expect(details.text()).toContain("350200");
+      expect(details.text()).toContain("原区划码 340200");
+      const attrs = wrapper.get(".catalog-attr-group").text();
+      for (const value of [
+        "安装地址 入口",
+        "注册方式 1",
+        "保密属性 0",
+        "0 / 1 / 2 / 3",
+        "4（设备声明 2）",
+        "1× / 2× / 4× / 8×"
+      ]) {
+        expect(attrs).toContain(value);
+      }
       await wrapper.get(row("device:31")).trigger("click");
       await flushPromises();
       const params = api.listChannels.mock.calls.at(-1)?.[0];

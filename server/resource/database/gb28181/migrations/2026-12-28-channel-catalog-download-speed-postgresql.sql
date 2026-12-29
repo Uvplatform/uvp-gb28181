@@ -1,0 +1,1 @@
+ALTER TABLE "gb_channel" ADD COLUMN IF NOT EXISTS "download_speed" VARCHAR(64) NULL;

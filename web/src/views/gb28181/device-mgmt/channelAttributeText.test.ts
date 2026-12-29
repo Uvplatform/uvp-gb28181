@@ -348,3 +348,22 @@ describe("channelAttributeText 字典化", () => {
     expect(byKey.photoelectricImagingType).toMatchObject({ value: "可见光", reported: true, scope: "2022" });
   });
 });
+
+describe("NVR 目录补充属性", () => {
+  it.each([
+    ["0/1", "2"],
+    ["0/1/2/3", "4（设备声明 2）"],
+    ["0", "1（设备声明 2）"]
+  ])("以编号 %s 为准，保留与设备声明的差异", (streamNumberList, expected) => {
+    expect(catalogShapeFromAttributes({ streamNumberList })).toBe("2022");
+    const rows = channelAttributeEntries({ streamNumberList, streamNum: 2, secrecy: 0 });
+    expect(rows.find(row => row.key === "streamNum")?.value).toBe(expected);
+    expect(rows.find(row => row.key === "secrecy")?.value).toBe("0");
+  });
+
+  it("只报数量时不虚构编号，缺失的保密属性不按 0 展示", () => {
+    const rows = channelAttributeEntries({ streamNum: 2, secrecy: null });
+    expect(rows.find(row => row.key === "streamNum")?.value).toBe("2");
+    expect(rows.some(row => row.key === "streamNumberList" || row.key === "secrecy")).toBe(false);
+  });
+});

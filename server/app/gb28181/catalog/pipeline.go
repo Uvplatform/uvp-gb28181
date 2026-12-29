@@ -404,6 +404,9 @@ func ingestByType(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogIte
 	// 视频通道 / 报警输入输出 / 语音输入输出共用一张 gb_channel 表。
 	// 差异只落在 channel_type，目录节点仍保留各自的 node_type 供树形展示。
 	case gbmodels.IsChannelLikeNodeType(cls.NodeType):
+		if it.notification && it.DeviceID != sender.SourceDeviceID && strings.TrimSpace(sender.SourceModel) != "" {
+			it.sourceModelEcho = strings.EqualFold(strings.TrimSpace(sender.SourceModel), strings.TrimSpace(it.Model))
+		}
 		node, _, err := upsertChannel(ctx, tx, sender.OwnerDeptID, sender.SourceDeviceID, it, cls, parentNode, cls.NodeType)
 		if err != nil {
 			return err

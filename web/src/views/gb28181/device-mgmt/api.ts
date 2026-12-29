@@ -161,6 +161,7 @@ export interface VideoCapabilitySummary {
   resolutions: string[];
   channelCount: number;
   observedChannelCount: number;
+  catalogChannelCount?: number;
   observedAt?: string | null;
 }
 
@@ -321,7 +322,17 @@ export interface ChannelVO {
   manufacturer: string;
   model: string;
   owner: string;
+  /** 目录原有区划值。平台本地展示优先使用解析后的区划。 */
   civilCode: string;
+  resolvedCivilCode?: string;
+  resolvedCivilName?: string;
+  // 目录扩展属性，数值字段以 null 表示未上报，0 为显式值。
+  address?: string;
+  registerWay?: number | null;
+  secrecy?: number | null;
+  streamNum?: number | null;
+  streamNumberList?: string;
+  downloadSpeed?: string;
   parentId: string;
   ptzType: number;
   // ---- 设备上报的通道属性(GB/T 28181 附录 A / §9.3.1)----

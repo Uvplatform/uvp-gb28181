@@ -124,9 +124,22 @@ func upsertDevice(
 	if err != nil {
 		return nil, nil, err
 	}
-	// 回填 device_id 关联(首次创建时)
+	// 设备项有自己的区划时需单独保存。它的父节点可能是业务组织，
+	// 不能仅靠沿父链查找，也不能把子通道的区划写到设备节点上。
+	updates := map[string]any{}
 	if node.DeviceID == nil || *node.DeviceID != deviceIDCopy {
-		if err := db.WithContext(ctx).Model(node).Update("device_id", deviceIDCopy).Error; err != nil {
+		updates["device_id"] = deviceIDCopy
+	}
+	code := ""
+	if area := Classify(item.CivilCode); area.NodeType == gbmodels.NodeTypeCivilCode {
+		code = catalogNodeCivilCode(area.CivilCode)
+	}
+	if code != node.CivilCode && (code != "" || !item.notification) {
+		updates["civil_code"] = code
+		node.CivilCode = code
+	}
+	if len(updates) != 0 {
+		if err := db.WithContext(ctx).Model(node).Updates(updates).Error; err != nil {
 			return nil, nil, err
 		}
 		node.DeviceID = &deviceIDCopy
@@ -162,6 +175,13 @@ func upsertChannel(
 	parentNode *gbmodels.GbCatalogNode,
 	nodeType gbmodels.NodeType,
 ) (*gbmodels.GbCatalogNode, *gbmodels.GbChannel, error) {
+	// 限制扩展字段长度，防止异常单条超出列宽令整批目录回滚。
+	if len(item.DownloadSpeed) > 64 {
+		item.DownloadSpeed = ""
+	}
+	if len([]rune(item.Address)) > 512 {
+		item.Address = string([]rune(item.Address)[:512])
+	}
 	// 1. 物理通道 upsert
 	status := gbmodels.ChannelStatusOffline
 	if item.StatusOn {
@@ -170,7 +190,8 @@ func upsertChannel(
 
 	// 4 层兜底解析 CivilCode(L1:XML上报 → L2:DeviceID前6位 → L3:父节点 → L4:000000)
 	parentCivilCode := ""
-	if parentNode != nil {
+	// 设备项单独保存的区划仅用于设备归属，保持通道原先的入库和级联兜底规则。
+	if parentNode != nil && parentNode.NodeType != gbmodels.NodeTypeDevice {
 		parentCivilCode = parentNode.CivilCode
 	}
 	rawCivil := strings.TrimSpace(item.CivilCode)
@@ -229,6 +250,11 @@ func upsertChannel(
 			PhotoelectricImagingType: item.PhotoelectricImagingType,
 			CapturePositionType:      item.CapturePositionType,
 			StreamNumberList:         item.StreamNumberList,
+			StreamNum:                item.StreamNum,
+			DownloadSpeed:            item.DownloadSpeed,
+			Address:                  item.Address,
+			RegisterWay:              item.RegisterWay,
+			Secrecy:                  item.Secrecy,
 
 			IPAddress:             item.IPAddress,
 			Port:                  item.Port,
@@ -284,15 +310,44 @@ func upsertChannel(
 			"catalog_present": true,
 			"channel_type":    cls.TypeCode,
 			"name":            fallbackName(item.Name, ch.Name),
-			"manufacturer":    item.Manufacturer,
-			"model":           item.Model,
-			"owner":           item.Owner,
 			"civil_code":      resolvedCivilCode,
 			"status":          status,
 			"status_event":    item.StatusEvent,
 		}
+		// NVR 可能在 UPDATE 里将自身型号重复填入所有子通道。
+		// 已知通道型号受保护，全量刷新及真正的新型号仍可更新。
+		if strings.TrimSpace(item.Model) != "" && (!item.sourceModelEcho || strings.TrimSpace(ch.Model) == "") {
+			updates["model"] = item.Model
+		}
+		if !item.sourceModelEcho || strings.TrimSpace(ch.Manufacturer) == "" {
+			if strings.TrimSpace(item.Manufacturer) != "" {
+				updates["manufacturer"] = item.Manufacturer
+			}
+		}
+		if strings.TrimSpace(item.Owner) != "" {
+			updates["owner"] = item.Owner
+		}
+		if item.notification && item.statusOmitted {
+			delete(updates, "status")
+			delete(updates, "status_event")
+		}
+		if item.Address != "" {
+			updates["address"] = item.Address
+		}
+		if item.DownloadSpeed != "" {
+			updates["download_speed"] = item.DownloadSpeed
+		}
+		if item.StreamNum != nil {
+			updates["stream_num"] = *item.StreamNum
+		}
+		if item.RegisterWay != nil {
+			updates["register_way"] = *item.RegisterWay
+		}
+		if item.Secrecy != nil {
+			updates["secrecy"] = *item.Secrecy
+		}
 		// 稀疏通知不重算已有目录码（可能恰好也是六位），也不清空物理父关系。
-		if strings.TrimSpace(item.CivilCode) == "" && ch.CivilCode != "" && (item.CatalogType == "1" || item.preserveIdentity) {
+		if strings.TrimSpace(item.CivilCode) == "" && ch.CivilCode != "" && (item.CatalogType == "1" || item.notification) {
 			delete(updates, "civil_code")
 		}
 		if strings.TrimSpace(item.ParentID) != "" {

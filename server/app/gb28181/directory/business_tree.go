@@ -12,78 +12,13 @@ import (
 
 // BuildAdministrativeTree 展示行政区划层级和设备叶节点。
 func BuildAdministrativeTree(ctx context.Context, db *gorm.DB, ownerDeptID uint, lookup CivilCodeLookup) ([]DirectoryNodeVO, error) {
-	tree, err := BuildNationalTree(ctx, db, ownerDeptID, lookup)
+	// 业务组织可跨行政区。直接按每台设备的归属挂载，避免把整个组织
+	// 下的设备归入同一城市，也无需再查询和拆除组织节点。
+	tree, err := buildAreaTree(ctx, db, ownerDeptID, lookup, false)
 	if err != nil {
 		return nil, err
 	}
-	var strip func([]DirectoryNodeVO) []DirectoryNodeVO
-	strip = func(nodes []DirectoryNodeVO) []DirectoryNodeVO {
-		out := make([]DirectoryNodeVO, 0, len(nodes))
-		for _, node := range nodes {
-			if node.Type == "unknown" {
-				node.Children = uniqueDeviceNodes(collectDeviceNodes(node.Children))
-				out = append(out, node)
-				continue
-			}
-			if node.Type != "area" {
-				continue
-			}
-			var areaChildren []DirectoryNodeVO
-			var deviceNodes []DirectoryNodeVO
-			for _, child := range node.Children {
-				if child.Type == "area" {
-					areaChildren = append(areaChildren, strip([]DirectoryNodeVO{child})...)
-				} else {
-					deviceNodes = append(deviceNodes, collectDeviceNodes([]DirectoryNodeVO{child})...)
-				}
-			}
-			node.Key = administrativeKey(node.Key)
-			node.Children = append(areaChildren, uniqueDeviceNodes(deviceNodes)...)
-			for i := range node.Children {
-				if node.Children[i].Type == "device" {
-					node.Children[i].Depth = node.Depth + 1
-				}
-			}
-			out = append(out, node)
-		}
-		return out
-	}
-	return mergeReportedAreas(ctx, db, ownerDeptID, lookup, strip(tree))
-}
-
-func collectDeviceNodes(nodes []DirectoryNodeVO) []DirectoryNodeVO {
-	var out []DirectoryNodeVO
-	for _, node := range nodes {
-		if node.Type == "device" {
-			out = append(out, node)
-			continue
-		}
-		out = append(out, collectDeviceNodes(node.Children)...)
-	}
-	return out
-}
-
-func uniqueDeviceNodes(nodes []DirectoryNodeVO) []DirectoryNodeVO {
-	seen := map[uint]struct{}{}
-	out := make([]DirectoryNodeVO, 0, len(nodes))
-	for _, node := range nodes {
-		if node.Device == nil {
-			continue
-		}
-		if _, exists := seen[node.Device.ID]; exists {
-			continue
-		}
-		seen[node.Device.ID] = struct{}{}
-		out = append(out, node)
-	}
-	return out
-}
-
-func administrativeKey(key string) string {
-	if len(key) >= len("national:") && key[:len("national:")] == "national:" {
-		return "administrative:" + key[len("national:"):]
-	}
-	return key
+	return mergeReportedAreas(ctx, db, ownerDeptID, lookup, tree)
 }
 
 type businessAggregate struct {

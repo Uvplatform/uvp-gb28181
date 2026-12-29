@@ -21,11 +21,12 @@ type CatalogItem struct {
 	PTZType         int     // 云台类型
 	Longitude       float64 // 经度
 	Latitude        float64 // 纬度
+	statusOmitted   bool    // 缺少 Status 的通知不能把在线通道改成离线
 	StatusOn        bool    // 是否在线
 	StatusEvent     string  // 在途查询期间收到的最新状态通知 VLOST/DEFECT
 	Address         string  // 物理地址
-	Secrecy         int8    // 涉密
-	RegisterWay     int8    // 注册方式
+	Secrecy         *int    // 涉密
+	RegisterWay     *int    // 注册方式
 
 	// ---- 通道属性(GB/T 28181 附录 A / §9.3.1)----
 	// IPAddress / Port 两版都声明在 Catalog Item 层。
@@ -49,9 +50,10 @@ type CatalogItem struct {
 	PhotoelectricImagingType string // 光电成像类型 1-可见光 2-热成像 3-雷达 4-X光 5-深度光场 9-其他,可多值以 "/" 分隔
 	CapturePositionType      string // 采集部位类型,取值见 2022 附录 O
 	// StreamNumberList 是设备声明的码流编号列表("0/1"、"0/1/2"),2022 独有的 <Info> 属性。
-	// ⭐ 本轮补 DTO 是为视频参数面板服务：面板按"设备支持几段码流"渲染格子，
-	// 而这个列表是唯一出处。它本身仍不参与通道属性展示。
 	StreamNumberList string
+	StreamNum        *int   // 厂商声明数量，仅供参考，不据此生成码流编号
+	DownloadSpeed    string // Info.DownloadSpeed，斜杠分隔的下载档位
+	sourceModelEcho  bool   // 订阅通知把来源设备型号填到了子通道
 
 	preserveIdentity bool                  // UPDATE 未携带的目录关系沿用已有值
 	notification     bool                  // 单次通知不代表另一类同码资源已消失
@@ -91,4 +93,5 @@ func SplitParentIDs(raw string) []string {
 type Sender struct {
 	OwnerDeptID    uint   // 业务归属部门
 	SourceDeviceID string // 来源设备(NVR / 下级平台)国标编码
+	SourceModel    string // 当前注册设备型号，用于识别子通道通知中的父设备型号
 }

@@ -278,3 +278,20 @@ func TestCascadeCatalogKeepsStandardCodeForReportedArea(t *testing.T) {
 	}
 	t.Fatal("shared channel missing")
 }
+
+func TestCascadeCatalogPreservesChannelCivilCodeDespiteLocalConflict(t *testing.T) {
+	db, platform, store := cascadeDeviceStatusFixture(t, "2022")
+	require.NoError(t, db.Model(&gbmodels.GbDevice{}).Where("id = ?", 10).Update("device_id", "35020000001180000001").Error)
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", 20).Updates(map[string]any{
+		"device_id": "35020000001180000001", "channel_id": "35020000001310000001", "civil_code": "340200",
+	}).Error)
+	snapshot, err := buildCascadeCatalogSnapshot(t.Context(), store, &platform)
+	require.NoError(t, err)
+	for _, item := range snapshot.Items {
+		if item.Kind == catalog.CatalogItemChannel {
+			require.Equal(t, "340200", item.CivilCode)
+			return
+		}
+	}
+	t.Fatal("shared channel missing")
+}

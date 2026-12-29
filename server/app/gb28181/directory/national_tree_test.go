@@ -68,3 +68,27 @@ func TestBuildNationalTreeKeepsReportedOrganizations(t *testing.T) {
 	require.Equal(t, "device", county.Children[0].Children[0].Type)
 	require.Equal(t, "invalid", county.Children[0].Children[0].Device.DeviceID)
 }
+
+func TestAdministrativeTreeKeepsDeviceAreasWithinSharedOrganization(t *testing.T) {
+	db := newPlacementDB(t)
+	devices := []gbmodels.GbDevice{
+		{DeviceID: "37010000001180000001", OwnerDeptID: 10},
+		{DeviceID: "37011200001180000002", OwnerDeptID: 10},
+	}
+	require.NoError(t, db.Create(&devices).Error)
+	org := gbmodels.GbCatalogNode{OwnerDeptID: 10, NodeType: gbmodels.NodeTypeBizGroup, Name: "园区", Path: "/", CivilCode: "370000"}
+	require.NoError(t, db.Create(&org).Error)
+	for _, dev := range devices {
+		node := gbmodels.GbCatalogNode{OwnerDeptID: 10, NodeType: gbmodels.NodeTypeDevice, Code: dev.DeviceID, ParentID: &org.ID, Path: "/"}
+		require.NoError(t, db.Create(&node).Error)
+	}
+	tree, err := BuildAdministrativeTree(t.Context(), db, 10, testCivilLookup())
+	require.NoError(t, err)
+	require.Len(t, tree, 1)
+	require.Len(t, tree[0].Children, 1)
+	city := tree[0].Children[0]
+	require.Len(t, city.Children, 2)
+	require.Equal(t, devices[0].DeviceID, city.Children[1].Code)
+	require.Len(t, city.Children[0].Children, 1)
+	require.Equal(t, devices[1].DeviceID, city.Children[0].Children[0].Code)
+}

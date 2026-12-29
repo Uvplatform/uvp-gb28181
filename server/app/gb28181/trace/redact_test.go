@@ -14,7 +14,7 @@ func TestRedactSIPCredentialsPreservesReadableStructure(t *testing.T) {
 		"Authentication-Info: nextnonce=\"secret-nonce\"\r\n" +
 		"Call-ID: keep-this-call-id\r\n" +
 		"Content-Type: Application/MANSCDP+xml\r\n\r\n" +
-		"<Notify>\n<Password>xml-secret</Password>\n<DevicePassword code=\"1\">device-secret</DevicePassword>\n</Notify>")
+		"<Notify>\n<LoginName>demo-user</LoginName>\n<Password>xml-secret</Password>\n<DevicePassword code=\"1\">device-secret</DevicePassword>\n</Notify>")
 
 	redacted := RedactSIP(raw)
 	require.Contains(t, string(redacted), "REGISTER sip:test SIP/2.0")
@@ -22,6 +22,7 @@ func TestRedactSIPCredentialsPreservesReadableStructure(t *testing.T) {
 	require.Contains(t, string(redacted), "Proxy-Authorization: [REDACTED]")
 	require.Contains(t, string(redacted), "Authentication-Info: [REDACTED]")
 	require.Contains(t, string(redacted), "Call-ID: keep-this-call-id")
+	require.Contains(t, string(redacted), "<LoginName>[REDACTED]</LoginName>")
 	require.Contains(t, string(redacted), "<Password>[REDACTED]</Password>")
 	require.Contains(t, string(redacted), "<DevicePassword code=\"1\">[REDACTED]</DevicePassword>")
 	require.NotContains(t, string(redacted), "secret-response")

@@ -1,7 +1,7 @@
 /**
  * 设备上报的通道属性(GB/T 28181 附录 A / §9.3.1)在 UI 上的展示映射。
  *
- * 数据来自平台 `gb_channel` 表的十个属性列,由 Catalog 目录应答/NOTIFY 的
+ * 数据来自平台 `gb_channel` 表的属性列,由 Catalog 目录应答/NOTIFY 的
  * `Item` 层与 `<Info>` 容器解析落库。判定依据:
  * · 2016 附录 A:`<Info>` 内 PTZType(1-4)/PositionType/UseType/RoomType/
  *   SupplyLightType(1-3)/DirectionType/Resolution,`BusinessGroupID` 也在 `<Info>` 内。
@@ -9,7 +9,7 @@
  *   新增 PhotoelectricImagingType/CapturePositionType/StreamNumberList/SSVCRatioSupportList,
  *   `BusinessGroupID` 提到 `Item` 层;SupplyLightType 新增 4-激光、9-其他。
  *
- * ⛔ 约定:0 / "" 一律表示"设备本次未上报该属性",**不是**"该属性为 0"。
+ * 以下六个字典属性约定:0 / "" 表示"设备本次未上报该属性",**不是**"该属性为 0"。
  *    落库侧据此判断是否覆盖(见 `catalog/upsert.go`),展示侧据此显示"未上报"。
  * ⛔ RoomType / DirectionType 两版编码完全一致 → 共用一张表,不做版本分叉。
  *    SupplyLightType 的 1-3 两版一致,4/9 是 2022 新增 → 用并集表即可,不会误判。
@@ -29,6 +29,7 @@
  *    ⇒ 字典被改坏的最坏结果是该条显示 `未知(N)`,不会影响设备。
  *    ⚠️ 但**真实设备极少上报**这些属性,本批价值在"枚举口径统一",不在覆盖面。
  */
+import { parseStreamNumberList } from "../videoParamCodec";
 import type { DictLabelFallback } from "@/hooks/useDictOptions";
 
 /** 属性未上报时的占位文案(与"值为 0"区分开)。 */
@@ -123,6 +124,12 @@ export interface ChannelAttributeLabels {
 }
 
 export interface ChannelAttributeSnapshot {
+  address?: string;
+  registerWay?: number | null;
+  secrecy?: number | null;
+  streamNum?: number | null;
+  streamNumberList?: string;
+  downloadSpeed?: string;
   roomType?: number | null;
   supplyLightType?: number | null;
   directionType?: number | null;
@@ -224,6 +231,34 @@ export function channelEndpointText(ip: string | null | undefined, port: number 
   return `${host}:${port}`;
 }
 
+// 设备可能同时声明 StreamNum=2 和四个编号。只用实际编号决定可选码流，
+// 数量单独展示，避免补出设备没有上报的编号。
+function catalogExtras(channel: ChannelAttributeSnapshot): ChannelAttributeEntry[] {
+  const rows: ChannelAttributeEntry[] = [];
+  const add = (key: string, label: string, value: string, scope: ChannelAttributeEntry["scope"] = "both") => {
+    rows.push({ key, label, value, reported: true, scope });
+  };
+  if (channel.address?.trim()) add("address", "安装地址", channel.address.trim());
+  if (channel.registerWay != null) add("registerWay", "注册方式", String(channel.registerWay));
+  if (channel.secrecy != null) add("secrecy", "保密属性", String(channel.secrecy));
+  const numbers = parseStreamNumberList(channel.streamNumberList);
+  const declared = channel.streamNum;
+  if (numbers.length > 0) {
+    add("streamNumberList", "码流编号", numbers.join(" / "), "2022");
+    const note = declared != null && declared !== numbers.length ? `（设备声明 ${declared}）` : "";
+    add("streamNum", "码流数量", `${numbers.length}${note}`);
+  } else if (declared != null) {
+    add("streamNum", "声明码流数", String(declared));
+  }
+  const speeds = channel.downloadSpeed
+    ?.split("/")
+    .map(value => value.trim())
+    .filter(Boolean);
+  if (speeds?.length)
+    add("downloadSpeed", "下载倍速", speeds.map(value => (/^\d+$/.test(value) ? `${value}×` : value)).join(" / "));
+  return rows;
+}
+
 /**
  * 组装通道详情面板要展示的属性条目(顺序即 UI 顺序)。
  * ⛔ 顺序刻意把两版共有项排在前、版本独有项排在后 —— 让"2016 设备 vs 2022 设备"
@@ -257,6 +292,7 @@ export function channelAttributeEntries(
     { key: "directionType", label: "监视方位", value: directionType.text, reported: directionType.reported, scope: "both" },
     { key: "resolution", label: "分辨率", value: resolution.text, reported: resolution.reported, scope: "both" },
     { key: "endpoint", label: "通道地址", value: endpoint, reported: endpointReported, scope: "both" },
+    ...catalogExtras(channel),
     { key: "positionType", label: "位置类型", value: positionType.text, reported: positionType.reported, scope: "2016" },
     { key: "useType", label: "用途", value: useType.text, reported: useType.reported, scope: "2016" },
     {
@@ -281,7 +317,7 @@ export function channelAttributeEntries(
  *
  * ⛔ 这里刻意**不读**设备注册声明的 `effectiveGbVersion` —— 那一列有 `default:2016`,
  *    对 2022 设备会误判成 2016。目录报文里 PositionType/UseType(2016) 与
- *    PhotoelectricImagingType/CapturePositionType(2022) 在 XSD 上互斥,谁上报了就是谁。
+ *    PhotoelectricImagingType/CapturePositionType/StreamNumberList(2022) 在 XSD 上互斥,谁上报了就是谁。
  *
  * ⛔ 判定**只认码值**(`positionType === 0` 即未上报),与字典文案无关 ——
  *    现场把字典名改了(甚至改成别的写法)也不会影响本函数。
@@ -291,7 +327,10 @@ export function channelAttributeEntries(
  */
 export function catalogShapeFromAttributes(channel: ChannelAttributeSnapshot): "2016" | "2022" | "both" | "unknown" {
   const has2016 = Boolean(channel.positionType) || Boolean(channel.useType);
-  const has2022 = Boolean((channel.photoelectricImagingType ?? "").trim()) || Boolean((channel.capturePositionType ?? "").trim());
+  const has2022 =
+    Boolean((channel.photoelectricImagingType ?? "").trim()) ||
+    Boolean((channel.capturePositionType ?? "").trim()) ||
+    parseStreamNumberList(channel.streamNumberList).length > 0;
   if (has2016 && has2022) return "both";
   if (has2016) return "2016";
   if (has2022) return "2022";
