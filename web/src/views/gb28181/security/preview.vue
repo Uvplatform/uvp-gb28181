@@ -210,7 +210,7 @@ const protectionModes: ProtectionModeOption[] = [
     summary: "兼顾公网防护与设备兼容性，适合大多数国标平台。",
     entryResult: "陌生 INVITE、超大包和未知方法风险先丢弃，不进入业务处理",
     protocolResult: `${registerValidationNote}；MESSAGE 继续经过协议解析链路`,
-    banResult: "风险达到阈值先拒绝；自动永久 IP 封禁还需来源验证并排除成功认证共享出口",
+    banResult: "已验证来源达到阈值或命中持续 UDP INVITE 扫描时永久封禁，保护成功认证共享出口",
     icon: ShieldCheck
   },
   {
@@ -222,7 +222,7 @@ const protectionModes: ProtectionModeOption[] = [
     summary: "无需安装主机防火墙代理，直接在 SIP 入口拦截。",
     entryResult: "拒绝已封 IP 与明确的入口风险",
     protocolResult: registerValidationNote,
-    banResult: "达到阈值并通过来源验证后，在应用层封禁 IP",
+    banResult: "已验证来源达到阈值或命中持续 UDP INVITE 扫描时，在应用层封禁 IP",
     icon: ShieldCheck
   },
   {
@@ -234,7 +234,7 @@ const protectionModes: ProtectionModeOption[] = [
     summary: "多台设备共用出口时，请先核对并发连接上限。",
     entryResult: "与保护模式使用相同的入口规则，另限制每个来源的并发流连接",
     protocolResult: `${registerValidationNote}；其他方法仍走协议处理`,
-    banResult: "使用与保护模式相同的评分阈值，封禁前验证来源并排除成功认证共享出口",
+    banResult: "与保护模式使用相同的自动封禁规则，保护成功认证共享出口",
     icon: LockKeyhole
   }
 ];
@@ -387,7 +387,7 @@ const shortWindowInviteRuleLabel = computed(() =>
 );
 const lowFrequencyInviteRuleLabel = "10 分钟累计 10 次未授权 INVITE";
 const sourceVerificationNote =
-  "发现非法 ID 枚举只代表高危并拒绝，不直接永久封 IP；自动永久 IP 封禁需来源可验证（真实 TCP 或平台回程验证），并排除有成功认证记录的共享出口。单向 UDP 未验证来源只拒绝并记录，INVITE 自动 IP 封禁同样适用。";
+  "常规封禁要求真实 TCP 或平台回程验证。未验证的 UDP REGISTER 枚举只拒绝并记录。公网 UDP INVITE 持续扫描可独立触发永久封禁。白名单和已认证设备的共享出口受保护。";
 const automaticBanTTLLabel = computed(() =>
   formatAutomaticBanTTL(
     securityPolicy.value?.banTTLs || [],
@@ -589,7 +589,10 @@ function mapBan(ban: FirewallBan, index: number, offset = 0): AutoBanRecord {
     location,
     method: decision.triggerMethod || "未知",
     reason: formatSecurityReason(decision.reason),
-    evidence: `${decision.windowSeconds || 0} 秒内 ${decision.triggerCount || 0} 次，阈值 ${decision.triggerThreshold || decision.score}，累计评分 ${decision.score}`,
+    evidence:
+      decision.reason === "udp_invite_id_scan"
+        ? `${decision.windowSeconds || 600} 秒内至少 ${decision.triggerCount} 个不同非法 ID，持续至少 30 秒`
+        : `${decision.windowSeconds || 0} 秒内 ${decision.triggerCount || 0} 次，阈值 ${decision.triggerThreshold || decision.score}，累计评分 ${decision.score}`,
     mode: decision.policyMode === "strict" ? "严格" : decision.policyMode === "protect_app" ? "仅应用层" : "保护",
     applicationActive: ban.applicationActive ?? currentMode.value !== "observe",
     firewallState: applied
@@ -1544,7 +1547,7 @@ onBeforeUnmount(() => {
               <span
                 ><strong>重复攻击自动封禁</strong
                 ><small
-                  >{{ selectedMode === "observe" ? "观察模式仅记录" : "保护模式先拒绝，自动永久封禁仍需验证来源" }}；短期
+                  >{{ selectedMode === "observe" ? "观察模式仅记录" : "已验证来源达到任一条件即封禁" }}；短期
                   {{ shortWindowInviteRuleLabel }}；固定低频 {{ lowFrequencyInviteRuleLabel }}。</small
                 ></span
               ><a-tag :color="selectedMode === 'observe' ? 'orange' : 'green'">{{
@@ -1563,8 +1566,13 @@ onBeforeUnmount(() => {
             <div class="setting-row">
               <span
                 ><strong>扫描器特征识别</strong
-                ><small>User-Agent 仅作为辅助信号，不作为可信身份；非法 ID 枚举单独计为高危，不直接等同于永久封 IP。</small></span
-              ><a-tag color="green">协议事件接口</a-tag>
+                ><small
+                  >同一公网 IP 在 10 分钟内发起未授权 UDP INVITE，使用至少 20 个不同的非法 From ID，且持续至少 30
+                  秒，即使来源未验证也会自动加入永久黑名单。重复 ID 只计一次，观察模式仅记录。</small
+                ></span
+              ><a-tag :color="selectedMode === 'observe' ? 'orange' : 'green'">{{
+                selectedMode === "observe" ? "仅记录" : "自动封禁"
+              }}</a-tag>
             </div>
             <div class="setting-row">
               <span
@@ -1580,7 +1588,9 @@ onBeforeUnmount(() => {
             <div class="setting-row">
               <span
                 ><strong>风险累计封禁阈值</strong
-                ><small>INVITE、REGISTER、MESSAGE 等风险按评分累计；达到阈值后仍需验证来源，执行位置取决于当前模式</small></span
+                ><small
+                  >已验证来源按 INVITE、REGISTER、MESSAGE 等事件累计风险。持续 UDP INVITE 扫描单独判定，不受此分值影响。</small
+                ></span
               >
               <div class="threshold-control">
                 <s-number-field ref="banThresholdField" v-model="banThreshold" :min="1" :max="10000" required /><span
@@ -1605,9 +1615,7 @@ onBeforeUnmount(() => {
             <div class="setting-row">
               <span
                 ><strong>联动主机防火墙</strong
-                ><small
-                  >应用层确认攻击后，只有来源通过验证门禁且不是成功认证共享出口，才在操作系统网络入口永久封禁来源 IP</small
-                ></span
+                ><small>保护和严格模式下，自动封禁的来源 IP 同步至主机防火墙，仅拦截 SIP 端口。</small></span
               ><a-tag :color="securityAgent.connected ? 'green' : 'orange'">{{
                 securityAgent.connected ? "Agent 已连接" : "Agent 未连接"
               }}</a-tag>

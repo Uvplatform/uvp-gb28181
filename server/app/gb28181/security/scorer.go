@@ -42,6 +42,7 @@ type Scorer struct {
 	endpoints       map[string]Endpoint
 	decisions       map[string]BanDecision
 	invites         map[string][]inviteObservation
+	inviteScans     map[string][]inviteScanID
 	registrations   map[string][]registerObservation
 	autoBanDisabled bool
 	rules           *AccessRuleMatcher
@@ -63,6 +64,7 @@ func NewScorer(policy Policy, clock Clock, agent FirewallAgentClient, nonceSecre
 		endpoints:     make(map[string]Endpoint),
 		decisions:     make(map[string]BanDecision),
 		invites:       make(map[string][]inviteObservation),
+		inviteScans:   make(map[string][]inviteScanID),
 		registrations: make(map[string][]registerObservation),
 	}
 }
@@ -71,6 +73,9 @@ func (s *Scorer) Nonce() *NonceManager { return s.nonce }
 func (s *Scorer) SetPolicy(policy Policy) {
 	if policy.Validate() == nil {
 		s.mu.Lock()
+		if s.policy.Mode != policy.Mode {
+			clear(s.inviteScans)
+		}
 		s.policy = policy
 		s.nonce.SetTTL(policy.NonceTTL)
 		s.mu.Unlock()
@@ -106,7 +111,7 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 	}
 	sourceKey := scoringBucketKey(Event{SourceIP: event.SourceIP, RiskScope: ScopeSource, Transport: event.Transport, SourceVerified: event.SourceVerified})
 	s.prune(event.Occurred, sourceKey, scoringBucketKey(event))
-	persistent := false
+	persistent, udpScan := false, false
 	if event.Reason == ReasonInviteRate && event.RiskScope == ScopeSource {
 		observations := s.invites[sourceKey]
 		// SIP retransmissions within the transaction lifetime carry no new risk.
@@ -123,6 +128,10 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 		}
 		s.invites[sourceKey] = observations
 		persistent = len(observations) >= persistentInviteThreshold
+		if !verifiedEventSource(event) && normalizedTransport(event.Transport) == "UDP" &&
+			event.Method == "INVITE" && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			udpScan = s.observeUDPInviteScan(sourceKey, event)
+		}
 	}
 	registerScan := false
 	verifiedRegisterScan := false
@@ -140,10 +149,12 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 	b.count++
 	s.buckets[key] = b
 	total := b.score
-	if (persistent || verifiedRegisterScan) && total < policy.BanScore {
+	if (persistent || udpScan || verifiedRegisterScan) && total < policy.BanScore {
 		total = policy.BanScore
 	}
-	if persistent {
+	if udpScan {
+		event.Reason = ReasonUDPInviteScan
+	} else if persistent {
 		event.Reason = ReasonInvitePersistent
 	}
 	if registerScan {
@@ -156,7 +167,7 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 		event.Disposition = DispositionDeviceRisk
 	case s.autoBanDisabled:
 		event.Disposition = DispositionAutoBanUnavailable
-	case !verifiedEventSource(event):
+	case !verifiedEventSource(event) && !udpScan:
 		event.Disposition = DispositionUnverifiedSource
 	case total < policy.BanScore:
 		event.Disposition = DispositionInsufficientEvidence
@@ -183,9 +194,11 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 		TriggerMethod: strings.ToUpper(event.Method), TriggerCount: b.count,
 		TriggerThreshold: triggerThreshold(policy, event.Reason), WindowSeconds: int(policy.Window / time.Second), PolicyMode: policy.Mode,
 	}
-	if persistent {
-		decision.Reason = ReasonInvitePersistent
-		event.Reason = ReasonInvitePersistent
+	if udpScan {
+		decision.TriggerCount = len(s.inviteScans[sourceKey])
+		decision.TriggerThreshold = udpInviteScanIDs
+		decision.WindowSeconds = int(persistentInviteWindow / time.Second)
+	} else if persistent {
 		decision.TriggerCount = len(s.invites[sourceKey])
 		decision.TriggerThreshold = persistentInviteThreshold
 		decision.WindowSeconds = int(persistentInviteWindow / time.Second)
@@ -222,6 +235,7 @@ func (s *Scorer) prune(now time.Time, source, bucketKey string) {
 		}
 		if i == len(entries) {
 			delete(s.invites, source)
+			delete(s.inviteScans, source)
 		} else {
 			s.invites[source] = entries[i:]
 		}
@@ -250,6 +264,7 @@ func (s *Scorer) prune(now time.Time, source, bucketKey string) {
 			}
 		}
 		delete(s.invites, oldest)
+		delete(s.inviteScans, oldest)
 	}
 }
 
@@ -260,6 +275,7 @@ func (s *Scorer) Unban(source string) {
 	delete(s.buckets, riskBucketKey(Event{SourceIP: source, RiskScope: ScopeSource}))
 	delete(s.invites, source)
 	delete(s.invites, "source|"+source)
+	delete(s.inviteScans, "source|"+source)
 	delete(s.invites, "verified|source|"+source)
 	delete(s.buckets, "verified|source|"+source)
 	delete(s.registrations, source)

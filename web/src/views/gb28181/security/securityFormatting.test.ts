@@ -46,6 +46,8 @@ describe("security formatting", () => {
 
   it("maps the persistent unauthorized INVITE reason and keeps unknown reasons visible", () => {
     expect(formatSecurityReason("unauthorized_invite_accumulation")).toBe("10 分钟累计 10 次未授权 INVITE");
+    expect(formatSecurityReason("udp_invite_id_scan")).toBe("持续 UDP INVITE 扫描（异常 From ID 枚举）");
+    expect(isHighRiskSecurityReason("udp_invite_id_scan")).toBe(true);
     expect(formatSecurityReason("future_security_reason")).toBe("future_security_reason");
   });
 

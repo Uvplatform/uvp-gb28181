@@ -19,6 +19,7 @@ func TestEventSeverityMatchesFrontendRules(t *testing.T) {
 		want   EventSeverity
 	}{
 		{"已封禁一律高危", ActionBan, ReasonUnknownMethod, SeverityHigh},
+		{"持续 UDP INVITE 扫描高危", ActionDrop, ReasonUDPInviteScan, SeverityHigh},
 		{"设备枚举高危", ActionSample, ReasonRegisterEnumeration, SeverityHigh},
 		{"鉴权失败高危", ActionSample, ReasonDigestFailure, SeverityHigh},
 		{"nonce 类高危", ActionSample, ReasonNonceReplay, SeverityHigh},

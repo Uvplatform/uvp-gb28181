@@ -91,11 +91,11 @@ describe("security preview system integration", () => {
     );
     expect(source).not.toContain("观察模式只记录");
     expect(source).not.toContain("{{ selectedMode === 'observe' ? '仅记录' : '可重试' }}");
-    expect(source).toContain("发现非法 ID 枚举只代表高危并拒绝，不直接永久封 IP");
+    expect(source).toContain("未验证的 UDP REGISTER 枚举只拒绝并记录");
     expect(source).toContain("真实 TCP 或平台回程验证");
     expect(source).toContain("成功认证共享出口");
-    expect(source).toContain("单向 UDP 未验证来源只拒绝并记录");
-    expect(source).toContain("INVITE 自动 IP 封禁同样适用");
+    expect(source).toContain("至少 20 个不同的非法 From ID");
+    expect(hasMarkup(source, "持续至少 30 秒，即使来源未验证也会自动加入永久黑名单")).toBe(true);
   });
 
   it("does not render explanatory note cards below the defense chain", () => {

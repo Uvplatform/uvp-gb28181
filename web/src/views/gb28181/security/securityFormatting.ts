@@ -5,6 +5,7 @@ export interface BanTTLStep {
 
 const securityReasonLabels: Record<string, string> = {
   unknown_method: "未知 SIP 方法",
+  udp_invite_id_scan: "持续 UDP INVITE 扫描（异常 From ID 枚举）",
   unknown_invite_rate: "短窗口未授权 INVITE",
   unauthorized_invite_accumulation: "10 分钟累计 10 次未授权 INVITE",
   server_id_mismatch: "Server-ID 不匹配",
@@ -30,7 +31,7 @@ const securityActionLabels: Record<string, string> = {
   unban: "已解除封禁",
   expired: "已到期"
 };
-const highRiskSecurityReasons = new Set(["register_id_enumeration", "register_rate_limited"]);
+const highRiskSecurityReasons = new Set(["udp_invite_id_scan", "register_id_enumeration", "register_rate_limited"]);
 const inviteRateScore = 20;
 
 export function formatSecurityReason(reason: string) {

@@ -55,6 +55,7 @@ type Reason string
 const (
 	ReasonUnknownMethod       Reason = "unknown_method"
 	ReasonInviteRate          Reason = "unknown_invite_rate"
+	ReasonUDPInviteScan       Reason = "udp_invite_id_scan"
 	ReasonInvitePersistent    Reason = "unauthorized_invite_accumulation"
 	ReasonRegisterIDInvalid   Reason = "register_id_invalid"
 	ReasonRegisterEnumeration Reason = "register_id_enumeration"
