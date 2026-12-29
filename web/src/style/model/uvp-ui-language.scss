@@ -36,6 +36,10 @@ body {
   --color-primary-light-1: #253b59;
   --uvp-sidebar-tree-line: #465260;
 
+  .menu-search {
+    --color-fill-1: var(--uvp-navigation-bg);
+  }
+
   .arco-menu.arco-menu-dark .arco-menu-icon {
     color: #b4c0d1;
   }
@@ -1994,6 +1998,21 @@ body[arco-theme="dark"] {
 
 body[arco-theme="dark"] .aside .arco-layout-sider-trigger {
   border-top-color: rgb(116 133 154 / 24%);
+}
+
+// 全局暗色模式会关闭独立的 .aside.dark，菜单搜索与目录搜索共用蓝灰色板。
+body[arco-theme="dark"] .aside :is(.menu-search, .menu-matches) {
+  --color-bg-2: var(--uvp-page-bg);
+  --color-border-2: var(--uvp-panel-border);
+  --color-fill-1: var(--uvp-surface-muted);
+  --color-text-1: var(--uvp-text-primary);
+  --color-text-2: var(--uvp-text-secondary);
+  --color-text-3: var(--uvp-text-tertiary);
+  --color-primary-light-1: var(--uvp-brand-soft);
+}
+
+body[arco-theme="dark"] .aside .menu-search .field:focus-within {
+  border-color: var(--uvp-brand);
 }
 
 body[arco-theme="dark"] .aside .arco-menu > .arco-menu-inner > .arco-menu-item .arco-menu-icon,

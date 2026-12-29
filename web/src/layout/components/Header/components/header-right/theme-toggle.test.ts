@@ -87,6 +87,16 @@ describe("header theme toggle", () => {
     expect(tokensSource).toMatch(/body\[arco-theme="dark"\]\s*\{[^}]*--uvp-sidebar-bg:\s*var\(--uvp-navigation-bg\)/s);
   });
 
+  it("uses the directory search palette in global dark mode without requiring a dark-only sidebar", () => {
+    const styles = readSource("src/style/model/uvp-ui-language.scss");
+    const search = styles.match(/body\[arco-theme="dark"\] \.aside :is\(\.menu-search, \.menu-matches\)\s*\{[^}]*\}/)?.[0];
+    expect(search).toContain("--color-bg-2: var(--uvp-page-bg)");
+    expect(search).toContain("--color-border-2: var(--uvp-panel-border)");
+    expect(search).toContain("--color-text-1: var(--uvp-text-primary)");
+    expect(search).toContain("--color-fill-1: var(--uvp-surface-muted)");
+    expect(styles).toMatch(/\.menu-search \.field:focus-within\s*\{\s*border-color: var\(--uvp-brand\)/);
+  });
+
   it("switches themes without injecting a page transition", () => {
     const headerSource = readSource("src/layout/components/Header/components/header-right/index.vue");
     const themeStyles = readSource("src/style/model/uvp-ui-language.scss");
