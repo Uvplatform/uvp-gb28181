@@ -341,14 +341,14 @@ function configure() {
               ><ArrowDown :size="12" />回到底部</a-button
             >
           </div>
-          <div class="detail-meta">
+          <div v-if="mode === 'summary'" class="detail-meta">
             <span v-if="selectedId"
               >Call-ID：{{ selected?.callId || displayMessages.find(m => m.eventId === selectedId)?.callId || "无" }}</span
             >
             <span v-else>点击上方报文查看原文、SDP 或 XML</span>
           </div>
           <div v-if="detailError" class="console-warning" role="alert">{{ detailError }}</div>
-          <DetailPanel :message="selected" :loading="detailLoading" initial-tab="raw" @step="step" />
+          <DetailPanel v-if="mode === 'summary'" :message="selected" :loading="detailLoading" initial-tab="raw" @step="step" />
         </template>
         <footer class="console-footer">
           <span

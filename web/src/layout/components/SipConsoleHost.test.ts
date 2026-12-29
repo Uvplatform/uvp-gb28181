@@ -22,18 +22,16 @@ vi.mock("@/store/modules/user", () => ({
   }
 }));
 vi.mock("@/hooks/usePermission", () => ({ hasPermission: () => true }));
+vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 import SipConsoleHost from "./SipConsoleHost.vue";
 import { useSipConsoleStore } from "@/store/modules/sip-console";
 
-class Source {
+class Source extends EventTarget {
   static all: Source[] = [];
   closed = false;
   constructor() {
+    super();
     Source.all.push(this);
-  }
-  addEventListener(_name: string, _listener: (event: { data: string }) => void) {
-    void _name;
-    void _listener;
   }
   close() {
     this.closed = true;
@@ -65,6 +63,52 @@ describe("SIP floating console host", () => {
     expect(Source.all[0].closed).toBe(true);
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
     wrapper.unmount();
+  });
+
+  it("keeps historical payloads inline in the raw terminal and shows details only in the summary", async () => {
+    const message = {
+      eventId: "event-1",
+      occurredAt: new Date().toISOString(),
+      deviceId: "device-a",
+      callId: "call-1",
+      cseq: 1,
+      cseqMethod: "INVITE",
+      method: "INVITE",
+      direction: "outbound",
+      transport: "UDP",
+      localAddr: "local",
+      remoteAddr: "remote",
+      statusCode: 0
+    };
+    api.listTraceMessages.mockResolvedValueOnce({ code: 0, data: { items: [message] } });
+    api.getTraceMessage.mockResolvedValueOnce({ code: 0, data: { ...message, payload: "INVITE sip:channel SIP/2.0\r\n\r\n" } });
+    const wrapper = mount(SipConsoleHost, {
+      global: {
+        stubs: { teleport: true, "a-tooltip": true, "a-empty": true, "a-spin": { template: "<div><slot /></div>" } }
+      }
+    });
+    try {
+      useSipConsoleStore().open({ deviceId: "device-a", name: "北门设备" });
+      await flushPromises();
+      Source.all[0].dispatchEvent(new Event("ready"));
+      await flushPromises();
+      const [summary, terminal] = wrapper.findAll(".view-switch button");
+      expect(wrapper.find('[aria-label="报文详情"]').exists()).toBe(true);
+      await terminal.trigger("click");
+      expect(wrapper.find(".detail-meta").exists()).toBe(false);
+      expect(wrapper.find('[aria-label="报文详情"]').exists()).toBe(false);
+      await wrapper.get(".history-payload").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".terminal-body .msg-payload").text()).toContain("INVITE sip:channel SIP/2.0");
+      expect(wrapper.find(".detail-meta").exists()).toBe(false);
+      expect(wrapper.find('[aria-label="报文详情"]').exists()).toBe(false);
+      await summary.trigger("click");
+      expect(wrapper.get(".detail-meta").text()).toContain("call-1");
+      expect(wrapper.get('[aria-label="报文详情"]').text()).toContain("INVITE sip:channel SIP/2.0");
+      expect(Source.all).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("closes on Escape, releases the stream and leaves background Escape handlers untouched when closed", async () => {
