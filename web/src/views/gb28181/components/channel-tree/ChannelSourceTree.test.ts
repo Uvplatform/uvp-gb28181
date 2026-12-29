@@ -1256,6 +1256,70 @@ describe("ChannelSourceTree", () => {
     wrapper.unmount();
   });
 
+  it("renders reported channels only under their immediate business organization, even when names and codes match", async () => {
+    const leaf = (id: number) => ({
+      ...area,
+      key: "business:catalog:" + (900 + id),
+      type: "channel",
+      name: "东门",
+      count: 1,
+      onlineCount: 1,
+      meta: { channelRowId: String(id) }
+    });
+    const nested = { ...area, key: "business:catalog:3", type: "virtual_org", name: "门岗", children: [leaf(12)] };
+    const org = { ...area, key: "business:catalog:2", type: "virtual_org", name: "园区", children: [nested, leaf(11)] };
+    const group = { ...area, key: "business:catalog:1", type: "biz_group", name: "安防", children: [org] };
+    const other = { ...channel, id: 12, deviceId: "device-2" };
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [group] } });
+    api.listChannels.mockImplementation(async ({ directoryKey }) => ({
+      code: 0,
+      data: { list: directoryKey === nested.key ? [other] : [other, channel] }
+    }));
+    const wrapper = mountTree({ view: "business", defaultExpandAll: true });
+    await flushPromises();
+    const keys = () => wrapper.findAll("[data-node-key]").map(row => row.attributes("data-node-key"));
+    const expected = [group.key, org.key, nested.key, nested.key + ":channel:12", org.key + ":channel:11"];
+    expect(keys()).toEqual(expected);
+    expect(api.listChannels.mock.calls.map(([params]) => params.directoryKey).sort()).toEqual([org.key, nested.key]);
+    await wrapper.get(".tree-refresh").trigger("click");
+    await flushPromises();
+    expect(keys()).toEqual(expected);
+    wrapper.unmount();
+  });
+
+  it("drops withdrawn business channels on refresh and reloads closed branches using the new membership", async () => {
+    const group = { ...area, key: "business:catalog:1", type: "biz_group", name: "安防", count: 1 };
+    const tree = (id: number) => {
+      const leaf = { ...area, key: "business:catalog:" + id, type: "channel", meta: { channelRowId: String(id) } };
+      api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [{ ...group, children: [leaf] }] } });
+    };
+    tree(11);
+    const wrapper = mountTree({ view: "business", defaultExpandAll: true });
+    await flushPromises();
+    const toggle = async () => {
+      await wrapper.get(".twist-button").trigger("click");
+      await flushPromises();
+    };
+    const refresh = async () => {
+      await wrapper.get(".tree-refresh").trigger("click");
+      await flushPromises();
+    };
+    expect(wrapper.text()).toContain("东门");
+    await toggle();
+    tree(12);
+    api.listChannels.mockResolvedValue({ code: 0, data: { list: [{ ...channel, id: 12, name: "西门" }] } });
+    await refresh();
+    expect(api.listChannels).toHaveBeenCalledTimes(1);
+    await toggle();
+    expect(wrapper.text()).not.toContain("东门");
+    expect(wrapper.text()).toContain("西门");
+    tree(13);
+    api.listChannels.mockRejectedValueOnce(new Error("通道请求失败"));
+    await refresh();
+    expect(wrapper.text()).not.toContain("西门");
+    wrapper.unmount();
+  });
+
   it("queries business channels with directory and resource filters", async () => {
     const wrapper = mountTree();
     await flushPromises();

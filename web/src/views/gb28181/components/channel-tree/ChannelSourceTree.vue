@@ -58,6 +58,7 @@ interface SourceTreeNode {
   kind: SourceNodeKind;
   directoryView?: DirectoryView;
   directKey?: string;
+  directChannelIds?: Set<number>;
   sourceName?: string;
   depth: number;
   count: number;
@@ -437,6 +438,10 @@ function displayChannelName(channel: ChannelVO) {
   return channel.name || channel.alias || channel.channelId;
 }
 
+function isReportedView(view?: DirectoryView) {
+  return view === "administrative" || view === "business";
+}
+
 function directoryNode(node: DirectoryNode, directoryView: DirectoryView, depth = node.depth): SourceTreeNode {
   if (node.device) {
     return {
@@ -455,15 +460,25 @@ function directoryNode(node: DirectoryNode, directoryView: DirectoryView, depth 
     };
   }
   const flat = isLocalView(directoryView) && !groupByDevice.value;
+  // 上报分组已带通道叶子，但按目录查询会返回整个子树。只在直属组织加载可播放的通道，
+  // 用通道主键匹配，避免把通道再渲染成文件夹或在每个祖先节点重复展示。
+  const business = directoryView === "business";
+  const directChannelIds = business ? new Set<number>() : undefined;
   const staticChildren = (node.children || [])
-    .filter(child => !flat || !child.device)
+    .filter(child => {
+      if (directChannelIds && child.meta?.channelRowId) {
+        directChannelIds.add(Number(child.meta.channelRowId));
+        return false;
+      }
+      return !flat || !child.device;
+    })
     .map(child => directoryNode(child, directoryView, depth + 1));
   const administrative = directoryView === "administrative";
-  const directKey = administrative
-    ? node.meta?.directKey
-    : flat && node.children?.some(child => child.device && child.count > 0)
-      ? node.key.replace(":node:", ":direct:")
-      : undefined;
+  let directKey: string | undefined;
+  if (administrative) directKey = node.meta?.directKey;
+  else if (business && (directChannelIds?.size || (!node.children?.length && node.count > 0))) directKey = node.key;
+  else if (flat && node.children?.some(child => child.device && child.count > 0))
+    directKey = node.key.replace(":node:", ":direct:");
   return {
     key: node.key,
     name: node.name,
@@ -471,6 +486,7 @@ function directoryNode(node: DirectoryNode, directoryView: DirectoryView, depth 
     kind: "directory",
     directoryView,
     directKey,
+    directChannelIds: directChannelIds?.size ? directChannelIds : undefined,
     depth,
     count: node.count,
     onlineCount: node.onlineCount,
@@ -574,10 +590,6 @@ async function runBranchLoads(jobs: (() => Promise<void>)[], current: () => bool
   await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
 }
 
-function channelScopeKey(node: SourceTreeNode) {
-  return node.directKey || (node.directoryView === "business" ? node.key : undefined);
-}
-
 async function toggleAll() {
   const state = expansion[view.value];
   const expand = canExpandAll.value;
@@ -618,10 +630,15 @@ async function hydrateRefreshedNodes(
     function onFailure(node: SourceTreeNode, reason: unknown) {
       const previous = previousByKey.get(node.key);
       // 直属范围变化时不能回填旧通道。
-      if (previous && !isLocalView(node.directoryView) && node.directKey === previous.directKey) {
+      if (
+        previous &&
+        node.directoryView !== "business" &&
+        !isLocalView(node.directoryView) &&
+        node.directKey === previous.directKey
+      ) {
         node.children = previous.children;
         node.loaded = previous.loaded;
-      } else if (!previous && current()) {
+      } else if ((!previous || node.directoryView === "business") && current()) {
         error.value = reason instanceof Error ? reason.message : "设备树节点加载失败";
       }
     }
@@ -646,7 +663,7 @@ async function hydrateRefreshedNodes(
         if (node.kind === "device") closedDevice = true;
         if (previous) {
           node.children = previous.children;
-          node.loaded = node.directoryView !== "administrative" && !isLocalView(node.directoryView) && previous.loaded;
+          node.loaded = !isReportedView(node.directoryView) && !isLocalView(node.directoryView) && previous.loaded;
         }
         continue;
       }
@@ -655,7 +672,7 @@ async function hydrateRefreshedNodes(
         continue;
       }
       prepare(node.staticChildren, previous?.children ?? []);
-      if (node.kind === "favorite-group" || !channelScopeKey(node)) node.loaded = true;
+      if (node.kind === "favorite-group" || !node.directKey) node.loaded = true;
       else enqueue(node);
     }
     const scope = !closedDevice && batchChannelScope(devices);
@@ -802,10 +819,12 @@ async function fetchNodeChildren(node: SourceTreeNode): Promise<SourceTreeNode[]
     return channels.map(channel => channelNode(channel, node.key, node.depth + 1));
   }
   if (node.kind === "directory") {
-    const key = channelScopeKey(node);
+    const key = node.directKey;
     if (!key) return node.staticChildren;
     const channels = await allChannels({ directoryView: node.directoryView, directoryKey: key });
-    return [...node.staticChildren, ...channels.map(channel => channelNode(channel, node.key, node.depth + 1))];
+    const ids = node.directChannelIds;
+    const direct = ids ? channels.filter(channel => ids.has(channel.id)) : channels;
+    return [...node.staticChildren, ...direct.map(channel => channelNode(channel, node.key, node.depth + 1))];
   }
   return null;
 }
@@ -819,7 +838,7 @@ async function loadNodeChildren(node: SourceTreeNode) {
     const children = await fetchNodeChildren(node);
     if (children) {
       node.children =
-        node.directoryView === "administrative" && node.children !== node.staticChildren
+        isReportedView(node.directoryView) && node.children !== node.staticChildren
           ? await hydrateRefreshedNodes(children, node.children)
           : children;
     }
