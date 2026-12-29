@@ -81,6 +81,13 @@ export function cascadeCycleLabel(platform: Pick<CascadePlatform, "registerExpir
   return `${expires} / ${keepalive}`;
 }
 
+// 与发送目录时的 effectiveCascadeProfile 保持一致。手动指定版本不会改写上次协商结果。
+export function cascadeProtocolVersion(platform: Pick<CascadePlatform, "profileOverride" | "effectiveVersion">): string {
+  const { profileOverride, effectiveVersion } = platform;
+  if (profileOverride === "2016" || profileOverride === "2022") return profileOverride;
+  return effectiveVersion?.trim() === "2022" ? "2022" : "2016";
+}
+
 export function cascadeRuntimeSyncPending(response: unknown): boolean {
   if (!response || typeof response !== "object") return false;
   const result = response as { runtimeSynced?: unknown; platform?: { runtimeSynced?: unknown } };

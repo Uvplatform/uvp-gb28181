@@ -138,7 +138,7 @@
             <a-table-column title="协议" :width="112">
               <template #cell="{ record }">
                 <div class="entity-cell">
-                  <span>GB/T {{ record.effectiveVersion || "2016" }}</span
+                  <span>GB/T {{ cascadeProtocolVersion(record) }}</span
                   ><small>{{ profileLabel(record.profileOverride) }}</small>
                 </div>
               </template>
@@ -694,6 +694,7 @@ import {
   cascadeFormFieldErrors,
   cascadeLocalIdentityDefaults,
   cascadePresentation,
+  cascadeProtocolVersion,
   cascadeRuntimeSyncPending,
   defaultCascadePlatform,
   validGbId,

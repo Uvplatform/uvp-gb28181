@@ -8,6 +8,7 @@ import {
   cascadeFormFieldErrors,
   cascadeLocalIdentityDefaults,
   cascadePresentation,
+  cascadeProtocolVersion,
   cascadeRegisterStateKey,
   channelSourceLabel,
   defaultCascadePlatform,
@@ -18,6 +19,16 @@ import {
 } from "./cascadeState";
 
 describe("cascade platform state", () => {
+  it.each([
+    ["2022", "2016", "2022"],
+    ["2016", "2022", "2016"],
+    ["auto", "2022", "2022"],
+    ["auto", "2016", "2016"],
+    ["auto", "", "2016"]
+  ])("shows the wire version for override %s and negotiated version %s", (profileOverride, effectiveVersion, expected) => {
+    expect(cascadeProtocolVersion({ profileOverride, effectiveVersion })).toBe(expected);
+  });
+
   it("recognizes both direct and wrapped runtime-sync failure responses", () => {
     expect(cascadeRuntimeSyncPending({ runtimeSynced: false })).toBe(true);
     expect(cascadeRuntimeSyncPending({ platform: { runtimeSynced: false }, warning: "pending" })).toBe(true);
