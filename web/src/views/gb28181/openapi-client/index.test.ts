@@ -95,6 +95,7 @@ const pageStubs = {
     props: ["visible", "client"]
   },
   Search: true,
+  BookOpen: true,
   RotateCcw: true,
   RefreshCw: true,
   Eye: true,
@@ -594,6 +595,22 @@ describe("OpenAPI client page", () => {
     expect(source.default).toContain('class="uvp-refresh-btn"');
     // 允许 `type="primary"`（查询键与新建键都要它），但不许出现「裸 primary 的新建键」
     expect(source.default).not.toMatch(/<a-button type="primary" :disabled="!canCreate"/);
+  });
+
+  /**
+   * ⛔ 契约（老板 2026-12-29）：列表页提供「开发者文档」按钮，点击新窗口打开官网
+   *   OpenAPI 开发者文档（不带当前页登录态，noopener/noreferrer）。
+   */
+  it("开发者文档按钮新窗口打开官网开发者文档", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const wrapper = mountPage();
+    await flushPromises();
+    const docsButton = wrapper.find(".openapi-client-page__docs");
+    expect(docsButton.exists()).toBe(true);
+    expect(docsButton.text()).toContain("开发者文档");
+    await docsButton.trigger("click");
+    expect(open).toHaveBeenCalledWith("https://uvplatform.com/developers/", "_blank", "noopener,noreferrer");
+    open.mockRestore();
   });
 
   /**

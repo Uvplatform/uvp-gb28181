@@ -4,6 +4,7 @@ import { Modal, Message } from "@arco-design/web-vue";
 import { useRouter } from "vue-router";
 import {
   Ban,
+  BookOpen,
   CircleCheck,
   Eye,
   KeyRound,
@@ -241,6 +242,13 @@ async function handlePageSizeChange(pageSize: number) {
 function updateListClient(updated: OpenAPIClientView) {
   const index = clients.value.findIndex(item => item.id === updated.id);
   if (index >= 0) clients.value.splice(index, 1, updated);
+}
+
+// 官网开发者文档（OpenAPI 接入说明）。外链统一新窗口打开，不带当前页的登录态。
+const DEVELOPER_DOCS_URL = "https://uvplatform.com/developers/";
+
+function openDeveloperDocs() {
+  window.open(DEVELOPER_DOCS_URL, "_blank", "noopener,noreferrer");
 }
 
 function openCreate() {
@@ -527,6 +535,11 @@ defineExpose({
               一屏两个主按钮；而旁边的「刷新」是青绿，反而比新建更像重点。
               挂了本类就在那条覆盖的排除列表里，两主题都稳绿。
             -->
+            <a-tooltip content="打开官网 OpenAPI 开发者文档" position="top">
+              <a-button class="openapi-client-page__docs" @click="openDeveloperDocs">
+                <template #icon><BookOpen :size="16" /></template>开发者文档
+              </a-button>
+            </a-tooltip>
             <a-button type="primary" class="uvp-create-btn" :disabled="!canCreate" @click="openCreate"
               ><template #icon><Plus :size="16" /></template>新建客户端</a-button
             >
