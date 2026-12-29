@@ -276,12 +276,15 @@ echo 'net.ipv4.ip_local_reserved_ports = 51000-51064' \
 
 ### 外置数据库的升级准备
 
-MySQL 需在升级助手所在机器安装 `mysqldump`，PostgreSQL 需安装与数据库版本匹配的 `pg_dump`。请确认启动助手的账号可通过 `PATH` 找到相应工具，写库账号有导出权限。升级助手按 `config/config.yml` 登记写库信息，备份口令不会写入注册文件。请在 `config/config.env` 或 systemd 的 `EnvironmentFile` 中显式设置
-`UVP_UPGRADE_DB_PASSWORD=<数据库备份账号口令>`，也可以用
-`UVP_UPGRADE_DB_PASSWORD_ENV=<自定义变量名>` 指定变量名。口令缺失时升级会在停服前阻断，SQLite 不需要该变量。外置备份默认最多 8 GiB；数据库更大时由管理员显式设置
-`UVP_UPGRADE_EXTERNAL_BACKUP_MAX_BYTES=<正整数字节数>`，容量预检会按该上限保留空间。SQL Server 可以正常启动，但当前版本不自动执行其备份或在线升级，会在停服前给出受控维护升级提示。
+在升级助手所在机器安装与数据库版本匹配的 `mysqldump` 或 `pg_dump`，确认助手账号的 `PATH` 能找到它，写库账号具备导出权限。SQLite 不需要配置外置备份。SQL Server 需安排人工维护升级。
 
-修改数据库连接、口令或工具路径后，需要重启升级助手以更新备份登记。没有任务在执行时，可先执行 `./uvp-gb28181-ctl.sh stop-updater`，再执行 `./uvp-gb28181-ctl.sh start-updater`。准备阶段会核对备份登记、口令是否已设置、工具路径和空间。确认后停服前再次检查，停写后才真正导出。口令正确性、导出权限和实际备份大小需在维护前自行验证。
+- **默认使用写库口令**。助手在预检和正式导出时分别读取安装目录下的 `config/config.yml`。MySQL 使用 `gormv2.mysql.write.pass`，PostgreSQL 使用 `gormv2.postgresql.write.pass`。只有库类型、主机、端口、库名和用户名与登记一致才会使用该口令。注册文件不保存口令。
+- **可选覆盖**。在 `config/config.env` 或 systemd 的 `EnvironmentFile` 中设置 `UVP_UPGRADE_DB_PASSWORD`，也可以通过 `UVP_UPGRADE_DB_PASSWORD_ENV` 指定其他变量名。非空环境变量优先。若其口令错误，预检会失败，请更新或移除覆盖值。两个来源都为空也会阻止升级。
+- **旧版首次升级**。实际执行预检的是当前运行的助手。原版 v1.2.14 和 v1.3.0 仍需显式提供备份口令，换用支持自动读取的新助手后才能省略。
+
+变更数据库连接目标、环境变量或工具路径后，需要重启助手。先确认没有升级任务执行。脚本启动时依次执行 `./uvp-gb28181-ctl.sh stop-updater` 和 `./uvp-gb28181-ctl.sh start-updater`。由 systemd 托管时，在维护窗口重启 `uvp-gb28181-updater.service` 并确认 `uvp-gb28181.service` 已运行，业务可能随助手停止。
+
+准备阶段和停服前会调用实际导出工具做限时预检（每次最多 30 秒）。MySQL 使用 `--where=0` 跳过表数据，PostgreSQL 使用 `--schema-only`。预检不保存导出结果，可发现连接、认证和部分权限问题。停写后才执行完整备份。外置备份默认上限为 8 GiB，可用 `UVP_UPGRADE_EXTERNAL_BACKUP_MAX_BYTES` 指定正整数字节数，容量预检按上限预留空间。
 
 助手使用 MySQL 的 SQL 文本格式或 PostgreSQL 的自定义归档格式。保留独立备份，先在独立空库中演练还原。请勿将恢复命令直接指向运行库。
 

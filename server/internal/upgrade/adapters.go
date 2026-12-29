@@ -154,14 +154,14 @@ func (a *StandaloneAdapter) Stop(ctx context.Context, _ TaskRecord) error {
 // workflow closes ingress or stops the service. The actual export is deferred
 // to Backup, after Stop has completed, so the snapshot cannot race with
 // writes from the old service.
-func (a *StandaloneAdapter) PreparePackage(_ context.Context, record TaskRecord) error {
+func (a *StandaloneAdapter) PreparePackage(ctx context.Context, record TaskRecord) error {
 	if err := a.Layout.validate(); err != nil {
 		return err
 	}
 	if err := validateSQLiteBackupSource(a.Layout, record); err != nil {
 		return err
 	}
-	return validateExternalBackupPlan(a.Layout.State, record, a.ExternalBackup, a.BackupRunner)
+	return validateExternalBackupPlan(ctx, a.Layout, record, a.ExternalBackup, a.BackupRunner)
 }
 
 func (a *StandaloneAdapter) Backup(ctx context.Context, record TaskRecord) error {
@@ -193,7 +193,7 @@ func backupStandalone(ctx context.Context, record TaskRecord, layout RegisteredL
 		meter.report.Method = "dump"
 		meter.report.Dialect = NormalizeDatabaseDialect(external.Dialect)
 		meter.stage("database")
-		if err = prepareExternalBackup(ctx, layout.State, record, external, runner); err != nil {
+		if err = prepareExternalBackup(ctx, layout, record, external, runner); err != nil {
 			return err
 		}
 		_, output, _, _ := preparedExternalBackupPaths(layout.State, record.TaskID)
@@ -266,19 +266,19 @@ type preparedExternalBackup struct {
 	MaxBytes uint64 `json:"max_bytes"`
 }
 
-func prepareExternalBackup(ctx context.Context, state string, record TaskRecord, registration *ExternalBackupRegistration, runner ExternalBackupRunner) error {
+func prepareExternalBackup(ctx context.Context, layout RegisteredLayout, record TaskRecord, registration *ExternalBackupRegistration, runner ExternalBackupRunner) error {
 	if registration == nil {
 		return nil
 	}
 	if err := validateExternalBackupRegistration(registration); err != nil {
 		return err
 	}
-	root, output, marker, err := preparedExternalBackupPaths(state, record.TaskID)
+	root, output, marker, err := preparedExternalBackupPaths(layout.State, record.TaskID)
 	if err != nil {
 		return err
 	}
 	if _, err := os.Lstat(marker); err == nil {
-		return validatePreparedExternalBackup(state, record, registration)
+		return validatePreparedExternalBackup(layout.State, record, registration)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stat prepared external backup marker: %w", err)
 	}
@@ -288,7 +288,7 @@ func prepareExternalBackup(ctx context.Context, state string, record TaskRecord,
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return fmt.Errorf("create external backup staging: %w", err)
 	}
-	spec, err := registration.spec(output)
+	spec, err := registration.spec(layout, output)
 	if err != nil {
 		return err
 	}
@@ -313,10 +313,9 @@ func prepareExternalBackup(ctx context.Context, state string, record TaskRecord,
 	return writeFileAtomically(marker, markerData, 0600)
 }
 
-// validateExternalBackupPlan checks everything that can be checked without
-// taking a database snapshot. It intentionally does not contact the database:
-// the service is still running at this point and may continue writing.
-func validateExternalBackupPlan(state string, record TaskRecord, registration *ExternalBackupRegistration, runner ExternalBackupRunner) error {
+// The pre-stop probe discards its output. Only Backup can create a recovery
+// point, after the old service has stopped writing.
+func validateExternalBackupPlan(ctx context.Context, layout RegisteredLayout, record TaskRecord, registration *ExternalBackupRegistration, runner ExternalBackupRunner) error {
 	if registration == nil {
 		return nil
 	}
@@ -326,32 +325,15 @@ func validateExternalBackupPlan(state string, record TaskRecord, registration *E
 	if registration.Dialect == "sqlserver" {
 		return errors.New("SQL Server 不支持自动备份，请安排人工维护升级")
 	}
-	_, output, _, err := preparedExternalBackupPaths(state, record.TaskID)
+	_, output, _, err := preparedExternalBackupPaths(layout.State, record.TaskID)
 	if err != nil {
 		return err
 	}
-	spec, err := registration.spec(output)
+	spec, err := registration.spec(layout, output)
 	if err != nil {
 		return err
 	}
-	var command string
-	switch strings.ToLower(spec.Dialect) {
-	case "mysql":
-		command = "mysqldump"
-	case "postgres", "postgresql":
-		command = "pg_dump"
-	default:
-		return fmt.Errorf("unsupported external database dialect %q", spec.Dialect)
-	}
-	// Tests and embedded deployments can provide a runner. The production
-	// helper uses the OS runner and must fail before stopping if the dump tool
-	// is absent.
-	if runner == nil {
-		if _, err := exec.LookPath(command); err != nil {
-			return fmt.Errorf("升级助手无法运行外置数据库备份工具 %s，请检查安装和 PATH 后重启助手: %w", command, err)
-		}
-	}
-	return nil
+	return probeExternalBackup(ctx, spec, runner)
 }
 
 func validatePreparedExternalBackup(state string, record TaskRecord, registration *ExternalBackupRegistration) error {
@@ -1209,7 +1191,7 @@ func (a *ComposeAdapter) Backup(ctx context.Context, record TaskRecord) error {
 	if err := a.validate(); err != nil {
 		return err
 	}
-	if err := prepareExternalBackup(ctx, a.Layout.State, record, a.ExternalBackup, a.BackupRunner); err != nil {
+	if err := prepareExternalBackup(ctx, a.Layout, record, a.ExternalBackup, a.BackupRunner); err != nil {
 		return err
 	}
 	sqliteDatabase, err := registeredSQLiteDatabase(a.Layout, record)
@@ -1574,7 +1556,7 @@ func (a *ComposeAdapter) PreparePackage(ctx context.Context, record TaskRecord) 
 	// The external database remains writable while the old Compose service is
 	// running. Only validate the bounded backup plan here; Backup performs the
 	// task-bound export after Stop has completed.
-	if err := validateExternalBackupPlan(a.Layout.State, record, a.ExternalBackup, a.BackupRunner); err != nil {
+	if err := validateExternalBackupPlan(ctx, a.Layout, record, a.ExternalBackup, a.BackupRunner); err != nil {
 		return err
 	}
 	stage, marker, err := a.composeStagePaths(record)

@@ -118,6 +118,17 @@ describe("DeviceFirmwareUpgradePanel", () => {
     vi.useRealTimers();
   });
 
+  it("does not fetch the repository in a closed dialog or without its menu", async () => {
+    const wrapper = mountPanel({ visible: false });
+    await flushPromises();
+    expect(firmwareRepoApi.listFirmware).not.toHaveBeenCalled();
+    await wrapper.setProps({ visible: true, canUseRepository: false });
+    await flushPromises();
+    expect(firmwareRepoApi.listFirmware).not.toHaveBeenCalled();
+    expect(wrapper.find("[data-testid='firmware-select-field']").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("prefills the vendor and shows field-level validation beside invalid input", async () => {
     const wrapper = mountPanel();
     await flushPromises();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { AlertTriangle, CircleCheck, CircleX, Clock3, Loader2, Upload } from "@lucide/vue";
 import { Message } from "@arco-design/web-vue";
 import {
@@ -21,6 +21,7 @@ const props = withDefaults(
     visible: boolean;
     device: DeviceVO | null;
     canUpgrade: boolean;
+    canUseRepository?: boolean;
     rebootBusy?: boolean;
     blockedReason?: string;
     /** 已被用户确认过「结果未知」的那次升级（页面级状态），再次打开时不该再把人锁在任务页。 */
@@ -29,6 +30,7 @@ const props = withDefaults(
   {
     device: null,
     canUpgrade: false,
+    canUseRepository: true,
     rebootBusy: false,
     blockedReason: "",
     acknowledgedOperationId: ""
@@ -402,7 +404,7 @@ async function loadCurrentOperation(version: number, deviceId: number) {
 }
 
 function resetForDevice(device: DeviceVO | null) {
-  upgradeMode.value = "repository";
+  upgradeMode.value = props.canUseRepository ? "repository" : "manual";
   form.firmwareId = "";
   form.firmware = "";
   form.fileUrl = "";
@@ -634,9 +636,19 @@ watch(
   { deep: true }
 );
 
-onMounted(() => {
-  void loadFirmwareList();
-});
+watch(
+  () => [props.visible, props.canUpgrade, props.canUseRepository] as const,
+  ([visible, allowed, repository]) => {
+    if (!repository) {
+      upgradeMode.value = "manual";
+      firmwareList.value = [];
+      form.firmwareId = "";
+    } else if (visible && allowed) {
+      void loadFirmwareList();
+    }
+  },
+  { immediate: true }
+);
 
 onBeforeUnmount(() => {
   invalidateRequests();
@@ -656,7 +668,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="phase === 'prepare'" class="upgrade-form" data-testid="firmware-upgrade-form">
-      <div class="upgrade-mode-switch">
+      <div v-if="canUseRepository" class="upgrade-mode-switch">
         <a-radio-group v-model="upgradeMode" type="button" size="small">
           <a-radio value="repository">固件仓库</a-radio>
           <a-radio value="manual">手填 URL</a-radio>

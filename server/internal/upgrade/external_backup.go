@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DefaultExternalBackupMaxBytes keeps external backup output bounded when an
@@ -66,8 +67,7 @@ func ExternalBackupSpecFromConfig(config ConfigLookup, output string, maxBytes u
 
 // ExternalBackupRegistrationFromConfig converts the selected application
 // database into the updater-owned registration shape. The password is never
-// copied into the registration JSON; the updater resolves it from passwordEnv
-// only when a backup is actually executed.
+// copied into the registration JSON. Each probe and export resolves it anew.
 func ExternalBackupRegistrationFromConfig(config ConfigLookup, passwordEnv string, maxBackupBytes uint64) (*ExternalBackupRegistration, bool, error) {
 	if config == nil {
 		return nil, false, errors.New("database configuration is required")
@@ -152,7 +152,7 @@ func ValidateConfiguredDatabaseSelection(config ConfigLookup) error {
 }
 
 // ExternalBackupRegistration keeps the password out of the registration file;
-// the updater reads it from the named environment variable at execution time.
+// the named environment variable overrides the matching write credentials.
 type ExternalBackupRegistration struct {
 	Dialect        string `json:"dialect"`
 	Host           string `json:"host"`
@@ -163,7 +163,7 @@ type ExternalBackupRegistration struct {
 	MaxBackupBytes uint64 `json:"max_backup_bytes"`
 }
 
-func (r *ExternalBackupRegistration) spec(output string) (ExternalBackupSpec, error) {
+func (r *ExternalBackupRegistration) spec(layout RegisteredLayout, output string) (ExternalBackupSpec, error) {
 	if r == nil {
 		return ExternalBackupSpec{}, nil
 	}
@@ -172,7 +172,15 @@ func (r *ExternalBackupRegistration) spec(output string) (ExternalBackupSpec, er
 	}
 	spec := ExternalBackupSpec{Dialect: r.Dialect, Host: r.Host, Port: r.Port, Database: r.Database, User: r.User, Password: os.Getenv(r.PasswordEnv), Output: output, MaxBytes: r.MaxBackupBytes}
 	if spec.Password == "" {
-		return ExternalBackupSpec{}, fmt.Errorf("缺少外置数据库备份口令，请设置环境变量 %s 后重启升级助手", r.PasswordEnv)
+		config, err := registeredDatabaseConfig(layout, r, r.Dialect)
+		if err != nil {
+			return ExternalBackupSpec{}, err
+		}
+		key := "gormv2." + r.Dialect + ".write.pass"
+		spec.Password = config.GetString(key)
+		if spec.Password == "" {
+			return ExternalBackupSpec{}, fmt.Errorf("缺少外置数据库备份口令，请填写 config/config.yml 中的 %s，或设置环境变量 %s 后重启升级助手", key, r.PasswordEnv)
+		}
 	}
 	if err := validateExternalBackupSpec(spec); err != nil {
 		return ExternalBackupSpec{}, err
@@ -200,6 +208,7 @@ func validateExternalBackupRegistration(r *ExternalBackupRegistration) error {
 }
 
 type ExternalBackupRunner interface {
+	Run(context.Context, string, []string, map[string]string) error
 	RunToFile(context.Context, string, []string, map[string]string, string, uint64) error
 }
 
@@ -269,6 +278,54 @@ func (w *limitedBackupWriter) Write(data []byte) (int, error) {
 	return n, errExternalBackupTooLarge
 }
 
+// Use the same client and connection options for the probe and the export.
+// MySQL still checks SELECT on each table with a constant-false predicate.
+func (spec ExternalBackupSpec) dumpCommand(probe bool) (string, []string, map[string]string, error) {
+	args := []string{"--host", spec.Host, "--port", strconv.Itoa(spec.Port)}
+	switch strings.ToLower(spec.Dialect) {
+	case "mysql":
+		args = append(args, "--user", spec.User, "--single-transaction", "--routines", "--events")
+		if probe {
+			args = append(args, "--where=0")
+		}
+		return "mysqldump", append(args, spec.Database), map[string]string{"MYSQL_PWD": spec.Password}, nil
+	case "postgres", "postgresql":
+		args = append(args, "--username", spec.User, "--no-password", "--format=custom")
+		if probe {
+			args = append(args, "--schema-only")
+		}
+		return "pg_dump", append(args, spec.Database), map[string]string{"PGPASSWORD": spec.Password}, nil
+	case "sqlserver":
+		return "", nil, nil, errors.New("SQL Server 不支持自动备份，请安排人工维护升级")
+	default:
+		return "", nil, nil, fmt.Errorf("unsupported external database dialect %q", spec.Dialect)
+	}
+}
+
+func probeExternalBackup(ctx context.Context, spec ExternalBackupSpec, runner ExternalBackupRunner) error {
+	command, args, env, err := spec.dumpCommand(true)
+	if err != nil {
+		return err
+	}
+	if runner == nil {
+		if _, err := exec.LookPath(command); err != nil {
+			return fmt.Errorf("升级助手无法运行外置数据库备份工具 %s，请检查安装和 PATH 后重启助手: %w", command, err)
+		}
+		runner = OSExternalBackupRunner{}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := runner.Run(probeCtx, command, args, env); err != nil {
+		if probeCtx.Err() != nil {
+			return fmt.Errorf("%s 备份预检超时或已取消: %w", command, probeCtx.Err())
+		}
+		// Client diagnostics can contain connection details. Keep them out of
+		// the persisted task and the UI.
+		return fmt.Errorf("%s 备份预检失败，请检查数据库连接、写库账号口令、导出权限及客户端版本。已设置的备份口令优先于配置文件", command)
+	}
+	return nil
+}
+
 func ExternalBackup(ctx context.Context, spec ExternalBackupSpec, runner ExternalBackupRunner) error {
 	if runner == nil {
 		runner = OSExternalBackupRunner{}
@@ -284,22 +341,9 @@ func ExternalBackup(ctx context.Context, spec ExternalBackupSpec, runner Externa
 	if err := os.MkdirAll(filepath.Dir(spec.Output), 0700); err != nil {
 		return err
 	}
-	var command string
-	var args []string
-	env := map[string]string{}
-	switch strings.ToLower(spec.Dialect) {
-	case "mysql":
-		command = "mysqldump"
-		args = []string{"--host", spec.Host, "--port", strconv.Itoa(spec.Port), "--user", spec.User, "--single-transaction", "--routines", "--events", spec.Database}
-		env["MYSQL_PWD"] = spec.Password
-	case "postgres", "postgresql":
-		command = "pg_dump"
-		args = []string{"--host", spec.Host, "--port", strconv.Itoa(spec.Port), "--username", spec.User, "--format=custom", spec.Database}
-		env["PGPASSWORD"] = spec.Password
-	case "sqlserver":
-		return errors.New("automatic SQL Server backup is unsupported because its target file cannot be size-enforced")
-	default:
-		return fmt.Errorf("unsupported external database dialect %q", spec.Dialect)
+	command, args, env, err := spec.dumpCommand(false)
+	if err != nil {
+		return err
 	}
 	if err := runner.RunToFile(ctx, command, args, env, spec.Output, spec.MaxBytes); err != nil {
 		_ = os.Remove(spec.Output)

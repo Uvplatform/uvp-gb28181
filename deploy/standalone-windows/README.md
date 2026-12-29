@@ -225,7 +225,11 @@ resource\               前端页面产物 + 建库脚本
 
 包含 `upgrade storage` 的版本可在不停服时查看 SQLite 主文件、WAL、可复用空闲页、常用日志和备份目录的大小。此命令不清理数据。在线、离线和手动升级均在停写后建立恢复点，按数据库大小与空闲比例选择分页复制或紧凑备份。默认录像和快照目录 `data\zlm-recordings\`、`data\zlm-snapshots\` 原地保留，请另外保护这些文件。备份进度和用时可在升级页或 `upgrade status TASK_ID` 查看。
 
-使用内置 SQLite 可跳过本段。使用 MySQL 或 PostgreSQL 时，请在升级助手所在机器安装匹配的 `mysqldump.exe` 或 `pg_dump.exe`。启动平台的账号应能通过 `PATH` 找到工具，并在启动助手的进程环境中设置 `UVP_UPGRADE_DB_PASSWORD`，对应写库账号的备份口令。更改后在维护窗口重启平台使配置生效。准备和停服前会检查口令是否已设置、工具和磁盘空间。停写后才真正导出，请提前验证口令、导出权限和恢复流程。默认备份上限为 8 GiB。SQL Server 需另行安排人工维护升级。
+使用内置 SQLite 可跳过本段。使用 MySQL 或 PostgreSQL 时，请在升级助手所在机器安装匹配的 `mysqldump.exe` 或 `pg_dump.exe`，确保启动账号的 `PATH` 能找到相应工具。
+
+默认从 `config/config.yml` 的 `gormv2.mysql.write.pass` 或 `gormv2.postgresql.write.pass` 读取与登记目标一致的写库口令。助手进程环境中非空的 `UVP_UPGRADE_DB_PASSWORD` 优先，错误的覆盖值会使预检失败。两个来源都为空时会提示补充口令。原版 v1.2.14 和 v1.3.0 助手仍需显式设置该变量。变更环境变量、连接目标或工具路径后，请在维护窗口重启平台使配置生效。
+
+准备阶段和停服前会调用导出工具做限时预检（每次最多 30 秒），跳过表数据并丢弃输出，检查连接、认证和部分导出权限。停写后才执行完整备份，默认上限为 8 GiB。请提前演练备份和还原。SQL Server 需另行安排人工维护升级。
 
 「系统管理 → 服务升级」支持检查在线更新，也可导入 `uvp-版本-windows-amd64.upgrade.tar`。校验后点击「准备升级包」，准备完毕再在维护窗口点击「立即升级」并确认。停服期间视频与录像会中断。
 

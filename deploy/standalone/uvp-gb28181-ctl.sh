@@ -586,9 +586,8 @@ prepare_updater() {
   # 注册文件由助手自己写 `register`，所以换镜像必须排在它前面。
   install_helper_image
   ensure_updater_registration
-  # 外置数据库备份口令只通过环境变量交给独立助手；默认不从
-  # config.yml 读取并导出，避免升级助手启动时把配置口令带入进程环境。
-  # systemd 可用 EnvironmentFile 注入，绿色包也可在 config.env 中显式设置。
+  # 环境变量只用于显式覆盖。未设置时，助手在预检和导出时自行核对写库并读取
+  # config.yml，不把应用口令导出到助手的常驻环境。
   local password_env; password_env="$(upgrade_password_env_name)"
   case "$password_env" in
     ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) fail "外置数据库口令环境变量名无效：$password_env" ;;

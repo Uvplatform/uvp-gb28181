@@ -2,13 +2,19 @@ package upgrade
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 type fakeExternalBackupRunner struct {
+	probes   int
+	probeErr error
 	calls    int
 	command  string
 	args     []string
@@ -32,6 +38,12 @@ func (c externalBackupConfig) GetInt(key string) int {
 		return value
 	}
 	return 0
+}
+
+func (f *fakeExternalBackupRunner) Run(_ context.Context, command string, args []string, env map[string]string) error {
+	f.probes++
+	f.command, f.args, f.env = command, append([]string(nil), args...), env
+	return f.probeErr
 }
 
 func (f *fakeExternalBackupRunner) RunToFile(_ context.Context, command string, args []string, env map[string]string, output string, maxBytes uint64) error {
@@ -143,7 +155,7 @@ func TestExternalBackupRegistrationKeepsSQLServerUpgradeBlockedBeforeStop(t *tes
 		t.Fatalf("registration=%#v enabled=%v err=%v", registration, enabled, err)
 	}
 	t.Setenv("UVP_UPGRADE_DB_PASSWORD", "secret")
-	spec, err := registration.spec(filepath.Join(t.TempDir(), "database.backup"))
+	spec, err := registration.spec(RegisteredLayout{}, filepath.Join(t.TempDir(), "database.backup"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,4 +188,88 @@ func TestExternalBackupRejectsUnboundedAndSQLServerBackups(t *testing.T) {
 			t.Fatalf("unsafe external backup was accepted: %#v", spec)
 		}
 	}
+}
+
+func writeBackupConfig(t *testing.T, root string, r *ExternalBackupRegistration, password string) {
+	t.Helper()
+	path := filepath.Join(root, "config", "config.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	content := fmt.Sprintf(`gormv2:
+  usedbtype: %[1]s
+  %[1]s:
+    isinitglobalgorm%[1]s: 1
+    read:
+      pass: read-only-password
+    write:
+      host: %[2]s
+      port: %[3]d
+      database: %[4]s
+      user: %[5]s
+      pass: %[6]q
+`, r.Dialect, r.Host, r.Port, r.Database, r.User, password)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+}
+
+func TestExternalBackupResolvesPasswordForProbeAndExport(t *testing.T) {
+	for _, tc := range []struct {
+		dialect, tool, env, probeFlag string
+		port                          int
+	}{
+		{"mysql", "mysqldump", "MYSQL_PWD", "--where=0", 3306},
+		{"postgresql", "pg_dump", "PGPASSWORD", "--schema-only", 5432},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			ctx := context.Background()
+			r := &ExternalBackupRegistration{Dialect: tc.dialect, Host: "db", Port: tc.port, User: "uvp", Database: "uvp", PasswordEnv: "UVP_TEST_CUSTOM_BACKUP_PASSWORD", MaxBackupBytes: 1024}
+			root := t.TempDir()
+			runner := &fakeExternalBackupRunner{}
+			a := &StandaloneAdapter{Layout: RegisteredLayout{Root: root}, ExternalBackup: r, BackupRunner: runner}
+			record := TaskRecord{TaskID: strings.Repeat("a", 32), Phase: PhaseStopping}
+			const password = "  a # :$= b  "
+			writeBackupConfig(t, root, r, password)
+			t.Setenv(r.PasswordEnv, "")
+			require.NoError(t, a.PreparePackage(ctx, record))
+			require.Equal(t, tc.tool, runner.command)
+			require.Contains(t, runner.args, tc.probeFlag)
+			require.Equal(t, password, runner.env[tc.env])
+			require.Empty(t, os.Getenv(r.PasswordEnv))
+			require.NotContains(t, strings.Join(runner.args, " "), password)
+			require.Zero(t, runner.calls)
+			require.NoDirExists(t, filepath.Join(a.Layout.State, "prepared-backups"))
+			registered, err := json.Marshal(r)
+			require.NoError(t, err)
+			require.NotContains(t, string(registered), password)
+
+			t.Setenv(r.PasswordEnv, "override-password")
+			require.NoError(t, a.PreparePackage(ctx, record))
+			require.Equal(t, "override-password", runner.env[tc.env])
+			t.Setenv(r.PasswordEnv, "")
+			writeBackupConfig(t, root, r, "rotated-password")
+			record.Phase = PhaseBackingUp
+			require.NoError(t, prepareExternalBackup(ctx, a.Layout, record, r, runner))
+			require.Equal(t, 1, runner.calls)
+			require.NotContains(t, runner.args, tc.probeFlag)
+			require.Equal(t, "rotated-password", runner.env[tc.env])
+			require.NotContains(t, strings.Join(runner.args, " "), "rotated-password")
+			require.NoError(t, validatePreparedExternalBackup(a.Layout.State, record, r))
+		})
+	}
+}
+
+func TestExternalBackupBlocksChangedWriteTarget(t *testing.T) {
+	root := t.TempDir()
+	r := &ExternalBackupRegistration{Dialect: "mysql", Host: "old", Port: 3306, User: "uvp", Database: "uvp", PasswordEnv: "UVP_TEST_CUSTOM_BACKUP_PASSWORD", MaxBackupBytes: 1024}
+	t.Setenv(r.PasswordEnv, "")
+	changed := *r
+	changed.Host = "new"
+	writeBackupConfig(t, root, &changed, "do-not-forward")
+	runner := &fakeExternalBackupRunner{}
+	a := &StandaloneAdapter{Layout: RegisteredLayout{Root: root}, ExternalBackup: r, BackupRunner: runner}
+	record := TaskRecord{TaskID: strings.Repeat("a", 32)}
+	err := a.PreparePackage(context.Background(), record)
+	require.ErrorContains(t, err, "数据库连接已变更")
+	require.NotContains(t, err.Error(), "do-not-forward")
+	require.ErrorContains(t, prepareExternalBackup(context.Background(), a.Layout, record, r, runner), "数据库连接已变更")
+	require.Zero(t, runner.probes)
+	require.Zero(t, runner.calls)
 }

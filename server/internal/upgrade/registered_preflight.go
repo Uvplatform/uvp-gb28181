@@ -53,15 +53,22 @@ func NewRegisteredPreflight(registration Registration) func(context.Context) (Pr
 // Backup must use the same database as the source and migration commands.
 // A running helper holds a registration snapshot until it is restarted.
 func validateRegisteredDatabase(registration Registration, dialect string) error {
-	root := registration.Standalone.Root
+	_, err := registeredDatabaseConfig(registration.Standalone, registration.DatabaseBackup, dialect)
+	return err
+}
+
+// Return the same configuration snapshot whose write target we checked. Never
+// pair a password from a changed configuration with the old registered host.
+func registeredDatabaseConfig(layout RegisteredLayout, backup *ExternalBackupRegistration, dialect string) (*viper.Viper, error) {
+	root := layout.Root
 	config := viper.New()
 	config.SetConfigFile(filepath.Join(root, "config", "config.yml"))
 	if err := config.ReadInConfig(); err != nil {
-		return errors.New("无法读取当前数据库配置，拒绝升级")
+		return nil, errors.New("无法读取当前数据库配置，拒绝升级")
 	}
 	configured, err := PreflightDatabaseDialect(config)
 	if err != nil || configured != dialect {
-		return errors.New("当前数据库配置与升级预检不一致，拒绝升级")
+		return nil, errors.New("当前数据库配置与升级预检不一致，拒绝升级")
 	}
 	stale := errors.New("数据库连接已变更，请重启升级助手以重新登记数据库后再升级")
 	if dialect == "sqlite" {
@@ -69,20 +76,19 @@ func validateRegisteredDatabase(registration Registration, dialect string) error
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(root, path)
 		}
-		if registration.DatabaseBackup != nil || filepath.Clean(path) != filepath.Clean(registration.Standalone.SQLiteDatabase) {
-			return stale
+		if backup != nil || filepath.Clean(path) != filepath.Clean(layout.SQLiteDatabase) {
+			return nil, stale
 		}
-		return nil
+		return config, nil
 	}
-	backup := registration.DatabaseBackup
 	if backup == nil {
-		return stale
+		return nil, stale
 	}
 	current, enabled, err := ExternalBackupRegistrationFromConfig(config, backup.PasswordEnv, backup.MaxBackupBytes)
 	if err != nil || !enabled || *current != *backup {
-		return stale
+		return nil, stale
 	}
-	return nil
+	return config, nil
 }
 
 func registeredReleaseRoot(layout RegisteredLayout, deployment string) (string, error) {

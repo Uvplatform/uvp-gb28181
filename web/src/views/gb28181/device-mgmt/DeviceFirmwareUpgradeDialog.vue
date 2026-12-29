@@ -10,6 +10,7 @@ const props = withDefaults(
     visible: boolean;
     device: DeviceVO | null;
     canUpgrade: boolean;
+    canUseRepository?: boolean;
     rebootBusy?: boolean;
     blockedReason?: string;
     acknowledgedOperationId?: string;
@@ -17,6 +18,7 @@ const props = withDefaults(
   {
     device: null,
     canUpgrade: false,
+    canUseRepository: true,
     rebootBusy: false,
     blockedReason: "",
     acknowledgedOperationId: ""
@@ -93,6 +95,7 @@ function setCloseBlocked(value: boolean) {
       :visible="visible"
       :device="device"
       :can-upgrade="canUpgrade"
+      :can-use-repository="canUseRepository"
       :reboot-busy="rebootBusy"
       :blocked-reason="blockedReason"
       :acknowledged-operation-id="acknowledgedOperationId"

@@ -106,7 +106,7 @@ func (a *WindowsStandaloneAdapter) PreparePackage(ctx context.Context, record Ta
 	if err := validateSQLiteBackupSource(a.Layout, record); err != nil {
 		return err
 	}
-	return validateExternalBackupPlan(a.Layout.State, record, a.ExternalBackup, a.BackupRunner)
+	return validateExternalBackupPlan(ctx, a.Layout, record, a.ExternalBackup, a.BackupRunner)
 }
 
 // programEntries lists the release-owned top-level entries of an extracted

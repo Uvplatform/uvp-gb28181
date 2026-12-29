@@ -295,11 +295,11 @@ func TestBackupPrerequisitesBlockConfirmationAndAreRecheckedAtApply(t *testing.T
 			require.NoError(t, err)
 			root := t.TempDir()
 			backup := &ExternalBackupRegistration{Dialect: tc.dialect, Host: "db", Port: tc.port, Database: "uvp", User: "backup", PasswordEnv: "UVP_TEST_DB_PASSWORD", MaxBackupBytes: 1 << 20}
-			adapter := newStandaloneAdapter(Registration{
-				Deployment:     "standalone",
-				Standalone:     RegisteredLayout{Root: root, State: filepath.Join(root, "state"), Control: filepath.Join(root, "ctl")},
-				DatabaseBackup: backup,
-			})
+			writeBackupConfig(t, root, backup, "")
+			adapter := &StandaloneAdapter{
+				Layout:         RegisteredLayout{Root: root, State: filepath.Join(root, "state"), Control: filepath.Join(root, "ctl")},
+				ExternalBackup: backup,
+			}
 			gate, err := OpenGateStore(filepath.Join(root, "gate.json"))
 			require.NoError(t, err)
 			workflow := &WorkflowExecutor{Store: fx.store, Adapter: adapter, Gate: gate}
@@ -327,20 +327,34 @@ func TestBackupPrerequisitesBlockConfirmationAndAreRecheckedAtApply(t *testing.T
 			require.Equal(t, PhasePreparing, unavailable.FailurePhase)
 			require.Contains(t, unavailable.Error, tc.tool)
 			require.NotContains(t, unavailable.Error, os.Getenv(backup.PasswordEnv))
-			// An empty executable is discoverable, but a real export would fail.
+			// Finding a file on PATH does not prove it can run or authenticate.
 			tool := filepath.Join(bin, tc.tool)
 			if runtime.GOOS == "windows" {
 				tool += ".exe"
 			}
 			require.NoError(t, os.WriteFile(tool, nil, 0700))
+			broken := prepare("broken-tool")
+			require.Equal(t, PhaseFailed, broken.Phase)
+			require.Contains(t, broken.Error, tc.tool)
+			require.NotContains(t, broken.Error, os.Getenv(backup.PasswordEnv))
+			t.Setenv(backup.PasswordEnv, "")
+			writeBackupConfig(t, root, backup, "config-only-password")
+			runner := &fakeExternalBackupRunner{}
+			adapter.BackupRunner = runner
 			ready := prepare("ready")
 			require.Equal(t, PhaseAwaitingConfirmation, ready.Phase, ready.Error)
 			require.NoDirExists(t, filepath.Join(root, "state", "prepared-backups"))
-			require.NoError(t, os.Remove(tool))
+			require.Equal(t, 1, runner.probes)
+			runner.probeErr = errors.New("client diagnostic config-only-password")
 			require.NoError(t, fx.store.MarkPhase(ready.TaskID, PhaseStopping))
 			ready, err = fx.store.Get(ready.TaskID)
 			require.NoError(t, err)
 			require.ErrorContains(t, workflow.Apply(ctx, ready), tc.tool)
+			require.Equal(t, 2, runner.probes)
+			require.Zero(t, runner.calls)
+			failed, err := fx.store.Get(ready.TaskID)
+			require.NoError(t, err)
+			require.NotContains(t, failed.Error, "config-only-password")
 			state, err := gate.Load()
 			require.NoError(t, err)
 			require.Equal(t, GateNormal, state.Mode)
