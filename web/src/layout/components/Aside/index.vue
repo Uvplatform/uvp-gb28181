@@ -2,7 +2,9 @@
   <div :class="['aside', { dark: asideDark, collapsed }]">
     <Logo />
     <a-layout-sider :collapsed="collapsed" breakpoint="xl" class="layout_side" :width="256">
-      <a-scrollbar style="height: 100%; overflow: auto" outer-class="scrollbar"><Menu :route-tree="routeTree" /></a-scrollbar>
+      <a-scrollbar style="height: 100%; overflow: auto" outer-class="scrollbar"
+        ><Menu :route-tree="routeTree" compact
+      /></a-scrollbar>
     </a-layout-sider>
   </div>
 </template>
@@ -32,7 +34,7 @@ const { routeTree } = storeToRefs(routerStore);
 .layout_side {
   box-sizing: border-box;
   flex: 1;
-  padding-top: 18px;
+  padding-top: 8px;
   overflow: hidden;
 
   /* ⛔⛔ 侧栏只允许 a-scrollbar 这一层滚动。

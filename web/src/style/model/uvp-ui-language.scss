@@ -20,6 +20,32 @@ body {
   transition: width 0.2s ease;
 }
 
+// 仅开启深色侧栏时，工作区仍使用浅色主题。
+.aside.dark {
+  --uvp-navigation-bg: var(--color-menu-dark-bg);
+  --uvp-brand-strong: #a8c9ff;
+  --uvp-text-tertiary: #afbccc;
+  --uvp-sidebar-active-bg: #253b59;
+  --uvp-sidebar-active-line: #85b4ff;
+  --uvp-sidebar-module-bg: transparent;
+  --color-border-2: #414753;
+  --color-text-1: #f1f5f9;
+  --color-text-2: #e5e6eb;
+  --color-text-3: #afbccc;
+  --color-bg-2: #303238;
+  --color-primary-light-1: #253b59;
+  --uvp-sidebar-tree-line: #465260;
+
+  .arco-menu.arco-menu-dark .arco-menu-icon {
+    color: #b4c0d1;
+  }
+
+  .arco-menu.arco-menu-dark .arco-menu-item.arco-menu-selected {
+    color: var(--uvp-brand-strong);
+    background: var(--uvp-sidebar-active-bg);
+  }
+}
+
 .aside.collapsed {
   width: var(--uvp-sidebar-collapsed-width);
 }

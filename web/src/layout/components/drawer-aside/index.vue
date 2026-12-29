@@ -12,7 +12,9 @@
     <div :class="asideDark ? 'aside dark' : 'aside'">
       <Logo />
       <a-layout-sider class="layout_side" :width="220">
-        <a-scrollbar style="height: 100%; overflow: auto" outer-class="scrollbar"><Menu :route-tree="routeTree" /></a-scrollbar>
+        <a-scrollbar style="height: 100%; overflow: auto" outer-class="scrollbar"
+          ><Menu :route-tree="routeTree" compact
+        /></a-scrollbar>
       </a-layout-sider>
     </div>
   </a-drawer>

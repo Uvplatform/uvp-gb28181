@@ -48,6 +48,17 @@ export default {
     ["please select"]: "请选择"
   },
   menu: {
+    ["pin"]: "置顶到常用",
+    ["unpin"]: "取消置顶",
+    ["recordings-images"]: "录像与图像",
+    ["gb-access"]: "国标接入",
+    ["media-management"]: "流媒体管理",
+    ["storage-management"]: "存储管理",
+    ["operations-logs"]: "运维与日志",
+    ["search-menu"]: "搜索菜单",
+    ["no-matching-menu"]: "没有匹配的菜单",
+    ["shortcuts"]: "常用入口",
+    ["clear-search"]: "清空搜索",
     ["home"]: "仪表盘",
     ["file"]: "文件管理",
     ["document-library"]: "文件库",

@@ -48,6 +48,17 @@ export default {
     ["please select"]: "please select"
   },
   menu: {
+    ["pin"]: "Pin to shortcuts",
+    ["unpin"]: "Unpin",
+    ["recordings-images"]: "Recordings & Images",
+    ["gb-access"]: "GB Access",
+    ["media-management"]: "Media Management",
+    ["storage-management"]: "Storage Management",
+    ["operations-logs"]: "Operations & Logs",
+    ["search-menu"]: "Search menus",
+    ["no-matching-menu"]: "No matching menu",
+    ["shortcuts"]: "Shortcuts",
+    ["clear-search"]: "Clear search",
     ["home"]: "Dashboard",
     ["file"]: "file",
     ["document-library"]: "document-library",
