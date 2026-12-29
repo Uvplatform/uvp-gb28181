@@ -418,6 +418,7 @@ describe("multi-screen playback page", () => {
   });
 
   it("drags a direct administrative channel to the chosen slot and clicks into the first empty slot", async () => {
+    localStorage.setItem("uvp.gb28181.multi-screen-playback.directory-view", "administrative");
     const { default: ChannelSourceTree } = await vi.importActual<
       typeof import("../components/channel-tree/ChannelSourceTree.vue")
     >("../components/channel-tree/ChannelSourceTree.vue");
@@ -447,8 +448,7 @@ describe("multi-screen playback page", () => {
       }
     });
     await flushPromises();
-    await wrapper.get(".tree-node").trigger("click");
-    await flushPromises();
+    expect(wrapper.get("[data-test=toggle-all-branches]").attributes("aria-label")).toBe("折叠全部");
     const row = (id: number) => wrapper.get(`[data-node-key="${root.key}:channel:${id}"] .tree-node`);
     const slots = wrapper.findAll(".screen-slot");
     expect(row(1).attributes("draggable")).toBe("true");

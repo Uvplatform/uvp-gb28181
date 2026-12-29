@@ -1,3 +1,4 @@
+import { directoryDropdownStubs } from "../directoryChooser.test-utils";
 import { flushPromises, mount } from "@vue/test-utils";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -74,6 +75,7 @@ function mountTree(extraProps: Record<string, unknown> = {}, slots: Record<strin
     slots,
     global: {
       stubs: {
+        ...directoryDropdownStubs,
         "a-spin": { template: "<div><slot /></div>" },
         "a-pagination": {
           props: ["disabled"],
@@ -139,17 +141,17 @@ describe("ChannelSourceTree", () => {
     vi.useRealTimers();
   });
 
-  it("defaults to administrative and restores the department preference", async () => {
-    const options = { global: { stubs: { "a-spin": { template: "<div><slot /></div>" } } } };
+  it("defaults to local folders and restores the department preference", async () => {
+    const options = { global: { stubs: { ...directoryDropdownStubs, "a-spin": { template: "<div><slot /></div>" } } } };
     const wrapper = mount(ChannelSourceTree, options);
     await flushPromises();
-    expect(wrapper.get("[data-test=source-view-administrative]").attributes("aria-selected")).toBe("true");
+    expect(wrapper.get("[data-test=source-view-area]").attributes("aria-current")).toBe("true");
     await wrapper.get("[data-test=source-view-department]").trigger("click");
     await flushPromises();
     wrapper.unmount();
     const restored = mount(ChannelSourceTree, options);
     await flushPromises();
-    expect(restored.get("[data-test=source-view-department]").attributes("aria-selected")).toBe("true");
+    expect(restored.get("[data-test=source-view-department]").attributes("aria-current")).toBe("true");
     restored.unmount();
   });
 
@@ -157,24 +159,25 @@ describe("ChannelSourceTree", () => {
     const wrapper = mountTree();
     await flushPromises();
 
-    expect(wrapper.findAll("[role=tab]").map(node => node.text())).toEqual([
-      "设备树",
+    expect(wrapper.get(".directory-chooser").text()).toBe("设备树");
+    expect(wrapper.findAll("[data-view]").map(node => node.text())).toEqual([
+      "自定义目录",
       "行政区划",
-      "部门目录",
       "业务分组",
+      "部门目录",
+      "上报区划",
+      "上报分组",
+      "设备树",
       "我的收藏"
     ]);
-    // 页签不再横向滚动（窄栏里滚成两个 + 箭头最难看，见 2026-11-21 改版），
-    // 五个视图全量渲染在等分网格里，容器再窄也只换行、不隐藏。
-    expect(wrapper.findAll(".tree-views [role=tab]")).toHaveLength(5);
     expect(wrapper.find(".tree-view-scroll").exists()).toBe(false);
     expect(wrapper.find("[data-test=source-view-devices] .lucide-cctv").exists()).toBe(true);
     expect(wrapper.find("[data-test=source-view-administrative] .lucide-map-pin").exists()).toBe(true);
-    expect(wrapper.find("[data-test=source-view-department] .lucide-folder").exists()).toBe(true);
+    expect(wrapper.find("[data-test=source-view-department] .lucide-building-2").exists()).toBe(true);
     expect(wrapper.find("[data-test=source-view-favorites] .lucide-star").exists()).toBe(true);
     // 头部与「设备列表」页的 .directory-head 同构：有标题；设备总数只出现在底部条，
     // 头部不许重复（下面 device-total 的断言就是守这个）。
-    expect(wrapper.get(".tree-title").text()).toBe("设备目录");
+    expect(wrapper.get(".directory-chooser").text()).toBe("设备树");
     expect(wrapper.find(".tree-head .lucide-router").exists()).toBe(false);
     expect(wrapper.find(".tree-head .device-total").exists()).toBe(false);
     expect(wrapper.get(".tree-pagination .device-total").text()).toBe("共 120 台");
@@ -298,18 +301,18 @@ describe("ChannelSourceTree", () => {
 
     const devicesTab = wrapper.get("[data-test=source-view-devices]");
     const nationalTab = wrapper.get("[data-test=source-view-administrative]");
-    expect(devicesTab.classes()).toContain("active");
-    expect(devicesTab.attributes("aria-selected")).toBe("true");
-    expect(nationalTab.classes()).not.toContain("active");
-    expect(nationalTab.attributes("aria-selected")).toBe("false");
+    expect(devicesTab.classes()).toContain("directory-picked");
+    expect(devicesTab.attributes("aria-current")).toBe("true");
+    expect(nationalTab.classes()).not.toContain("directory-picked");
+    expect(nationalTab.attributes("aria-current")).toBe("false");
 
     await nationalTab.trigger("click");
     await flushPromises();
 
-    expect(devicesTab.classes()).not.toContain("active");
-    expect(devicesTab.attributes("aria-selected")).toBe("false");
-    expect(nationalTab.classes()).toContain("active");
-    expect(nationalTab.attributes("aria-selected")).toBe("true");
+    expect(devicesTab.classes()).not.toContain("directory-picked");
+    expect(devicesTab.attributes("aria-current")).toBe("false");
+    expect(nationalTab.classes()).toContain("directory-picked");
+    expect(nationalTab.attributes("aria-current")).toBe("true");
   });
 
   it("opens a group dialog when favoriting a channel and shows the group in my favorites", async () => {
@@ -545,6 +548,151 @@ describe("ChannelSourceTree", () => {
     expect(source).not.toContain("window.confirm");
     expect(source.replace(/\s+/g, " ")).toContain('<a-select id="favorite-group-select"');
     expect(source).not.toContain('<select id="favorite-group-select"');
+  });
+
+  it("expands an entire nested live tree, keeps per-device scopes, and reuses loaded channels when toggled", async () => {
+    const leaf = { ...area, key: "area:device:8:1", device: device(1, "device-1", "南门设备"), count: 1 };
+    const branch = { ...area, key: "area:node:8", name: "南门", children: [leaf] };
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [{ ...area, key: "area:node:1", children: [branch] }] } });
+    const wrapper = mountTree({ view: "area", defaultExpandAll: true, mediaUse: "live" });
+    await flushPromises();
+
+    const button = wrapper.get("[data-test=toggle-all-branches]");
+    expect(button.attributes("aria-label")).toBe("折叠全部");
+    expect(wrapper.findAll('[aria-expanded="true"].tree-row')).toHaveLength(3);
+    expect(wrapper.text()).toContain("东门");
+    expect(api.listChannels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deviceId: "device-1",
+        directoryView: "area",
+        directoryKey: leaf.key,
+        mediaUse: "live",
+        assetKind: "channel"
+      })
+    );
+    expect(wrapper.emitted("select")).toBeUndefined();
+    await button.trigger("click");
+    expect(wrapper.findAll(".tree-row")).toHaveLength(1);
+    expect(button.attributes("aria-label")).toBe("展开全部");
+    await button.trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll('[aria-expanded="true"].tree-row')).toHaveLength(3);
+    expect(wrapper.text()).toContain("东门");
+    expect(api.listChannels).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("preserves a manual collapse while the live tree is refreshing and does not reload closed branches", async () => {
+    vi.useFakeTimers();
+    const wrapper = mountTree({ defaultExpandAll: true });
+    await flushPromises();
+    const button = wrapper.get("[data-test=toggle-all-branches]");
+    let resolveRefresh!: (value: unknown) => void;
+    api.listChannels.mockImplementationOnce(() => new Promise(resolve => (resolveRefresh = resolve)));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flushPromises();
+    await wrapper.get(".twist-button").trigger("click");
+    expect(wrapper.text()).not.toContain("东门");
+    resolveRefresh({ code: 0, data: { list: [channel] } });
+    await flushPromises();
+    expect(button.attributes("aria-label")).toBe("展开全部");
+    expect(wrapper.text()).not.toContain("东门");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flushPromises();
+    expect(api.listChannels).toHaveBeenCalledTimes(2);
+    await button.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("东门");
+    wrapper.unmount();
+  });
+
+  it("loads each local folder once and keeps split channels under the right device", async () => {
+    const folders = [7, 8].map(id => ({
+      ...area,
+      key: "area:node:" + id,
+      children: [1, 2].map(n => ({
+        ...area,
+        key: "area:device:" + id + ":" + n,
+        device: device(n, "device-" + n, "设备" + n),
+        count: 1
+      }))
+    }));
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: folders } });
+    api.listChannels.mockImplementation(async ({ directoryKey }) => {
+      const id = Number(directoryKey.split(":")[2]);
+      return {
+        code: 0,
+        data: { list: [1, 2].map(n => ({ ...channel, id: id * 10 + n, deviceId: "device-" + n, name: id + "区-" + n })) }
+      };
+    });
+    const wrapper = mountTree({ view: "area", mediaUse: "live", defaultExpandAll: true });
+    await flushPromises();
+    expect(api.listChannels).toHaveBeenCalledTimes(2);
+    expect(api.listChannels).toHaveBeenCalledWith(
+      expect.objectContaining({ directoryKey: "area:direct:7", directoryView: "area", mediaUse: "live" })
+    );
+    expect(wrapper.get('[data-node-key="area:device:7:1:channel:71"]').text()).toContain("7区-1");
+    expect(wrapper.get('[data-node-key="area:device:8:1:channel:81"]').text()).toContain("8区-1");
+    expect(wrapper.findAll('[data-node-key*=":channel:"]')).toHaveLength(4);
+    wrapper.unmount();
+  });
+
+  it("limits channel loads, stops the remaining queue when collapsed, and ignores late results", async () => {
+    const list = Array.from({ length: 9 }, (_, i) => device(i + 1, "device-" + (i + 1), "IPC " + i));
+    api.listDevices.mockResolvedValue({ code: 0, data: { list, total: 120 } });
+    const pending: ((data: unknown) => void)[] = [];
+    api.listChannels.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+    const wrapper = mountTree({ defaultExpandAll: true });
+    await flushPromises();
+    expect(pending).toHaveLength(4);
+    expect(wrapper.findAll('.tree-row[aria-expanded="true"]')).toHaveLength(9);
+    const button = wrapper.get("[data-test=toggle-all-branches]");
+    await button.trigger("click");
+    pending.forEach(resolve => resolve({ code: 0, data: { list: [channel] } }));
+    await flushPromises();
+    expect(pending).toHaveLength(4);
+    expect(wrapper.findAll('.tree-row[aria-expanded="true"]')).toHaveLength(0);
+    expect(wrapper.text()).not.toContain("东门");
+    api.listChannels.mockImplementation(async ({ deviceId }) => ({
+      code: 0,
+      data: { list: [{ ...channel, deviceId, name: "新通道 " + deviceId }] }
+    }));
+    await button.trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll(".tree-row")).toHaveLength(18);
+    expect(wrapper.text()).toContain("新通道 device-9");
+    expect(wrapper.text()).not.toContain("东门");
+    wrapper.unmount();
+  });
+
+  it("keeps the all-branches control specific to live trees and remembers collapsed views independently", async () => {
+    const record = mountTree({ mediaUse: "record" });
+    await flushPromises();
+    expect(record.find("[data-test=toggle-all-branches]").exists()).toBe(false);
+    expect(record.text()).not.toContain("东门");
+    record.unmount();
+
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [catalog] } });
+    const wrapper = mountTree({ defaultExpandAll: true, showStreams: true });
+    await flushPromises();
+    const choose = async (kind: string) => {
+      await wrapper.get('[data-test="source-view-' + kind + '"]').trigger("click");
+      await flushPromises();
+    };
+    await wrapper.get("[data-test=toggle-all-branches]").trigger("click");
+    await choose("administrative");
+    expect(wrapper.text()).toContain("东门");
+    expect(api.listChannels).toHaveBeenLastCalledWith(expect.objectContaining({ directoryKey: catalog.meta.directKey }));
+    await choose("streams");
+    expect(wrapper.find("[data-test=toggle-all-branches]").exists()).toBe(false);
+    await choose("devices");
+    expect(wrapper.get(".tree-row").attributes("aria-expanded")).toBe("false");
+    expect(wrapper.text()).not.toContain("东门");
+    await wrapper.get("[data-test=toggle-all-branches]").trigger("click");
+    await wrapper.get("[data-test=device-pagination]").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-node-key="root:device:2"]').attributes("aria-expanded")).toBe("true");
+    wrapper.unmount();
   });
 
   it("refreshes every ten seconds without collapsing expanded devices", async () => {
@@ -1147,21 +1295,21 @@ describe("ChannelSourceTree", () => {
     expect(wrapper.find(".tree-search").exists()).toBe(false);
     expect(wrapper.get(".tree-summary").attributes("aria-label")).toBe("推拉流状态统计");
     expect(wrapper.find("[data-test=device-filter-toggle]").exists()).toBe(false);
-    expect(wrapper.get(".tree-title").text()).toContain("接入流目录");
+    expect(wrapper.get(".directory-chooser").text()).toContain("推拉流");
     // 同一时刻只能有一个页签是选中态：目录页签的状态被保留，但不能再亮着
-    expect(wrapper.get("[data-test=source-view-streams]").classes()).toContain("active");
-    expect(wrapper.get("[data-test=source-view-devices]").classes()).not.toContain("active");
-    expect(wrapper.get("[data-test=source-view-devices]").attributes("aria-selected")).toBe("false");
+    expect(wrapper.get("[data-test=source-view-streams]").classes()).toContain("directory-picked");
+    expect(wrapper.get("[data-test=source-view-devices]").classes()).not.toContain("directory-picked");
+    expect(wrapper.get("[data-test=source-view-devices]").attributes("aria-current")).toBe("false");
 
     // 点回「当前」目录页签也必须真的退回流视图（同值早退会卡在列表上）
     await wrapper.get("[data-test=source-view-devices]").trigger("click");
     await flushPromises();
     expect(wrapper.find("[data-test=streams-body]").exists()).toBe(false);
     expect(wrapper.find(".tree-search").exists()).toBe(true);
-    expect(wrapper.get(".tree-title").text()).toContain("设备目录");
+    expect(wrapper.get(".directory-chooser").text()).toContain("设备树");
     expect(wrapper.emitted("update:streamsActive")?.at(-1)).toEqual([false]);
-    expect(wrapper.get("[data-test=source-view-devices]").classes()).toContain("active");
-    expect(wrapper.get("[data-test=source-view-streams]").classes()).not.toContain("active");
+    expect(wrapper.get("[data-test=source-view-devices]").classes()).toContain("directory-picked");
+    expect(wrapper.get("[data-test=source-view-streams]").classes()).not.toContain("directory-picked");
     wrapper.unmount();
   });
 

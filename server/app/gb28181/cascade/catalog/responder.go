@@ -191,6 +191,8 @@ func catalogItemsForQuery(snapshot Snapshot, localDeviceID, requestedID string) 
 	if target.Kind == CatalogItemVirtualOrganization {
 		selectedOrganizations[target.ID] = struct{}{}
 	} else {
+		// Locally maintained business groups can also contain direct channels.
+		selectedOrganizations[target.ID] = struct{}{}
 		for _, item := range snapshot.Items {
 			if item.Kind == CatalogItemVirtualOrganization && item.BusinessGroupID == target.ID {
 				selectedOrganizations[item.ID] = struct{}{}

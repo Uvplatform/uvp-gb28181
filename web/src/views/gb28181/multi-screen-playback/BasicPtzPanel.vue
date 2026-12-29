@@ -51,6 +51,7 @@ const focusedName = computed(() => props.channel?.name || props.channel?.alias |
 const disabledReason = computed(() => {
   if (!canControlPtz.value) return "当前账号没有云台控制权限";
   if (!props.channel) return "请先聚焦一个播放画面";
+  if (props.channel.rights?.ptz === false) return "该通道未授予云台控制权限";
   if (props.channel.status !== 1) return "当前通道离线";
   if (capabilityState.value === "unsupported") return "当前设备不支持基础云台控制";
   return "";
@@ -102,7 +103,7 @@ async function startAction(action: string) {
 }
 
 async function loadCapability(channelId: number, token: number) {
-  if (!canViewPtz.value) return;
+  if (!canViewPtz.value || props.channel?.rights?.ptz === false) return;
   try {
     const response = await getControlCapabilities(channelId);
     if (token !== capabilityToken || props.channel?.id !== channelId) return;
@@ -133,7 +134,7 @@ function handleWindowBlur() {
 }
 
 watch(
-  () => [props.channel?.id, props.channel?.status] as const,
+  () => [props.channel?.id, props.channel?.status, props.channel?.rights?.ptz] as const,
   ([channelId], previous) => {
     if (previous) void stopActive();
     capabilityState.value = "unknown";

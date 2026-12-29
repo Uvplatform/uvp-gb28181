@@ -10,16 +10,21 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/civilcode"
 	gbdirectory "uvplatform.com/uvp-gb28181/app/gb28181/directory"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	basemodels "uvplatform.com/uvp-gb28181/app/models"
 )
 
 type directoryDeviceScope struct {
-	IDs        []uint
-	Codes      []string
-	ChannelIDs []uint
+	DeviceQuery, ChannelQuery *gorm.DB
+	IDs                       []uint
+	Codes                     []string
+	ChannelIDs                []uint
 }
 
 func resolveDirectoryDeviceScope(c *gin.Context, db *gorm.DB) (*directoryDeviceScope, error) {
+	if view := c.Query("directoryView"); resource.Local(view) {
+		return localResourceScope(c, db, view, c.Query("directoryKey"))
+	}
 	filter, err := gbdirectory.ParseFilter(c.Query("directoryView"), c.Query("directoryKey"), "")
 	if err != nil || filter == nil {
 		return nil, err
@@ -273,4 +278,33 @@ func resolveAdministrativeScope(c *gin.Context, db *gorm.DB, key string) (*direc
 		}
 	}
 	return result, nil
+}
+
+func applyChannelDirectoryFilter(c *gin.Context, db *gorm.DB, q *gorm.DB) (*gorm.DB, error) {
+	if c.Query("directoryView") == "" && c.Query("directoryKey") == "" {
+		return q, nil
+	}
+	if c.Query("nodeId") != "" {
+		return q, gbdirectory.ErrDirectoryFilterInvalid
+	}
+	scope, err := resolveDirectoryDeviceScope(c, db)
+	if err != nil {
+		return q, err
+	}
+	if scope == nil {
+		return q, gbdirectory.ErrDirectoryFilterInvalid
+	}
+	if scope.ChannelQuery != nil {
+		return q.Where("gb_channel.id IN (?)", scope.ChannelQuery), nil
+	}
+	if scope.ChannelIDs != nil {
+		if len(scope.ChannelIDs) == 0 {
+			return q.Where("1=0"), nil
+		}
+		return q.Where("gb_channel.id IN ?", scope.ChannelIDs), nil
+	}
+	if len(scope.Codes) == 0 {
+		return q.Where("1=0"), nil
+	}
+	return q.Where("gb_channel.device_id IN ?", scope.Codes), nil
 }

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+
 	"uvplatform.com/uvp-gb28181/app/utils/response"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/ptz"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 )
 
 type ptzRequest struct {
@@ -94,7 +96,7 @@ func (dc *DeviceMgmtController) ControlPTZ(c *gin.Context) {
 	}
 
 	var channel gbmodels.GbChannel
-	result := db.WithContext(c.Request.Context()).Scopes(visibleScope(c)).Where("id = ?", id).Limit(1).Find(&channel)
+	result := db.WithContext(c.Request.Context()).Scopes(resourceChannelScope(c, resource.PTZ)).Where("id = ?", id).Limit(1).Find(&channel)
 	if result.Error != nil {
 		dc.FailAndAbort(c, "查询通道失败", result.Error)
 		return
@@ -109,7 +111,7 @@ func (dc *DeviceMgmtController) ControlPTZ(c *gin.Context) {
 	}
 
 	var device gbmodels.GbDevice
-	result = db.WithContext(c.Request.Context()).Scopes(visibleScope(c)).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
+	result = db.WithContext(c.Request.Context()).Scopes(resourceDeviceScope(c, resource.PTZ)).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
 	if result.Error != nil {
 		dc.FailAndAbort(c, "查询设备失败", result.Error)
 		return
@@ -242,12 +244,12 @@ func (dc *DeviceMgmtController) ControlPTZExtended(c *gin.Context) {
 		dc.FailAndAbort(c, "通道 ID 不合法", parseErr)
 		return
 	}
-	result := db.WithContext(c.Request.Context()).Scopes(visibleScope(c)).Where("id = ?", channelID).Limit(1).Find(&channel)
+	result := db.WithContext(c.Request.Context()).Scopes(resourceChannelScope(c, resource.PTZ)).Where("id = ?", channelID).Limit(1).Find(&channel)
 	if result.Error != nil || result.RowsAffected == 0 {
 		dc.FailAndAbort(c, "通道不存在或无权限", result.Error)
 		return
 	}
-	result = db.WithContext(c.Request.Context()).Scopes(visibleScope(c)).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
+	result = db.WithContext(c.Request.Context()).Scopes(resourceDeviceScope(c, resource.PTZ)).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
 	if result.Error != nil || result.RowsAffected == 0 {
 		dc.FailAndAbort(c, "所属设备不存在或无权限", result.Error)
 		return
@@ -327,13 +329,13 @@ func (dc *DeviceMgmtController) ControlPTZPrecise(c *gin.Context) {
 		return
 	}
 	var channel gbmodels.GbChannel
-	result := db.WithContext(c.Request.Context()).Scopes(visibleScope(c)).Where("id = ?", channelID).Limit(1).Find(&channel)
+	result := db.WithContext(c.Request.Context()).Scopes(resourceChannelScope(c, resource.PTZ)).Where("id = ?", channelID).Limit(1).Find(&channel)
 	if result.Error != nil || result.RowsAffected == 0 {
 		dc.FailAndAbort(c, "通道不存在或无权限", result.Error)
 		return
 	}
 	var device gbmodels.GbDevice
-	result = db.WithContext(c.Request.Context()).Scopes(visibleScope(c)).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
+	result = db.WithContext(c.Request.Context()).Scopes(resourceDeviceScope(c, resource.PTZ)).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
 	if result.Error != nil || result.RowsAffected == 0 {
 		dc.FailAndAbort(c, "所属设备不存在或无权限", result.Error)
 		return

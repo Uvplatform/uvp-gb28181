@@ -764,6 +764,8 @@ onUnmounted(() => {
       <!-- 左侧通道树：选通道不再跳路由，直接换右侧内容（树的状态不会被重置） -->
       <aside v-if="canQuery" class="channel-panel" aria-label="通道选择">
         <ChannelSourceTree
+          media-use="record"
+          preference-scope="device-record-playback"
           :selected-channel-id="recordTreeSelectedId"
           :reveal-channel="recordTreeReveal"
           allow-offline-select

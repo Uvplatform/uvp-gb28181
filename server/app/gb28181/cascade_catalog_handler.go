@@ -15,10 +15,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/control"
 	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/model"
 	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/repository"
-	"uvplatform.com/uvp-gb28181/app/gb28181/civilcode"
-	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
-	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/protocol"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 )
@@ -113,113 +110,8 @@ func buildCascadeCatalogSnapshot(ctx context.Context, store *repository.GormRepo
 }
 
 func buildCascadeCatalogSnapshotWithDB(ctx context.Context, db *gorm.DB, store *repository.GormRepository, platform *model.GbCascadePlatform) (catalog.Snapshot, error) {
-	projection, err := store.ProjectionSnapshot(ctx, platform.ID)
-	if err != nil {
-		return catalog.Snapshot{}, err
-	}
-	facts := catalog.SourceFacts{DeviceOnline: map[uint64]bool{}, ChannelOnline: map[uint64]bool{}, ChannelStatusEvent: map[uint64]catalog.ResourceStatus{}, ChannelMetadata: map[uint64]catalog.ChannelMetadata{}}
-	// Read only the resources selected for this upstream, never the entire device catalog.
-	type statusRow struct {
-		ID     uint64
-		Status int
-	}
-	type channelRow struct {
-		ID           uint64
-		Status       int
-		StatusEvent  string
-		Manufacturer string
-		Model        string
-		Owner        string
-		CivilCode    string
-		PTZType      int
-	}
-	var deviceIDs, channelIDs []uint64
-	for _, d := range projection.Devices {
-		deviceIDs = append(deviceIDs, d.SourceDeviceID)
-	}
-	for _, c := range projection.Channels {
-		channelIDs = append(channelIDs, c.SourceChannelID)
-	}
-	var rows []statusRow
-	if len(deviceIDs) > 0 {
-		if err = db.WithContext(ctx).Table("gb_device").Select("id,status").Where("id IN ?", deviceIDs).Find(&rows).Error; err != nil {
-			return catalog.Snapshot{}, err
-		}
-		for _, r := range rows {
-			facts.DeviceOnline[r.ID] = r.Status == 1
-		}
-	}
-	if len(channelIDs) > 0 {
-		var channels []channelRow
-		if err = db.WithContext(ctx).Table("gb_channel").Where("gb_channel.catalog_present = ?", true).Select("id,status,status_event,manufacturer,model,owner,civil_code,ptz_type").Where("id IN ? AND deleted_at IS NULL", channelIDs).Find(&channels).Error; err != nil {
-			return catalog.Snapshot{}, err
-		}
-		// 下级的扩展目录编码只在本地展示。向上级仍使用入库时解析的标准区划。
-		var extended []uint64
-		for _, ch := range channels {
-			if ch.CivilCode != "" && len(ch.CivilCode) != 6 {
-				extended = append(extended, ch.ID)
-			}
-		}
-		standard := map[uint64]string{}
-		if len(extended) > 0 {
-			var nodes []gbmodels.GbCatalogNode
-			if err := db.WithContext(ctx).Select("channel_id,civil_code").Where("channel_id IN ? AND source = ? AND node_type = ? AND civil_code <> ''", extended, gbmodels.NodeSourceCatalog, gbmodels.NodeTypeChannel).Find(&nodes).Error; err != nil {
-				return catalog.Snapshot{}, err
-			}
-			for _, n := range nodes {
-				standard[uint64(*n.ChannelID)] = n.CivilCode
-			}
-		}
-		for _, r := range channels {
-			if code := standard[r.ID]; code != "" {
-				r.CivilCode = code
-			}
-			facts.ChannelOnline[r.ID] = r.Status == 1
-			switch r.StatusEvent {
-			case "VLOST":
-				facts.ChannelStatusEvent[r.ID] = catalog.ResourceStatusVideoLost
-			case "DEFECT":
-				facts.ChannelStatusEvent[r.ID] = catalog.ResourceStatusDefect
-			}
-			facts.ChannelMetadata[r.ID] = catalog.ChannelMetadata{Manufacturer: r.Manufacturer, Model: r.Model, Owner: r.Owner, CivilCode: r.CivilCode, PTZType: r.PTZType}
-		}
-		// Keep the published mapping reserved, but do not publish resources the
-		// source device has withdrawn. Reappearance reuses the same mapping.
-		current := projection.Channels[:0]
-		for _, channel := range projection.Channels {
-			if _, exists := facts.ChannelOnline[channel.SourceChannelID]; exists {
-				current = append(current, channel)
-			}
-		}
-		projection.Channels = current
-	}
-	snapshot, err := catalog.Build(*projection, facts)
-	if err != nil {
-		return catalog.Snapshot{}, err
-	}
-	settings := gbconfig.CurrentCascadeSettings()
-	names := make(map[string]string)
-	lookup := func(code string) string {
-		if name, ok := names[code]; ok {
-			return name
-		}
-		lookupCode := code
-		if len(code) < 6 {
-			lookupCode += strings.Repeat("0", 6-len(code))
-		}
-		var row civilcode.SysCivilCode
-		if err := db.WithContext(ctx).Where("code = ?", lookupCode).First(&row).Error; err == nil {
-			names[code] = row.Name
-		} else {
-			names[code] = ""
-		}
-		return names[code]
-	}
-	return snapshot.Publish(*platform, catalog.PublicationSettings{
-		PlatformName: settings.PlatformName, Manufacturer: settings.Manufacturer, Model: settings.Model,
-		CivilCode: settings.CivilCode, Address: settings.Address, CivilName: lookup,
-	}), nil
+	return catalog.PublishedSnapshot(ctx, db, store, platform)
+
 }
 
 func newCascadeCatalogHandler(store *repository.GormRepository, clients *cascadePlatformClientFactory) func(*sip.Request, sip.ServerTransaction) bool {

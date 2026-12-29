@@ -5,6 +5,7 @@ import (
 	"gorm.io/gorm"
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/utils/common"
 )
 
@@ -24,6 +25,16 @@ func VisibilityScope(c *gin.Context, ownerColumn, deviceIDColumn string) func(db
 
 // VisibilityScopeWithDB 同上,权限查询走 lookupDB(事务内共享同一连接)。
 func VisibilityScopeWithDB(c *gin.Context, lookupDB *gorm.DB, ownerColumn, deviceIDColumn string) func(db *gorm.DB) *gorm.DB {
+	return visibility(c, lookupDB, ownerColumn, deviceIDColumn, "", "", false)
+}
+
+// ResourceScope extends only a named read or media operation. The column
+// arguments are constants supplied by the caller, never request parameters.
+func ResourceScope(c *gin.Context, ownerColumn, codeColumn, idColumn string, action resource.Action, device bool) func(*gorm.DB) *gorm.DB {
+	return visibility(c, nil, ownerColumn, codeColumn, idColumn, action, device)
+}
+
+func visibility(c *gin.Context, lookupDB *gorm.DB, ownerColumn, deviceIDColumn, idColumn string, action resource.Action, device bool) func(*gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		ctx := requestContext(c)
 		bindScopeContext(db, ctx)
@@ -50,34 +61,30 @@ func VisibilityScopeWithDB(c *gin.Context, lookupDB *gorm.DB, ownerColumn, devic
 			return db
 		}
 
-		grantSub := grantDeviceCodeSubquery(lookup, c)
-
-		if len(deptIDs) == 0 {
-			// 归属维度不可见:只剩共享维度(无共享则 fail-closed)
-			return db.Where(deviceIDColumn+" IN (?)", grantSub)
+		recipient := resource.Recipient{}
+		if claims := common.GetClaims(c); claims != nil {
+			recipient.User = claims.UserID
+			recipient.Home, _ = getUserDepartmentIDWithDB(ctx, lookup, recipient.User)
 		}
-		return db.Where(ownerColumn+" IN ? OR "+deviceIDColumn+" IN (?)", deptIDs, grantSub)
+		grantSub := grantDeviceCodeSubquery(lookup, recipient)
+		predicate := lookup.Session(&gorm.Session{NewDB: true, Initialized: true}).Where(deviceIDColumn+" IN (?)", grantSub)
+		if len(deptIDs) > 0 {
+			predicate = predicate.Or(ownerColumn+" IN ?", deptIDs)
+		}
+		if action != "" {
+			predicate = recipient.Extend(db, action, idColumn, device, predicate)
+		}
+		return db.Where(predicate)
 	}
 }
 
 // grantDeviceCodeSubquery 构造"共享给当前用户或其本部门"的设备**编码**(20位国标ID)子查询。
 // grant 表存 gb_device.id,而业务表(设备/通道/告警)按编码列 device_id 关联,故 join gb_device 转换。
-func grantDeviceCodeSubquery(db *gorm.DB, c *gin.Context) *gorm.DB {
-	ctx := requestContext(c)
-	claims := common.GetClaims(c)
-	userID := uint(0)
-	userDeptID := uint(0)
-	if claims != nil {
-		userID = claims.UserID
-		if deptID, err := getUserDepartmentIDWithDB(ctx, db, userID); err == nil {
-			userDeptID = deptID
-		}
-	}
-
-	return db.Session(&gorm.Session{NewDB: true, Initialized: true}).WithContext(ctx).Model(&gbmodels.GbDeviceGrant{}).
+func grantDeviceCodeSubquery(db *gorm.DB, recipient resource.Recipient) *gorm.DB {
+	return db.Session(&gorm.Session{NewDB: true, Initialized: true}).Model(&gbmodels.GbDeviceGrant{}).
 		Select("d.device_id").
 		Joins("JOIN gb_device d ON d.id = gb_device_grant.device_id AND d.deleted_at IS NULL").
 		Where("gb_device_grant.deleted_at IS NULL AND ((gb_device_grant.target_type = ? AND gb_device_grant.target_id = ?) OR (gb_device_grant.target_type = ? AND gb_device_grant.target_id = ?))",
-			gbmodels.GrantTargetTypeUser, userID,
-			gbmodels.GrantTargetTypeDept, userDeptID)
+			gbmodels.GrantTargetTypeUser, recipient.User,
+			gbmodels.GrantTargetTypeDept, recipient.Home)
 }

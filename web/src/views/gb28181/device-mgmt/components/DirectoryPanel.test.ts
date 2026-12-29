@@ -1,3 +1,4 @@
+import { directoryDropdownStubs } from "../../components/directoryChooser.test-utils";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDirectoryState, readDirectoryViewPreference, type DirectoryState } from "../directoryState";
@@ -90,11 +91,12 @@ const departmentTree = [
   }
 ];
 
-function mountPanel(state = createDirectoryState(), selectedDeviceId: number | null = null) {
+function mountPanel(state = createDirectoryState("administrative"), selectedDeviceId: number | null = null) {
   return mount(DirectoryPanel, {
     props: { modelValue: state, selectedDeviceId },
     global: {
       stubs: {
+        ...directoryDropdownStubs,
         // a-spin 只关心「遮罩有没有亮」：把 loading 落到 data-loading 上，
         // 用例才能断言「后台增量同步转圈但**不**亮遮罩」这条契约。
         "a-spin": { props: ["loading"], template: '<div :data-loading="String(loading)"><slot /></div>' },
@@ -175,17 +177,21 @@ describe("DirectoryPanel", () => {
     expect(wrapper.emitted("select")).toHaveLength(1);
   });
 
-  it("shows three directory tabs in the agreed order and defaults to administrative", async () => {
-    const wrapper = mountPanel();
+  it("defaults to local folders and offers reported views for browsing only", async () => {
+    const wrapper = mountPanel(createDirectoryState());
     await flushPromises();
-
-    expect(listDirectoryTree).toHaveBeenCalledWith("administrative", expect.objectContaining({ sync: 1 }));
-    expect(wrapper.findAll(".directory-switch [role='tab']").map(tab => tab.attributes("data-view"))).toEqual([
-      "administrative",
+    expect(listDirectoryTree).toHaveBeenCalledWith("area", expect.objectContaining({ sync: 1 }));
+    expect(wrapper.findAll("[data-view]").map(tab => tab.attributes("data-view"))).toEqual([
+      "area",
+      "civil",
+      "group",
       "department",
-      "business"
+      "administrative",
+      "business",
+      "devices"
     ]);
-    expect(wrapper.get("[data-view='administrative']").classes()).toContain("active");
+    expect(wrapper.get("[data-view='area']").classes()).toContain("directory-picked");
+    expect(wrapper.get(".directory-chooser").text()).toBe("自定义目录");
     expect(wrapper.text()).toContain("行政区划");
     expect(wrapper.text()).toContain("部门目录");
     expect(wrapper.text()).toContain("业务分组");
@@ -199,7 +205,7 @@ describe("DirectoryPanel", () => {
   });
 
   it("renders readable administrative names and selectable device leaves", async () => {
-    const state = createDirectoryState();
+    const state = createDirectoryState("administrative");
     state.expandedKeys.administrative = ["administrative:area:370000", "administrative:area:370100"];
     const wrapper = mountPanel(state, 31);
     await flushPromises();
@@ -260,7 +266,7 @@ describe("DirectoryPanel", () => {
   });
 
   it("merges background deltas without changing selection or expansion", async () => {
-    const state = createDirectoryState();
+    const state = createDirectoryState("administrative");
     state.expandedKeys.administrative = ["administrative:area:370000", "administrative:area:370100"];
     listDirectoryTree.mockResolvedValueOnce({ code: 0, data: { reset: true, revision: "v1", list: administrativeTree } });
     const wrapper = mountPanel(state, 31);
@@ -374,7 +380,7 @@ describe("DirectoryPanel", () => {
   });
 
   it("hides device leaves when the device switch is turned off and remembers the choice", async () => {
-    const state = createDirectoryState();
+    const state = createDirectoryState("administrative");
     state.expandedKeys.administrative = ["administrative:area:370000", "administrative:area:370100"];
     const wrapper = mountPanel(state, 31);
     await flushPromises();
@@ -399,7 +405,7 @@ describe("DirectoryPanel", () => {
 
   it("restores the hidden-device preference on the next mount", async () => {
     directoryPreferences.set("uvp.gb28181.device-mgmt.directory-device-nodes", "0");
-    const state = createDirectoryState();
+    const state = createDirectoryState("administrative");
     state.expandedKeys.administrative = ["administrative:area:370000", "administrative:area:370100"];
     const wrapper = mountPanel(state, 31);
     await flushPromises();

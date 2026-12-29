@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { Camera, ChevronRight, Folder, FolderTree, MapPin, RefreshCcw, Search } from "@lucide/vue";
+import DirectoryChooser from "../../components/DirectoryChooser.vue";
+import { browseView, viewRecord, isLocalView, treeIndent } from "../../components/directoryViews";
 import { Message } from "@arco-design/web-vue";
 import { listDirectoryTree, type DirectoryNode, type DirectoryResourceFilter, type MapDirectoryChannel } from "../api";
 import { deviceTypeIcon } from "../deviceType";
@@ -29,7 +31,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:modelValue": [value: DirectoryState];
   select: [node: DirectoryNode];
-  deviceSelect: [device: NonNullable<DirectoryNode["device"]>];
+  deviceSelect: [device: NonNullable<DirectoryNode["device"]>, node?: DirectoryNode];
   channelSelect: [channel: MapDirectoryChannel, parent: DirectoryNode, withinScope: boolean];
   viewChange: [view: DirectoryView];
   treeLoaded: [view: DirectoryView, tree: DirectoryNode[]];
@@ -52,9 +54,9 @@ let backgroundLoads = 0;
 const REFRESH_MIN_SPIN_MS = 600;
 let loadingClearTimer: ReturnType<typeof setTimeout> | undefined;
 let loadingVisibleUntil = 0;
-const trees = ref<Record<DirectoryView, DirectoryNode[]>>({ administrative: [], department: [], business: [] });
-const loaded = ref<Record<DirectoryView, boolean>>({ administrative: false, department: false, business: false });
-const requestTokens: Record<DirectoryView, number> = { administrative: 0, department: 0, business: 0 };
+const trees = ref<Record<DirectoryView, DirectoryNode[]>>(viewRecord<DirectoryNode[]>(() => []));
+const loaded = ref<Record<DirectoryView, boolean>>(viewRecord(() => false));
+const requestTokens: Record<DirectoryView, number> = viewRecord(() => 0);
 let loadingToken = 0;
 let activeView = props.modelValue.view;
 const treesInitialized = new Set<DirectoryView>();
@@ -160,12 +162,14 @@ const {
 );
 
 // 反向定位临时显示被隐藏的设备，不覆盖用户在列表中的设备开关偏好。
-const devicesVisible = computed(() => showDeviceNodes.value || Boolean(props.mapMode && revealKey.value));
+const devicesVisible = computed(
+  () => props.modelValue.view === "devices" || showDeviceNodes.value || Boolean(props.mapMode && revealKey.value)
+);
 function isSelected(node: DirectoryNode) {
   if (props.mapMode && selectedId.value != null) {
     return Number(node.meta?.channelRowId) === selectedId.value && (!revealKey.value || revealKey.value === node.key);
   }
-  return selectedKey.value === node.key || props.selectedDeviceId === node.device?.id;
+  return selectedKey.value === node.key || (!selectedKey.value && props.selectedDeviceId === node.device?.id);
 }
 function channelTitle(channel: MapDirectoryChannel) {
   return [
@@ -206,10 +210,6 @@ function filterTree(nodes: DirectoryNode[], keyword: string): DirectoryNode[] {
     if (!nodeMatches(node, keyword) && children.length === 0 && revealKey.value !== node.key) return [];
     return [{ ...node, children }];
   });
-}
-
-function treeIndent(level: number) {
-  return `${8 + level * 14}px`;
 }
 
 const visibleRows = computed(() => {
@@ -372,7 +372,8 @@ function choose(node: DirectoryNode) {
   }
   if (node.device) {
     openBranch(node);
-    emit("deviceSelect", node.device);
+    if (isLocalView(props.modelValue.view)) emit("deviceSelect", node.device, node);
+    else emit("deviceSelect", node.device);
     return;
   }
   updateState(selectDirectory(props.modelValue, node.key));
@@ -431,12 +432,15 @@ onMounted(() => load(props.modelValue.view));
 <template>
   <aside class="directory-panel" aria-label="设备目录">
     <div class="directory-head">
-      <div class="directory-title"><FolderTree :size="14" /><span>设备目录</span></div>
+      <DirectoryChooser :view="modelValue.view" @select="changeView(browseView($event))" />
       <div class="directory-actions">
         <!-- 设备多了以后整棵树会被设备叶子淹掉，开关放标题行最省地方（左栏只有 240px，
              单独占一行会挤掉目录树的可视高度）。⛔ 不要用 <label> 包 a-switch：
              label 会把点击转发给内部控件，和开关自身的事件叠加成「点了没反应」。 -->
-        <a-tooltip :content="devicesVisible ? '隐藏设备节点，只看目录层级' : '显示设备节点，可直接点选设备'">
+        <a-tooltip
+          v-if="modelValue.view !== 'devices'"
+          :content="devicesVisible ? '隐藏设备节点，只看目录层级' : '显示设备节点，可直接点选设备'"
+        >
           <span class="directory-device-switch" @click="setShowDeviceNodes(!devicesVisible)">
             <span class="directory-device-switch-label">设备</span>
             <!-- ⛔ @click.stop：点开关本体别再冒泡上去重复切换一次（两次 = 看起来「点了没反应」） -->
@@ -465,42 +469,6 @@ onMounted(() => load(props.modelValue.view));
           </button>
         </a-tooltip>
       </div>
-    </div>
-
-    <div class="directory-switch" role="tablist" aria-label="目录类型">
-      <button
-        data-view="administrative"
-        type="button"
-        role="tab"
-        :aria-selected="modelValue.view === 'administrative'"
-        :class="{ active: modelValue.view === 'administrative' }"
-        @click="changeView('administrative')"
-      >
-        <MapPin :size="13" aria-hidden="true" />
-        <span>行政区划</span>
-      </button>
-      <button
-        data-view="department"
-        type="button"
-        role="tab"
-        :aria-selected="modelValue.view === 'department'"
-        :class="{ active: modelValue.view === 'department' }"
-        @click="changeView('department')"
-      >
-        <Folder :size="13" aria-hidden="true" />
-        <span>部门目录</span>
-      </button>
-      <button
-        data-view="business"
-        type="button"
-        role="tab"
-        :aria-selected="modelValue.view === 'business'"
-        :class="{ active: modelValue.view === 'business' }"
-        @click="changeView('business')"
-      >
-        <FolderTree :size="13" aria-hidden="true" />
-        <span>业务分组</span>
-      </button>
     </div>
 
     <label class="directory-search">
@@ -578,7 +546,12 @@ onMounted(() => load(props.modelValue.view));
                   </span>
                 </template>
                 <template v-else>
-                  <MapPin v-if="node.type === 'area' || node.type === 'unknown'" :size="13" />
+                  <MapPin
+                    v-if="
+                      node.type === 'civil' || (node.type === 'area' && modelValue.view !== 'area') || node.type === 'unknown'
+                    "
+                    :size="13"
+                  />
                   <Camera
                     v-else-if="node.type === 'channel'"
                     class="resource-icon channel-node-icon"
@@ -684,6 +657,7 @@ onMounted(() => load(props.modelValue.view));
   </aside>
 </template>
 
+<style scoped src="../../components/directory-tree.css"></style>
 <style scoped>
 .node-source {
   max-width: 90px;
@@ -704,30 +678,6 @@ onMounted(() => load(props.modelValue.view));
   background: var(--uvp-panel-bg);
   border-right: 1px solid var(--uvp-panel-border);
 }
-.directory-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 42px;
-  min-height: 42px;
-  padding: 0 10px 0 14px;
-  border-bottom: 1px solid var(--uvp-panel-border);
-}
-.directory-title,
-.directory-actions,
-.directory-node {
-  display: flex;
-  align-items: center;
-}
-.directory-title {
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 620;
-  color: var(--uvp-text-primary);
-}
-.directory-actions {
-  gap: 2px;
-}
 .directory-device-switch {
   display: inline-flex;
   gap: 5px;
@@ -741,153 +691,8 @@ onMounted(() => load(props.modelValue.view));
 .directory-device-switch:hover {
   color: var(--uvp-text-primary);
 }
-.icon-button,
-.twist-button {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  color: var(--uvp-text-tertiary);
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 5px;
-}
-.icon-button:hover,
-.twist-button:hover {
-  color: var(--uvp-brand);
-  background: var(--uvp-sidebar-active-bg);
-}
-.directory-switch {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px;
-  margin: 10px 12px 8px;
-  background: var(--uvp-list-toolbar-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 6px;
-}
-.directory-switch button {
-  position: relative;
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: 28px;
-  padding: 0 3px;
-  font-size: 11px;
-  color: var(--uvp-text-tertiary);
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease,
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-.directory-switch button > svg {
-  flex: 0 0 auto;
-}
-.directory-switch button:hover:not(.active) {
-  color: var(--uvp-text-primary);
-  background: var(--uvp-sidebar-active-bg);
-}
-.directory-switch button:focus-visible {
-  outline: 2px solid var(--uvp-brand);
-  outline-offset: 1px;
-}
-.directory-switch button.active {
-  font-weight: 650;
-  color: var(--uvp-brand-strong, var(--uvp-brand));
-}
-.directory-search {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 9px;
-  margin: 0 12px 8px;
-  color: var(--uvp-text-tertiary);
-  background: var(--uvp-page-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 6px;
-}
-.directory-search:focus-within {
-  border-color: var(--uvp-brand);
-}
-.directory-search input {
-  width: 100%;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--uvp-text-primary);
-  outline: none;
-  background: transparent;
-  border: 0;
-}
-.directory-tree-wrap {
-  flex: 1;
-  min-height: 0;
-}
-:global(body[arco-theme="dark"] .directory-tree-wrap.arco-spin .arco-spin-mask) {
-  background-color: rgb(16 25 35 / 78%) !important;
-}
-.directory-tree {
-  --twist-width: 22px;
-
-  box-sizing: border-box;
-  height: 100%;
-  padding: 2px 6px 10px;
-  overflow: auto;
-  scrollbar-gutter: stable;
-}
-.directory-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  height: 32px;
-  border-radius: 5px;
-}
 .directory-row-device {
   height: 42px;
-}
-.directory-row:hover,
-.directory-row.active {
-  color: var(--uvp-text-primary);
-  background: var(--uvp-sidebar-active-bg);
-}
-.twist-button {
-  flex: 0 0 var(--twist-width);
-  width: var(--twist-width);
-  height: 22px;
-  transition: transform 0.15s ease;
-}
-.twist-button.expanded {
-  transform: rotate(90deg);
-}
-.twist-button.hidden {
-  visibility: hidden;
-}
-.directory-node {
-  flex: 1;
-  gap: 7px;
-  min-width: 0;
-  height: 100%;
-  padding: 0 4px 0 2px;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-}
-.directory-node > svg {
-  flex: 0 0 auto;
-  color: var(--uvp-brand);
 }
 .directory-device-node {
   gap: 7px;
@@ -914,22 +719,6 @@ onMounted(() => load(props.modelValue.view));
   font-size: 10px;
   color: var(--uvp-text-tertiary);
   white-space: nowrap;
-}
-.node-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.node-count {
-  display: inline-flex;
-  justify-content: flex-end;
-  min-width: 32px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--uvp-text-tertiary);
-  text-align: right;
 }
 .node-online-count {
   font-weight: 600;

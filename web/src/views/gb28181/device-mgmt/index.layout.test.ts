@@ -96,9 +96,11 @@ describe("device management toolbar layout", () => {
     expect(source).not.toContain("<DeviceTreePanel");
     expect(source).not.toContain('class="navigation-tabs"');
     expect(source).not.toContain("DeviceBatchManager");
-    expect(source).toContain('class="segmented asset-kind-switch"');
-    expect(source).toContain('data-asset-kind="device"');
-    expect(source).toContain('data-asset-kind="channel"');
+    expect(source).toContain('<AssetKindSwitch :model-value="assetKind" @update:model-value="setAssetKind"');
+    const kindSwitch = readFileSync(resolve(process.cwd(), "src/views/gb28181/components/AssetKindSwitch.vue"), "utf8");
+    expect(kindSwitch).toContain('class="segmented asset-kind-switch"');
+    expect(kindSwitch).toContain('data-asset-kind="device"');
+    expect(kindSwitch).toContain('data-asset-kind="channel"');
     expect(source).toContain(':data="devices"');
     expect(source).toContain(':data="channels"');
     expect(source).toContain('title="所属设备"');
@@ -473,7 +475,7 @@ describe("名称/编号合并 + 操作列收进「更多」", () => {
     expect(menuStart).toBeGreaterThan(-1);
     expect(dropdown).not.toContain("录像查询");
     // 权限不够时置灰，不藏起来；不再按通道类型限制（平台已解除类型限制）。
-    expect(channelTable).toContain(':disabled="!canQueryDeviceRecords"');
+    expect(channelTable.replace(/\s/g, "")).toContain(':disabled="!canQueryDeviceRecords||record.rights?.record===false"');
   });
 
   it("confirms menu-driven deletes through a modal instead of a row popconfirm", () => {
@@ -492,6 +494,12 @@ describe("row action palette", () => {
   // ⛔ 老板 2026-11-04：「这些按钮都需要用不同的颜色，我不想让它用统一的颜色」。
   //    曾经把整排统一成一支紫被当场否掉；也曾漏配 `--delete`（按钮退回默认蓝，
   //    跟「播放/通道」同色，看着就像没配）。这两条是那次踩坑留下的防回归。
+  const shared = readFileSync(resolve(process.cwd(), "src/views/gb28181/components/asset-table-actions.scss"), "utf8");
+  const palette = source + shared;
+  it("loads the shared asset action styles for both tables", () => {
+    expect(source).toContain('src="../components/asset-table-actions.scss"');
+    expect(source.match(/class="uvp-data-table[^"]*gb-asset-table"/g)).toHaveLength(2);
+  });
   const markup = source.slice(0, source.indexOf("<style"));
   const used = [...new Set([...markup.matchAll(/uvp-table-action--([a-z]+)/g)].map(m => m[1]))];
 
@@ -499,7 +507,7 @@ describe("row action palette", () => {
     expect(used.length).toBeGreaterThan(4);
     const colours = new Map<string, string>();
     for (const variant of used) {
-      const rule = source.match(new RegExp(`\\.uvp-table-action--${variant}\\)\\s*\\{[^}]*color:\\s*([^;]+);`));
+      const rule = palette.match(new RegExp(`\\.uvp-table-action--${variant}\\)\\s*\\{[^}]*color:\\s*([^;]+);`));
       expect(rule, `行内操作 --${variant} 没有配色规则（会退回默认色，跟别的动作撞色）`).toBeTruthy();
       colours.set(variant, rule![1].trim());
     }
@@ -509,7 +517,7 @@ describe("row action palette", () => {
 
   it("keeps a dark-mode variant for every row action", () => {
     for (const variant of used) {
-      const rule = source.match(new RegExp(`:global\\(body\\[arco-theme="dark"\\][^)]*--${variant}\\)\\s*\\{`));
+      const rule = palette.match(new RegExp(`:global\\(body\\[arco-theme="dark"\\][^)]*--${variant}\\)\\s*\\{`));
       expect(rule, `行内操作 --${variant} 缺暗色分支（暗底上会发闷，和相邻按钮分不清）`).toBeTruthy();
     }
   });

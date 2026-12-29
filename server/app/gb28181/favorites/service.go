@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/utils/datascope"
 )
 
@@ -89,13 +90,18 @@ func (s *Service) visibleChannel(c *gin.Context, db *gorm.DB, deviceCode, channe
 	}
 	var channel gbmodels.GbChannel
 	result := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).
-		Scopes(datascope.VisibilityScopeWithDB(c, db, "owner_dept_id", "device_id")).
+		Scopes(datascope.ResourceScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id", "gb_channel.id", resource.Live, false)).
 		Where("device_id = ? AND channel_id = ?", deviceCode, channelCode).Limit(1).Find(&channel)
 	if result.Error != nil {
 		return nil, result.Error
 	}
 	if result.RowsAffected == 0 {
 		return nil, &DomainError{ErrChannelNotVisible, "通道不可见"}
+	}
+	if ids, scoped := datascope.GetOwnerDeptIDsWithDB(c, db); scoped {
+		if !(resource.Access{Departments: ids}).Owns(channel.OwnerDeptID) {
+			channel = resource.ChannelSummary(channel)
+		}
 	}
 	return &channel, nil
 }

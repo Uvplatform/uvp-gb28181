@@ -24,21 +24,27 @@ const departmentNode = {
 };
 
 describe("directoryState", () => {
-  it("defaults to administrative and keeps selection and expansion per view", () => {
+  it("defaults to custom folders and keeps selection and expansion per view", () => {
     let state = createDirectoryState();
-    expect(state.view).toBe("administrative");
+    expect(state.view).toBe("area");
+    state = selectDirectory(state, "area:node:8");
+    state = switchDirectoryView(state, "administrative");
     state = selectDirectory(state, "administrative:340200");
     state = switchDirectoryView(state, "department");
     state = selectDirectory(state, "department:dept:12");
     state = switchDirectoryView(state, "administrative");
     expect(state.selectedKey).toEqual({
+      area: "area:node:8",
+      civil: null,
+      group: null,
+      devices: null,
       administrative: "administrative:340200",
       department: "department:dept:12",
       business: null
     });
   });
 
-  it("remembers a selected view and falls legacy national/custom preferences back to administrative", () => {
+  it("remembers a selected view and falls legacy national/custom preferences back to local folders", () => {
     let storedValue: string | null = null;
     const storage = {
       getItem: () => storedValue,
@@ -50,12 +56,12 @@ describe("directoryState", () => {
     expect(readDirectoryViewPreference(storage)).toBe("department");
 
     storedValue = "national";
-    expect(readDirectoryViewPreference(storage)).toBe("administrative");
+    expect(readDirectoryViewPreference(storage)).toBe("area");
     storedValue = "custom";
-    expect(readDirectoryViewPreference(storage)).toBe("administrative");
-    expect(normalizeDirectoryView("national")).toBe("administrative");
-    expect(normalizeDirectoryView("custom")).toBe("administrative");
-    expect(normalizeDirectoryView("unknown")).toBe("administrative");
+    expect(readDirectoryViewPreference(storage)).toBe("area");
+    expect(normalizeDirectoryView("national")).toBe("area");
+    expect(normalizeDirectoryView("custom")).toBe("area");
+    expect(normalizeDirectoryView("unknown")).toBe("area");
   });
 
   it("maps the selected department key to the paired query params", () => {

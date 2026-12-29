@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
-  ArrowLeftRight,
   Camera,
-  Cctv,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Folder,
-  FolderTree,
   ListFilter,
   MapPin,
   Play,
@@ -17,6 +16,7 @@ import {
   X
 } from "lucide-vue-next";
 import {
+  findMapChannelParent,
   listChannels,
   listDevices,
   listDirectoryTree,
@@ -40,17 +40,9 @@ import { useDeviceStatusLabel } from "../../useDeviceStatusDict";
 /** 在线状态文案（`device_status` 字典）。 */
 const deviceStatusLabel = useDeviceStatusLabel();
 
-type SourceView = "devices" | "administrative" | "department" | "business" | "favorites";
+import DirectoryChooser from "../DirectoryChooser.vue";
+import { browseView, browseViews, isLocalView, viewRecord, type SourceView, type ViewOption } from "../directoryViews";
 type DirectoryView = Exclude<SourceView, "devices" | "favorites">;
-const preferenceKey = "uvp.gb28181.multi-screen-playback.directory-view";
-function readPreference(): SourceView {
-  try {
-    const saved = window.localStorage.getItem(preferenceKey);
-    return saved === "department" || saved === "business" ? saved : "administrative";
-  } catch {
-    return "administrative";
-  }
-}
 type SourceNodeKind = "directory" | "device" | "channel" | "favorite-group";
 
 export interface FavoriteChannelGroup {
@@ -85,6 +77,10 @@ interface SourceTreeNode {
 }
 
 const props = defineProps<{
+  preferenceScope?: string;
+  /** 多屏播放默认展开并提供整树开关，录像查询继续按需加载。 */
+  defaultExpandAll?: boolean;
+  mediaUse?: "live" | "record";
   usedChannelIds?: number[];
   onChannelDrag?: (channel: ChannelVO | null) => void;
   view?: SourceView;
@@ -153,9 +149,26 @@ const streamStats = computed(
   () => props.streamsStats ?? { online: 0, offline: 0, hasFilters: false, filtersOpen: false, refreshing: false }
 );
 const canManageFavorites = computed(() => hasPermission("gb28181:channel-favorite:manage"));
-const view = ref<SourceView>(
-  props.view === "favorites" && !canManageFavorites.value ? "administrative" : props.view || readPreference()
-);
+const preferenceKey = `uvp.gb28181.${props.preferenceScope || "multi-screen-playback"}.directory-view`;
+function readPreference(): SourceView {
+  try {
+    const saved = window.localStorage.getItem(preferenceKey);
+    return saved === "favorites" && canManageFavorites.value ? "favorites" : browseView(saved);
+  } catch {
+    return "area";
+  }
+}
+const groupByDevice = ref(true);
+function selectSource(option: ViewOption) {
+  if (option === "streams") activateStreams();
+  else void changeView(option);
+}
+function toggleGrouping() {
+  groupByDevice.value = !groupByDevice.value;
+  invalidateResourceViews();
+  void loadRoot(view.value, true);
+}
+const view = ref<SourceView>(props.view === "favorites" && !canManageFavorites.value ? "area" : props.view || readPreference());
 /**
  * 「推拉流」页签是否激活。
  *
@@ -166,20 +179,8 @@ const view = ref<SourceView>(
 const streamsActive = ref(false);
 // 宿主需要知道现在是目录还是流（「播放全部」两种语义），但流视图不进 `view`，只能单独报。
 watch(streamsActive, active => emit("update:streamsActive", active));
-const trees = ref<Record<SourceView, SourceTreeNode[]>>({
-  devices: [],
-  administrative: [],
-  department: [],
-  business: [],
-  favorites: []
-});
-const loaded = ref<Record<SourceView, boolean>>({
-  devices: false,
-  administrative: false,
-  department: false,
-  business: false,
-  favorites: false
-});
+const trees = ref<Record<SourceView, SourceTreeNode[]>>({ ...viewRecord<SourceTreeNode[]>(() => []), favorites: [] });
+const loaded = ref<Record<SourceView, boolean>>({ ...viewRecord(() => false), favorites: false });
 const loading = ref(false);
 const error = ref("");
 const devicePage = ref(1);
@@ -245,15 +246,6 @@ function endRefreshSpin() {
 const refreshSpinning = computed(
   () => loading.value || refreshing.value || (streamsActive.value && streamStats.value.refreshing === true)
 );
-
-const allViewOptions: Array<{ value: SourceView; label: string; icon: Component }> = [
-  { value: "devices", label: "设备树", icon: Cctv },
-  { value: "administrative", label: "行政区划", icon: MapPin },
-  { value: "department", label: "部门目录", icon: Folder },
-  { value: "business", label: "业务分组", icon: Folder },
-  { value: "favorites", label: "我的收藏", icon: Star }
-];
-const viewOptions = computed(() => allViewOptions.filter(option => option.value !== "favorites" || canManageFavorites.value));
 
 const favoriteDialogVisible = ref(false);
 const favoriteDialogChannel = ref<ChannelVO | null>(null);
@@ -416,7 +408,7 @@ async function loadFavorites() {
     favoriteGroups.value = [];
   }
   const nextNodes = favoriteGroups.value.map(favoriteGroupNode);
-  trees.value.favorites = await hydrateRefreshedNodes(nextNodes, trees.value.favorites);
+  trees.value.favorites = await hydrateRefreshedNodes(nextNodes, trees.value.favorites, expansion.favorites.expandNew);
   loaded.value.favorites = true;
 }
 
@@ -458,12 +450,20 @@ function directoryNode(node: DirectoryNode, directoryView: DirectoryView, depth 
         node.key,
         depth
       ),
-      key: node.key
+      key: node.key,
+      directoryView
     };
   }
-  const staticChildren = (node.children || []).map(child => directoryNode(child, directoryView, depth + 1));
+  const flat = isLocalView(directoryView) && !groupByDevice.value;
+  const staticChildren = (node.children || [])
+    .filter(child => !flat || !child.device)
+    .map(child => directoryNode(child, directoryView, depth + 1));
   const administrative = directoryView === "administrative";
-  const directKey = administrative ? node.meta?.directKey : undefined;
+  const directKey = administrative
+    ? node.meta?.directKey
+    : flat && node.children?.some(child => child.device && child.count > 0)
+      ? node.key.replace(":node:", ":direct:")
+      : undefined;
   return {
     key: node.key,
     name: node.name,
@@ -530,6 +530,7 @@ function responseList<T>(response: any): T[] {
 
 function resourceFilter() {
   return {
+    ...(props.mediaUse ? { mediaUse: props.mediaUse } : {}),
     assetKind: "channel" as const,
     ...(appliedDeviceKeyword.value ? { q: appliedDeviceKeyword.value } : {}),
     ...(deviceStatusFilter.value ? { status: deviceStatusFilter.value } : {})
@@ -540,6 +541,7 @@ async function loadDeviceList(summaryOnly = false) {
   const q = appliedDeviceKeyword.value || undefined;
   const status = deviceStatusFilter.value || undefined;
   const params = {
+    ...(props.mediaUse ? { mediaUse: props.mediaUse } : {}),
     ...(q ? { q } : {}),
     ...(status ? { status } : {}),
     page: summaryOnly ? 1 : devicePage.value,
@@ -554,61 +556,151 @@ async function loadDeviceList(summaryOnly = false) {
   return response;
 }
 
-/**
- * 刷新时重建节点：新节点继承旧节点的展开态与已加载子树，展开分支先重新拉完
- * 子节点，**整棵树就绪后才一次性写回**。
- *
- * ⛔ 不要一边改 `node.children` 一边等网络：展开中的目录/设备只要有一拍子节点
- *    为空（或被清过），Vue 就会先渲染出「展开但下面没东西」的一帧 —— 10 秒一次
- *    刷新在行政区划 / 部门目录这种多级树上看起来就是整棵树反复折叠再展开。
- * ⭐ 折叠分支不主动拉网络。行政区划重新展开时按新目录加载，再按旧子树恢复展开路径。
- */
-async function hydrateRefreshedNodes(nextNodes: SourceTreeNode[], previousNodes: SourceTreeNode[]): Promise<SourceTreeNode[]> {
-  const previousByKey = new Map(previousNodes.map(node => [node.key, node]));
-  const result: SourceTreeNode[] = [];
-  for (const node of nextNodes) {
-    const previous = previousByKey.get(node.key);
-    if (!previous) {
-      result.push(node);
-      continue;
-    }
-    node.expanded = node.hasChildren && previous.expanded;
-    if (!node.hasChildren) {
-      node.loaded = previous.loaded;
-      result.push(node);
-      continue;
-    }
-    if (!node.expanded) {
-      node.children = previous.children;
-      node.loaded = node.directoryView !== "administrative" && previous.loaded;
-      result.push(node);
-      continue;
-    }
-    if (node.kind === "favorite-group") {
-      node.children = await hydrateRefreshedNodes(node.staticChildren, previous.children);
-      node.loaded = true;
-      result.push(node);
-      continue;
-    }
-    try {
-      const children = await fetchNodeChildren(node);
-      if (!children) {
-        node.children = previous.children;
-        node.loaded = previous.loaded;
-      } else {
-        node.children = await hydrateRefreshedNodes(children, previous.children);
-        node.loaded = true;
-      }
-    } catch {
-      // 直属范围变了就不能回填旧通道。
-      if (node.directKey === previous.directKey) {
-        node.children = previous.children;
-        node.loaded = previous.loaded;
-      }
-    }
-    result.push(node);
+// 初次进入和筛选后按各视图的默认值展开。静默刷新优先保留用户逐个收起的分支。
+const newExpansionState = () => ({ expandNew: !!props.defaultExpandAll, revision: 0, edits: 0 });
+const expansion = { ...viewRecord(newExpansionState), favorites: newExpansionState() };
+const hasBranches = computed(() => currentTree.value.some(node => node.hasChildren));
+const canExpandAll = computed(
+  () => !hasBranches.value || visibleRows.value.some(({ node }) => node.hasChildren && !node.expanded)
+);
+const expandLabel = computed(() => (canExpandAll.value ? "展开全部" : "折叠全部"));
+
+// 一棵树可能有数百台设备。静态目录直接展开，只有设备和包含直属通道的目录才需要请求。
+async function runBranchLoads(jobs: (() => Promise<void>)[], current: () => boolean) {
+  let cursor = 0;
+  async function worker() {
+    while (cursor < jobs.length && current()) await jobs[cursor++]();
   }
-  return result;
+  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+}
+
+function channelScopeKey(node: SourceTreeNode) {
+  return node.directKey || (node.directoryView === "business" ? node.key : undefined);
+}
+
+async function toggleAll() {
+  const state = expansion[view.value];
+  const expand = canExpandAll.value;
+  const revision = ++state.revision;
+  const version = filterVersion;
+  state.expandNew = expand;
+  const jobs: (() => Promise<void>)[] = [];
+  function visit(nodes: SourceTreeNode[]) {
+    for (const node of nodes) {
+      if (!node.hasChildren) continue;
+      node.expanded = expand;
+      if (expand && !node.loaded) {
+        node.children = node.staticChildren;
+        jobs.push(() => loadNodeChildren(node));
+      }
+      visit(node.children);
+    }
+  }
+  visit(currentTree.value);
+  await runBranchLoads(jobs, () => !unmounted && version === filterVersion && revision === state.revision);
+}
+
+/**
+ * 先在新树上恢复展开路径并刷新通道，再一次性替换，避免每十秒闪烁。
+ * 已收起的分支不请求通道，目录视图重新打开时使用最新的直属范围。
+ */
+async function hydrateRefreshedNodes(
+  nextNodes: SourceTreeNode[],
+  previousNodes: SourceTreeNode[],
+  expandNew = false,
+  current = () => !unmounted
+): Promise<SourceTreeNode[]> {
+  const jobs: (() => Promise<void>)[] = [];
+  function prepare(nodes: SourceTreeNode[], oldNodes: SourceTreeNode[]) {
+    const previousByKey = new Map(oldNodes.map(node => [node.key, node]));
+    const devices: SourceTreeNode[] = [];
+    let closedDevice = false;
+    function onFailure(node: SourceTreeNode, reason: unknown) {
+      const previous = previousByKey.get(node.key);
+      // 直属范围变化时不能回填旧通道。
+      if (previous && !isLocalView(node.directoryView) && node.directKey === previous.directKey) {
+        node.children = previous.children;
+        node.loaded = previous.loaded;
+      } else if (!previous && current()) {
+        error.value = reason instanceof Error ? reason.message : "设备树节点加载失败";
+      }
+    }
+    function enqueue(node: SourceTreeNode) {
+      jobs.push(async () => {
+        try {
+          const children = await fetchNodeChildren(node);
+          if (children && current()) {
+            node.children = children;
+            node.loaded = true;
+          }
+        } catch (reason) {
+          onFailure(node, reason);
+        }
+      });
+    }
+    for (const node of nodes) {
+      if (!node.hasChildren) continue;
+      const previous = previousByKey.get(node.key);
+      node.expanded = previous?.expanded ?? expandNew;
+      if (!node.expanded) {
+        if (node.kind === "device") closedDevice = true;
+        if (previous) {
+          node.children = previous.children;
+          node.loaded = node.directoryView !== "administrative" && !isLocalView(node.directoryView) && previous.loaded;
+        }
+        continue;
+      }
+      if (node.kind === "device") {
+        devices.push(node);
+        continue;
+      }
+      prepare(node.staticChildren, previous?.children ?? []);
+      if (node.kind === "favorite-group" || !channelScopeKey(node)) node.loaded = true;
+      else enqueue(node);
+    }
+    const scope = !closedDevice && batchChannelScope(devices);
+    if (!scope) {
+      devices.forEach(enqueue);
+      return;
+    }
+    jobs.push(async () => {
+      try {
+        const channels = await allChannels(scope);
+        if (!current()) return;
+        const byDevice = new Map<string, ChannelVO[]>();
+        for (const channel of channels) {
+          const rows = byDevice.get(channel.deviceId) ?? [];
+          rows.push(channel);
+          byDevice.set(channel.deviceId, rows);
+        }
+        for (const node of devices) {
+          const rows = byDevice.get(node.deviceId || "") ?? [];
+          node.children = rows.map(channel => channelNode(channel, node.key, node.depth + 1));
+          node.loaded = true;
+        }
+      } catch (reason) {
+        for (const node of devices) onFailure(node, reason);
+      }
+    });
+  }
+  prepare(nextNodes, previousNodes);
+  await runBranchLoads(jobs, current);
+  return nextNodes;
+}
+
+// 只合并同一直属目录的设备，不能按整棵子树批量取回（一个 NVR 的各通道可分属不同目录）。
+function batchChannelScope(devices: SourceTreeNode[]) {
+  if (!props.defaultExpandAll || devices.length < 2 || !canViewDevices.value) return;
+  const { directoryView, key } = devices[0];
+  if (isLocalView(directoryView)) {
+    const parent = key.split(":")[2];
+    const prefix = directoryView + ":device:" + parent + ":";
+    if (devices.every(node => node.key.startsWith(prefix))) {
+      return { directoryView, directoryKey: directoryView + ":direct:" + parent };
+    }
+  }
+  // 只有当前一页包含全部设备时才能合并，避免翻页或过滤时拉取无关通道。
+  if (!directoryView && !hasDeviceFilters.value && devices.length === deviceListTotal.value) return {};
 }
 
 async function loadRoot(nextView: SourceView = view.value, force = false, silent = false) {
@@ -626,12 +718,18 @@ async function loadRoot(nextView: SourceView = view.value, force = false, silent
   }
   if (loaded.value[nextView] && !force) return;
   const version = filterVersion;
+  const state = expansion[nextView];
+  const revision = ++state.revision;
+  const current = () => !unmounted && version === filterVersion && revision === state.revision;
   if (!silent) loading.value = true;
   error.value = "";
   try {
     if (nextView === "favorites") {
       await loadFavorites();
-    } else if (nextView === "devices") {
+      return;
+    }
+    let nextNodes: SourceTreeNode[];
+    if (nextView === "devices") {
       const response = await loadDeviceList();
       if (version !== filterVersion) return;
       const devices = responseList<DeviceVO>(response);
@@ -642,21 +740,35 @@ async function loadRoot(nextView: SourceView = view.value, force = false, silent
         await loadRoot(nextView, true, silent);
         return;
       }
-      const nextNodes = devices.map(device => deviceNode(device, "root", 0));
-      const hydrated = await hydrateRefreshedNodes(nextNodes, trees.value.devices);
-      if (version !== filterVersion) return;
-      trees.value.devices = hydrated;
+      nextNodes = devices.map(device => deviceNode(device, "root", 0));
     } else {
       const directories = responseList<DirectoryNode>(await listDirectoryTree(nextView, resourceFilter()));
       if (version !== filterVersion) return;
-      const nextNodes = directories.map(node => directoryNode(node, nextView));
-      const hydrated = await hydrateRefreshedNodes(nextNodes, trees.value[nextView]);
-      if (version !== filterVersion) return;
-      trees.value[nextView] = hydrated;
+      const flat = isLocalView(nextView) && !groupByDevice.value;
+      nextNodes = directories.filter(node => !flat || !node.device).map(node => directoryNode(node, nextView));
+      if (flat && directories.some(node => node.device && node.count > 0)) {
+        const loose = await allChannels({ directoryView: nextView, directoryKey: nextView + ":direct:0" });
+        nextNodes.push(...loose.map(channel => channelNode(channel, nextView + ":direct:0", 0)));
+      }
     }
+    if (!current()) return;
+    const previous = trees.value[nextView];
+    if (props.defaultExpandAll && !previous.length) {
+      // 首次展示先显示目录和设备，通道分批到达期间仍可折叠整棵树。
+      trees.value[nextView] = nextNodes;
+      nextNodes = trees.value[nextView];
+      loaded.value[nextView] = true;
+      loading.value = false;
+    }
+    // 刷新期间若用户操作了旧树，保留屏幕上的选择，下一轮再刷新。
+    const edits = state.edits;
+    const stillCurrent = () => current() && (!previous.length || edits === state.edits);
+    await hydrateRefreshedNodes(nextNodes, previous, state.expandNew, stillCurrent);
+    if (!stillCurrent()) return;
+    trees.value[nextView] = nextNodes;
     loaded.value[nextView] = true;
   } catch (reason: any) {
-    if (version !== filterVersion) return;
+    if (!current()) return;
     error.value = reason?.message || "设备树加载失败";
     if (!loaded.value[nextView]) trees.value[nextView] = [];
   } finally {
@@ -669,42 +781,30 @@ async function loadRoot(nextView: SourceView = view.value, force = false, silent
  * `loadNodeChildren`（用户点开）和 `reloadExpandedNodes`（定时刷新）都复用它，
  * 后者靠「先拿数据、再一次性替换」来避免展开分支中途空一拍。
  */
+async function allChannels(scope: { directoryView?: DirectoryView; directoryKey?: string; deviceId?: string }) {
+  const rows: ChannelVO[] = [];
+  const filter = resourceFilter();
+  const version = filterVersion;
+  for (let page = 1; !unmounted && version === filterVersion; page++) {
+    const response = await listChannels({ ...scope, ...filter, page, pageSize: 200 });
+    const part = responseList<ChannelVO>(response);
+    rows.push(...part);
+    if (!part.length || !response.data.total || rows.length >= response.data.total) break;
+  }
+  return rows;
+}
+
 async function fetchNodeChildren(node: SourceTreeNode): Promise<SourceTreeNode[] | null> {
   if (!canViewDevices.value || !node.hasChildren) return null;
   if (node.kind === "device" && node.deviceId) {
-    const channels = responseList<ChannelVO>(
-      await listChannels({ deviceId: node.deviceId, ...resourceFilter(), page: 1, pageSize: 200 })
-    );
+    const scoped = isLocalView(node.directoryView) ? { directoryView: node.directoryView, directoryKey: node.key } : {};
+    const channels = await allChannels({ deviceId: node.deviceId, ...scoped });
     return channels.map(channel => channelNode(channel, node.key, node.depth + 1));
   }
   if (node.kind === "directory") {
-    if (node.directoryView === "administrative" && node.directKey) {
-      const params = {
-        directoryView: node.directoryView,
-        directoryKey: node.directKey,
-        ...resourceFilter(),
-        pageSize: 200
-      } as const;
-      const children = [...node.staticChildren];
-      for (let page = 1; ; page++) {
-        const response = await listChannels({ ...params, page });
-        const channels = responseList<ChannelVO>(response);
-        children.push(...channels.map(channel => channelNode(channel, node.key, node.depth + 1)));
-        const { total, pageSize } = response.data;
-        if (!channels.length || !total || page * (pageSize || params.pageSize) >= total) break;
-      }
-      return children;
-    }
-    if (node.directoryView !== "business") return node.staticChildren;
-    const channels = responseList<ChannelVO>(
-      await listChannels({
-        directoryView: "business",
-        directoryKey: node.key,
-        ...resourceFilter(),
-        page: 1,
-        pageSize: 200
-      })
-    );
+    const key = channelScopeKey(node);
+    if (!key) return node.staticChildren;
+    const channels = await allChannels({ directoryView: node.directoryView, directoryKey: key });
     return [...node.staticChildren, ...channels.map(channel => channelNode(channel, node.key, node.depth + 1))];
   }
   return null;
@@ -735,14 +835,21 @@ async function toggle(node: SourceTreeNode) {
   if (!node.hasChildren || node.loading) return;
   const version = filterVersion;
   const key = node.key;
+  const source = view.value;
+  const state = expansion[source];
+  const revision = state.revision;
   if (!node.expanded) await loadNodeChildren(node);
-  if (version !== filterVersion) return;
+  const stale = () =>
+    unmounted || version !== filterVersion || source !== view.value || (props.defaultExpandAll && revision !== state.revision);
+  if (stale()) return;
   // 拉子节点期间树可能被静默刷新重建过 ⇒ 按 key 取回当前对象再翻状态，
   // 否则这次点击会落在一个已经不在渲染树里的旧对象上，看起来就是「点了没反应」。
   const fresh = findNodeByKey(currentTree.value, key);
   if (!fresh || !fresh.hasChildren) return;
   if (fresh !== node && !fresh.loaded) await loadNodeChildren(fresh);
+  if (stale()) return;
   fresh.expanded = !fresh.expanded;
+  if (props.defaultExpandAll) state.edits++;
 }
 
 /**
@@ -772,7 +879,7 @@ async function changeView(nextView: SourceView) {
   if (nextView === "favorites" && !canManageFavorites.value) return;
   view.value = nextView;
   emit("update:view", nextView);
-  if (nextView === "administrative" || nextView === "department" || nextView === "business") {
+  {
     try {
       window.localStorage.setItem(preferenceKey, nextView);
     } catch {
@@ -846,7 +953,7 @@ function invalidateResourceViews() {
   deviceTotalsRequest++;
   deviceOnlineTotal.value = undefined;
   deviceOfflineTotal.value = undefined;
-  for (const key of ["devices", "administrative", "department", "business"] as const) {
+  for (const key of browseViews) {
     loaded.value[key] = false;
     trees.value[key] = [];
   }
@@ -961,7 +1068,22 @@ async function revealChannelInTree(request: { channelId: number; deviceCode?: st
   let path = findNodePath(currentTree.value, isTargetChannel);
   // 通道行还没加载出来（设备没展开过）⇒ 用国标编码找到设备，再把它的通道拉回来。
   if (!path && request.deviceCode) {
-    const devicePath = findNodePath(currentTree.value, node => node.kind === "device" && node.deviceId === request.deviceCode);
+    let devicePath = findNodePath(currentTree.value, node => node.kind === "device" && node.deviceId === request.deviceCode);
+    if (isLocalView(view.value)) {
+      try {
+        const parent = await findMapChannelParent(request.channelId, resourceFilter(), view.value);
+        if (token !== revealToken) return;
+        const key = parent.data?.key;
+        if (key)
+          devicePath = findNodePath(currentTree.value, node =>
+            groupByDevice.value
+              ? node.key === key
+              : node.key === key.split(":").slice(0, 3).join(":").replace(":device:", ":node:")
+          );
+      } catch {
+        /* A normal tree refresh may still reveal the channel. */
+      }
+    }
     if (devicePath) {
       await expandTreePath(devicePath);
       if (token !== revealToken) return;
@@ -1030,10 +1152,13 @@ defineExpose({ openFavoriteDialogForChannels });
 
 <template>
   <aside class="playback-source-tree" aria-label="设备树">
-    <header class="tree-head">
-      <div class="tree-title">
-        <FolderTree :size="14" aria-hidden="true" /><span>{{ streamsActive ? "接入流目录" : "设备目录" }}</span>
-      </div>
+    <header class="tree-head" :class="{ 'with-expansion': defaultExpandAll && !streamsActive }">
+      <DirectoryChooser
+        :view="streamsActive ? 'streams' : view"
+        :favorites="canManageFavorites"
+        :streams="showStreams"
+        @select="selectSource"
+      />
       <div v-if="canViewDevices && !streamsActive" class="tree-summary" role="group" aria-label="设备状态统计">
         <span>
           <i class="filter-status-dot online" aria-hidden="true" />{{ deviceStatusLabel(true) }} {{ deviceOnlineTotal ?? "—" }}
@@ -1047,6 +1172,18 @@ defineExpose({ openFavoriteDialogForChannels });
         <span> <i class="filter-status-dot offline" aria-hidden="true" />离线 {{ streamStats.offline }} </span>
       </div>
       <div class="tree-head-actions">
+        <button
+          v-if="defaultExpandAll && !streamsActive"
+          class="tree-icon-button"
+          data-test="toggle-all-branches"
+          type="button"
+          :aria-label="expandLabel"
+          :title="expandLabel"
+          :disabled="!hasBranches"
+          @click="toggleAll"
+        >
+          <component :is="canExpandAll ? ChevronsUpDown : ChevronsDownUp" :size="15" aria-hidden="true" />
+        </button>
         <button
           v-if="view !== 'favorites' && !streamsActive"
           class="tree-icon-button tree-filter-toggle"
@@ -1089,31 +1226,9 @@ defineExpose({ openFavoriteDialogForChannels });
       </div>
     </header>
 
-    <div class="tree-views" role="tablist" aria-label="设备树视图">
-      <button
-        v-for="option in viewOptions"
-        :key="option.value"
-        :data-test="`source-view-${option.value}`"
-        type="button"
-        role="tab"
-        :aria-selected="!streamsActive && view === option.value"
-        :class="{ active: !streamsActive && view === option.value }"
-        @click="changeView(option.value)"
-      >
-        <component :is="option.icon" :size="13" aria-hidden="true" /><span>{{ option.label }}</span>
-      </button>
-      <!-- 推拉流是扁平列表，不进 `view`：激活时只把内容区换成宿主插槽，目录状态原样保留 -->
-      <button
-        v-if="showStreams"
-        data-test="source-view-streams"
-        type="button"
-        role="tab"
-        :aria-selected="streamsActive"
-        :class="{ active: streamsActive }"
-        @click="activateStreams"
-      >
-        <ArrowLeftRight :size="13" aria-hidden="true" /><span>推拉流</span>
-      </button>
+    <div v-if="isLocalView(view) && !streamsActive" class="grouping-control">
+      <span>按设备展开</span
+      ><a-switch size="small" :model-value="groupByDevice" aria-label="按设备展开" @change="toggleGrouping" />
     </div>
 
     <template v-if="streamsActive">
@@ -1415,22 +1530,22 @@ defineExpose({ openFavoriteDialogForChannels });
   align-items: center;
 }
 .tree-head {
-  gap: 8px;
+  gap: 4px;
   justify-content: space-between;
   height: 42px;
   min-height: 42px;
-  padding: 0 10px 0 14px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--uvp-panel-border);
 }
 
-.tree-title {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 7px;
-  align-items: center;
-  font-size: 13px;
-  font-weight: 620;
-  color: var(--uvp-text-primary);
+.tree-head.with-expansion :deep(.directory-chooser) {
+  flex: none;
+  gap: 4px;
+  padding-inline: 3px;
+}
+.tree-head.with-expansion .tree-summary {
+  flex-direction: column;
+  align-items: flex-start;
 }
 .tree-summary {
   display: flex;
@@ -1471,7 +1586,11 @@ defineExpose({ openFavoriteDialogForChannels });
   border: 0;
   border-radius: 5px;
 }
-.tree-icon-button:hover,
+.tree-icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.tree-icon-button:hover:not(:disabled),
 .tree-filter-toggle[aria-expanded="true"],
 .tree-filter-toggle.active {
   color: var(--uvp-brand);
@@ -1489,57 +1608,14 @@ defineExpose({ openFavoriteDialogForChannels });
   border-radius: 50%;
 }
 
-/* 页签不再横向滚动：窄栏里滚成两个 + 箭头的观感最差（见 2026-11-21 老板截图）。
-   固定 3 列（与设备列表页的 .directory-switch 同列数）：五个视图排成 3 + 2，
-   240px（设备录像）和 280px（多屏播放）下都是同一副摆法，不会再被箭头藏起来。 */
-.tree-views {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px;
-  margin: 10px 12px 8px;
-  background: var(--uvp-list-toolbar-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 6px;
-}
-.tree-views button {
-  position: relative;
-  display: inline-flex;
-  gap: 3px;
+.grouping-control {
+  display: flex;
+  gap: 6px;
   align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: 28px;
-  padding: 0 3px;
-  font-size: 11px;
+  justify-content: flex-end;
+  margin: 8px 12px 0;
+  font-size: 12px;
   color: var(--uvp-text-tertiary);
-  white-space: nowrap;
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease,
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-.tree-views button > svg {
-  flex: 0 0 auto;
-}
-.tree-views button:hover:not(.active) {
-  color: var(--uvp-text-primary);
-  background: var(--uvp-sidebar-active-bg);
-}
-.tree-views button:focus-visible {
-  outline: 2px solid var(--uvp-brand);
-  outline-offset: 1px;
-}
-.tree-views button.active {
-  font-weight: 650;
-  color: var(--uvp-brand-strong, var(--uvp-brand));
-  background: var(--uvp-panel-bg);
-  box-shadow: 0 0 0 1px var(--uvp-panel-border);
 }
 .tree-filters {
   flex: 0 0 auto;
@@ -1601,7 +1677,7 @@ defineExpose({ openFavoriteDialogForChannels });
   align-items: center;
   height: 32px;
   padding: 0 9px;
-  margin: 0 12px 8px;
+  margin: 9px 12px 8px;
   color: var(--uvp-text-tertiary);
   background: var(--uvp-page-bg);
   border: 1px solid var(--uvp-panel-border);

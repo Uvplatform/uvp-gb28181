@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"gorm.io/plugin/dbresolver"
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/ptz"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 )
 
 const ptzCacheFreshFor = time.Minute
@@ -33,7 +35,7 @@ func (dc *DeviceMgmtController) refreshPTZ(c *gin.Context, channel *gbmodels.GbC
 	if service == nil {
 		return "", "", errors.New("PTZ Service 未就绪")
 	}
-	target, ok := dc.loadPTZTarget(c, channel)
+	target, ok := dc.permittedPTZTarget(c, channel, resourceDeviceScope(c, resource.PTZ))
 	if !ok {
 		return "", "", errors.New("PTZ 目标不可用")
 	}
@@ -59,7 +61,11 @@ func (dc *DeviceMgmtController) addPTZRefresh(c *gin.Context, data gin.H, channe
 	return true
 }
 
+// Also used by device configuration and maintenance, which must stay owner-only.
 func (dc *DeviceMgmtController) ptzChannel(c *gin.Context) (*gbmodels.GbChannel, bool) {
+	return dc.permittedChannel(c, ownerDeptScope(c))
+}
+func (dc *DeviceMgmtController) permittedChannel(c *gin.Context, scope func(*gorm.DB) *gorm.DB) (*gbmodels.GbChannel, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
 		dc.FailAndAbort(c, "通道 ID 不合法", err)
@@ -71,7 +77,7 @@ func (dc *DeviceMgmtController) ptzChannel(c *gin.Context) (*gbmodels.GbChannel,
 		return nil, false
 	}
 	var channel gbmodels.GbChannel
-	result := db.WithContext(c.Request.Context()).Scopes(ownerDeptScope(c)).Where("id = ?", id).Limit(1).Find(&channel)
+	result := db.WithContext(c.Request.Context()).Scopes(scope).Where("id = ?", id).Limit(1).Find(&channel)
 	if result.Error != nil {
 		dc.FailAndAbort(c, "查询通道失败", result.Error)
 		return nil, false
@@ -84,7 +90,7 @@ func (dc *DeviceMgmtController) ptzChannel(c *gin.Context) (*gbmodels.GbChannel,
 }
 
 func (dc *DeviceMgmtController) ListPTZPresets(c *gin.Context) {
-	channel, ok := dc.ptzChannel(c)
+	channel, ok := dc.permittedChannel(c, resourceChannelScope(c, resource.PTZ))
 	if !ok {
 		return
 	}
@@ -107,7 +113,7 @@ func (dc *DeviceMgmtController) ListPTZPresets(c *gin.Context) {
 }
 
 func (dc *DeviceMgmtController) GetPTZState(c *gin.Context) {
-	channel, ok := dc.ptzChannel(c)
+	channel, ok := dc.permittedChannel(c, resourceChannelScope(c, resource.PTZ))
 	if !ok {
 		return
 	}
@@ -179,7 +185,7 @@ func (dc *DeviceMgmtController) GetPTZHomePosition(c *gin.Context) {
 }
 
 func (dc *DeviceMgmtController) ListCruiseTracks(c *gin.Context) {
-	channel, ok := dc.ptzChannel(c)
+	channel, ok := dc.permittedChannel(c, resourceChannelScope(c, resource.PTZ))
 	if !ok {
 		return
 	}
@@ -202,7 +208,7 @@ func (dc *DeviceMgmtController) ListCruiseTracks(c *gin.Context) {
 }
 
 func (dc *DeviceMgmtController) GetCruiseTrack(c *gin.Context) {
-	channel, ok := dc.ptzChannel(c)
+	channel, ok := dc.permittedChannel(c, resourceChannelScope(c, resource.PTZ))
 	if !ok {
 		return
 	}

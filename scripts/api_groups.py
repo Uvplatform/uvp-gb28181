@@ -70,6 +70,7 @@ API_GROUP_RULES = [
     #    按钮 140362 就挂在日志中心页；纯按路径会误判成设备管理。
     ("/api/gb28181/device-mgmt/device/:id/sip-trace-capture", "日志中心"),
 
+    ("/api/gb28181/device-mgmt/resources", "资源目录"),
     ("/api/gb28181/device-mgmt/permission-workbench", "设备权限工作台"),
     ("/api/gb28181/device-mgmt/snapshots", "图像库"),
 
@@ -143,6 +144,7 @@ GROUP_BY_PAGE = {
     "/gb28181/sip/platform": "SIP 接入信息",
     "/gb28181/sip/config": "国标服务配置",
     "/security-preview": "国标接入安全",
+    "/gb28181/resources": "资源目录",
     "/gb28181/device-assignment": "设备权限工作台",
     "/media/ingress": "流媒体管理",
     "/media/monitoring": "流媒体管理",

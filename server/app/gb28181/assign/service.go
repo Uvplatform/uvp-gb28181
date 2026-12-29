@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
 	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 
 	"gorm.io/gorm"
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 )
 
 // ErrTargetDeptInvalid 目标部门不存在或停用
@@ -244,6 +246,9 @@ func (s *Service) assignOneV2(ctx context.Context, input AssignmentInput, target
 }
 
 func cascadeAssignment(tx *gorm.DB, device assignmentDevice, targetDeptID uint) error {
+	if err := resource.Purge(tx, device.ID, device.DeviceCode, 0); err != nil {
+		return err
+	}
 	if err := tx.Model(&gbmodels.GbDevice{}).Where("id = ?", device.ID).
 		UpdateColumn("owner_dept_id", targetDeptID).Error; err != nil {
 		return err

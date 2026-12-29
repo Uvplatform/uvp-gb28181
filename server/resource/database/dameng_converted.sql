@@ -3679,7 +3679,12 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (704, '断开推流接入', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '流媒体管理', '2026-12-05 16:52:00.000000', '2026-12-05 16:52:00.000000', NULL, 1),
 (705, '查询云端录像有录像日期', '/api/gb28181/cloud-recordings/files/dates', 'GET', '云端录像', '2026-12-16 15:10:00.000000', '2026-12-16 15:10:00.000000', NULL, 1),
 (706, '抓拍任务列表', '/api/gb28181/device-mgmt/snapshot-tasks', 'GET', '图像库', '2026-12-21 19:57:08.000000', '2026-12-21 19:57:08.000000', NULL, 1),
-(707, '抓拍任务详情', '/api/gb28181/device-mgmt/snapshot-tasks/:sessionId', 'GET', '图像库', '2026-12-21 19:57:08.000000', '2026-12-21 19:57:08.000000', NULL, 1);
+(707, '抓拍任务详情', '/api/gb28181/device-mgmt/snapshot-tasks/:sessionId', 'GET', '图像库', '2026-12-21 19:57:08.000000', '2026-12-21 19:57:08.000000', NULL, 1),
+(715, '查看资源目录', '/api/gb28181/device-mgmt/resources', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
+(716, '维护目录及分配资源', '/api/gb28181/device-mgmt/resources', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
+(717, '查询资源授权', '/api/gb28181/device-mgmt/resources/grants', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
+(718, '管理资源授权', '/api/gb28181/device-mgmt/resources/grants', 'POST', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1),
+(719, '查看目录级联预览', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '资源目录', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
 SET IDENTITY_INSERT "sys_api" OFF;
 SET IDENTITY_INSERT "sys_casbin_rule" ON;
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
@@ -4231,7 +4236,12 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10377, 'p', 'role_1', '/api/gb28181/cloud-recordings/files/dates', 'GET', '*', '', ''),
 (10378, 'p', 'role_3', '/api/gb28181/cloud-recordings/files/dates', 'GET', '*', '', ''),
 (10379, 'p', 'role_1', '/api/gb28181/device-mgmt/snapshot-tasks', 'GET', '*', '', ''),
-(10380, 'p', 'role_1', '/api/gb28181/device-mgmt/snapshot-tasks/:sessionId', 'GET', '*', '', '');
+(10380, 'p', 'role_1', '/api/gb28181/device-mgmt/snapshot-tasks/:sessionId', 'GET', '*', '', ''),
+(10388, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/cascade-preview', 'GET', '*', '', ''),
+(10389, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'GET', '*', '', ''),
+(10390, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'GET', '*', '', ''),
+(10391, 'p', 'role_1', '/api/gb28181/device-mgmt/resources/grants', 'POST', '*', '', ''),
+(10392, 'p', 'role_1', '/api/gb28181/device-mgmt/resources', 'POST', '*', '', '');
 SET IDENTITY_INSERT "sys_casbin_rule" OFF;
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -7963,7 +7973,7 @@ INSERT INTO "sys_menu" ("id", "parent_id", "path", "name", "redirect", "componen
 (140378, 140375, '', 'gb28181-cascade-enable', NULL, '', '启停国标级联', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:cascade:enable', '2026-08-11 08:49:48.000000', '2026-08-11 08:51:00.000000', NULL, 1),
 (140379, 140375, '', 'gb28181-cascade-share', NULL, '', '共享国标级联资源', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:cascade:share', '2026-08-11 08:49:48.000000', '2026-08-11 08:51:00.000000', NULL, 1),
 (140381, 140358, '', '', NULL, NULL, '发起实时点播', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:play:start', '2026-08-11 19:39:57.000000', '2026-08-11 19:39:57.000000', NULL, 1),
-(140382, 0, '/gb28181/device-assignment', 'device-assignment', '', 'gb28181/device-assignment/index', '设备权限工作台', 0, 0, 0, 0, 0, '', 0, '', 'lucide:ShieldCheck', 130, 2, 0, '', '2026-08-15 11:18:07.000000', '2026-09-15 18:59:24.000000', NULL, 1),
+(140382, 0, '/gb28181/resources', 'gb28181-resources', '', 'gb28181/resources/index', '资源目录', 0, 0, 0, 0, 0, '', 0, '', 'lucide:FolderTree', 21, 2, 0, '', '2026-08-15 11:18:07.000000', '2026-09-15 18:59:24.000000', NULL, 1),
 (140383, 140382, '', 'device-assignment-share', '', '', '共享设备', 0, 0, 0, 0, 0, '', 0, '', '', 2, 3, 0, 'gb28181:device:share', '2026-08-15 11:18:29.000000', '2026-08-15 11:18:29.000000', NULL, 1),
 (140384, 140382, '', 'device-assignment-assign', '', '', '分配设备归属', 0, 0, 0, 0, 0, '', 0, '', '', 1, 3, 0, 'gb28181:device:assign', '2026-08-15 11:19:29.000000', '2026-08-15 11:19:29.000000', NULL, 1),
 (140388, 140358, '', '', NULL, '', '查看运行监控', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:traffic:view', '2026-08-16 10:15:36.000000', '2026-08-16 10:15:36.000000', NULL, 1),
@@ -8084,7 +8094,8 @@ INSERT INTO "sys_menu" ("id", "parent_id", "path", "name", "redirect", "componen
 (140621, 140509, '', '', NULL, '', '删除图像', 0, 0, 0, 1, 0, '', 0, '', '', 2, 3, 0, 'gb28181:snapshot:delete', '2026-11-04 19:14:43.000000', '2026-11-04 19:14:43.000000', NULL, 1),
 (140622, 140358, '', '', NULL, '', '管理通道视频分享', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:video-share:manage', '2026-11-18 15:10:18.000000', '2026-11-18 15:10:18.000000', NULL, 1),
 (140700, 0, '/recording-center', 'RecordingCenter', '/recording-center/device', '', '录像中心', 0, 0, 0, 1, 0, '', 0, '', 'lucide:Video', 40, 1, 0, '', '2026-11-21 12:00:00.000000', '2026-11-21 12:00:00.000000', NULL, 1),
-(140701, 140700, '/recording-center/device', 'recording-center-device', '', 'gb28181/device-record-playback/index', '设备录像', 0, 0, 0, 0, 0, '', 0, '', 'lucide:History', 10, 2, 0, '', '2026-11-21 12:00:00.000000', '2026-11-21 12:00:00.000000', NULL, 1);
+(140701, 140700, '/recording-center/device', 'recording-center-device', '', 'gb28181/device-record-playback/index', '设备录像', 0, 0, 0, 0, 0, '', 0, '', 'lucide:History', 10, 2, 0, '', '2026-11-21 12:00:00.000000', '2026-11-21 12:00:00.000000', NULL, 1),
+(140709, 140382, '', 'resource-manage', NULL, '', '维护目录及分配资源', 0, 0, 0, 0, 0, '', 0, '', '', 3, 3, 0, 'gb28181:resource:manage', '2026-12-29 12:00:00.000000', '2026-12-29 12:00:00.000000', NULL, 1);
 SET IDENTITY_INSERT "sys_menu" OFF;
 INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (1, 5),
@@ -8619,7 +8630,12 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140418, 704),
 (140373, 705),
 (140509, 706),
-(140509, 707);
+(140509, 707),
+(140376, 719),
+(140382, 715),
+(140383, 717),
+(140383, 718),
+(140709, 716);
 INSERT INTO "sys_openapi_security_state" ("id", "must_auth_locked", "locked_at", "lock_version") VALUES
 (1, 0, NULL, 0);
 SET IDENTITY_INSERT "sys_role" ON;
@@ -8847,6 +8863,7 @@ INSERT INTO "sys_role_menu" ("role_id", "menu_id") VALUES
 (1, 140622),
 (1, 140700),
 (1, 140701),
+(1, 140709),
 (3, 1),
 (3, 140358),
 (3, 140365),

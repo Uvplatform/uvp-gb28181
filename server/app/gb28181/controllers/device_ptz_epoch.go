@@ -7,7 +7,7 @@ import (
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
 	"uvplatform.com/uvp-gb28181/app/gb28181/ptz"
-	"uvplatform.com/uvp-gb28181/app/utils/datascope"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 )
 
 // Permission and original epoch come from the same joined row. Earlier
@@ -34,8 +34,7 @@ func capturePTZAuthorization(c *gin.Context, db *gorm.DB, hint ptz.Target) (ptz.
  ptz_root.ip AS ip, ptz_root.port AS port, ptz_root.transport AS transport, ptz_root.effective_version AS effective_version,
  ptz_root.status AS device_status, gb_channel.status AS channel_status`).
 		Joins("JOIN gb_device ptz_root ON ptz_root.device_id=gb_channel.device_id AND ptz_root.deleted_at IS NULL").
-		Scopes(datascope.VisibilityScopeWithDB(c, lookup, "gb_channel.owner_dept_id", "gb_channel.device_id"),
-			datascope.VisibilityScopeWithDB(c, lookup, "ptz_root.owner_dept_id", "ptz_root.device_id")).
+		Scopes(resourceChannelScope(c, resource.PTZ)).
 		Where("gb_channel.id=? AND gb_channel.deleted_at IS NULL", hint.ChannelID).Limit(2).Find(&rows).Error
 	if err != nil {
 		return ptz.Target{}, playauth.ErrDeviceIntentUnavailable

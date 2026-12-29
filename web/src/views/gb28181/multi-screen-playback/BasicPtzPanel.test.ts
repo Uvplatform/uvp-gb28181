@@ -46,6 +46,20 @@ describe("BasicPtzPanel", () => {
     wrapper.unmount();
   });
 
+  it("keeps PTZ disabled on a live-only share even for an operator with the control menu", async () => {
+    const channel = { ...onlineChannel, sharedOnly: true, rights: { live: true, record: false, ptz: false } };
+    const wrapper = mount(BasicPtzPanel, { props: { channel } });
+    await flushPromises();
+    expect(wrapper.get("[data-test=ptz-up]").attributes()).toHaveProperty("disabled");
+    expect(api.getControlCapabilities).not.toHaveBeenCalled();
+    expect(api.controlPtz).not.toHaveBeenCalled();
+    await wrapper.setProps({ channel: { ...channel, rights: { ...channel.rights, ptz: true } } });
+    await flushPromises();
+    expect(api.getControlCapabilities).toHaveBeenCalledWith(channel.id);
+    expect(wrapper.get("[data-test=ptz-up]").attributes()).not.toHaveProperty("disabled");
+    wrapper.unmount();
+  });
+
   it("collapses the controls while keeping the panel header available", async () => {
     const wrapper = mount(BasicPtzPanel, { props: { channel: null } });
 

@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/utils/datascope"
 )
 
@@ -34,4 +35,11 @@ func transactionalVisibleScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 // ⛔ 因此这里查的是 `ch.*`（gb_channel 的列），不是 `s.*`。
 func aliasedChannelVisibleScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 	return datascope.VisibilityScope(c, "ch.owner_dept_id", "ch.device_id")
+}
+
+func resourceDeviceScope(c *gin.Context, action resource.Action) func(*gorm.DB) *gorm.DB {
+	return datascope.ResourceScope(c, "gb_device.owner_dept_id", "gb_device.device_id", "gb_device.id", action, true)
+}
+func resourceChannelScope(c *gin.Context, action resource.Action) func(*gorm.DB) *gorm.DB {
+	return datascope.ResourceScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id", "gb_channel.id", action, false)
 }

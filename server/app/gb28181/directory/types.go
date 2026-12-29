@@ -1,6 +1,7 @@
 package directory
 
 type DirectoryDeviceVO struct {
+	SharedOnly bool   `json:"sharedOnly,omitempty"`
 	ID         uint   `json:"id"`
 	DeviceID   string `json:"deviceId"`
 	Name       string `json:"name"`

@@ -49,6 +49,7 @@ type CatalogQueryRepository interface {
 	ListCatalogFileDates(context.Context, FileQuery, time.Time, time.Time) ([]FileDateCount, error)
 	CatalogOptions(context.Context, FileQuery) (CatalogOptions, error)
 	GetCatalogFile(context.Context, uint64, []uint, bool) (*models.GbRecordingFile, error)
+	GetPlaybackFile(context.Context, uint64, CatalogAccess, uint) (*models.GbRecordingFile, error)
 	DeleteCatalogFile(context.Context, uint64) error
 	ListActiveCatalogSessions(context.Context, []uint, bool) ([]ActiveCatalogSession, error)
 	ListCatalogReconcileStates(context.Context) ([]models.GbRecordingReconcileState, error)
@@ -555,7 +556,7 @@ func (s *CatalogService) ListFiles(ctx context.Context, userID uint, query FileQ
 	if err != nil {
 		return FileDTOPage{}, err
 	}
-	query.AllowedDeptIDs, query.FullAccess = access.DeptIDs, access.FullAccess
+	query.AllowedDeptIDs, query.FullAccess, query.playbackUser = access.DeptIDs, access.FullAccess, userID
 	nodes := s.nodeSnapshot()
 	query.KnownNodeIDs, query.OfflineNodeIDs, query.AccessibleNodeIDs = nodes.known, nodes.offline, nodes.accessible
 	page, err := s.repo.ListCatalogFiles(ctx, query)
@@ -591,7 +592,7 @@ func (s *CatalogService) FileDates(ctx context.Context, userID uint, query FileQ
 	if err != nil {
 		return FileDatesDTO{}, err
 	}
-	query.AllowedDeptIDs, query.FullAccess = access.DeptIDs, access.FullAccess
+	query.AllowedDeptIDs, query.FullAccess, query.playbackUser = access.DeptIDs, access.FullAccess, userID
 	nodes := s.nodeSnapshot()
 	query.KnownNodeIDs, query.OfflineNodeIDs, query.AccessibleNodeIDs = nodes.known, nodes.offline, nodes.accessible
 	rows, err := s.repo.ListCatalogFileDates(ctx, query, startDate, endDate)
@@ -610,7 +611,7 @@ func (s *CatalogService) FileOptions(ctx context.Context, userID uint, query Fil
 	if err != nil {
 		return CatalogOptionsDTO{}, err
 	}
-	query.AllowedDeptIDs, query.FullAccess = access.DeptIDs, access.FullAccess
+	query.AllowedDeptIDs, query.FullAccess, query.playbackUser = access.DeptIDs, access.FullAccess, userID
 	nodes := s.nodeSnapshot()
 	query.KnownNodeIDs, query.OfflineNodeIDs, query.AccessibleNodeIDs = nodes.known, nodes.offline, nodes.accessible
 	result := CatalogOptionsDTO{
@@ -634,7 +635,7 @@ func (s *CatalogService) FileDetail(ctx context.Context, userID uint, fileID uin
 	if err != nil {
 		return FileDTO{}, err
 	}
-	file, err := s.repo.GetCatalogFile(ctx, fileID, access.DeptIDs, access.FullAccess)
+	file, err := s.repo.GetPlaybackFile(ctx, fileID, access, userID)
 	if err != nil {
 		return FileDTO{}, err
 	}
@@ -662,7 +663,7 @@ func (s *CatalogService) IssueAccess(ctx context.Context, userID uint, fileID ui
 	if err != nil {
 		return AccessDTO{}, err
 	}
-	file, err := s.repo.GetCatalogFile(ctx, fileID, access.DeptIDs, access.FullAccess)
+	file, err := s.repo.GetPlaybackFile(ctx, fileID, access, userID)
 	if err != nil {
 		return AccessDTO{}, err
 	}
@@ -697,7 +698,7 @@ func (s *CatalogService) StreamContent(ctx context.Context, writer http.Response
 	if err != nil || id == 0 {
 		return ErrCapabilityInvalid
 	}
-	file, err := s.repo.GetCatalogFile(ctx, id, access.DeptIDs, access.FullAccess)
+	file, err := s.repo.GetPlaybackFile(ctx, id, access, claims.UserID)
 	if errors.Is(err, ErrRecordingFileNotFound) {
 		return ErrCatalogAccessRevoked
 	}

@@ -1,6 +1,7 @@
 import type { DirectoryNode } from "./api";
 
-export type DirectoryView = "administrative" | "department" | "business";
+import { browseView, viewRecord, type BrowseView } from "../components/directoryViews";
+export type DirectoryView = BrowseView;
 
 export interface DirectoryState {
   view: DirectoryView;
@@ -30,14 +31,14 @@ function browserStorage(): DirectoryViewStorage | undefined {
 }
 
 export function normalizeDirectoryView(value: string | null | undefined): DirectoryView {
-  return value === "department" || value === "business" ? value : "administrative";
+  return browseView(value);
 }
 
 export function readDirectoryViewPreference(storage = browserStorage()): DirectoryView {
   try {
     return normalizeDirectoryView(storage?.getItem(directoryViewStorageKey));
   } catch {
-    return "administrative";
+    return "area";
   }
 }
 
@@ -70,8 +71,8 @@ export function persistDirectoryDeviceNodesPreference(visible: boolean, storage 
 export function createDirectoryState(view: DirectoryView = readDirectoryViewPreference()): DirectoryState {
   return {
     view,
-    selectedKey: { administrative: null, department: null, business: null },
-    expandedKeys: { administrative: [], department: [], business: [] },
+    selectedKey: viewRecord<string | null>(() => null),
+    expandedKeys: viewRecord<string[]>(() => []),
     treeKeyword: "",
     listReset: { page: 1, clearSelection: true }
   };

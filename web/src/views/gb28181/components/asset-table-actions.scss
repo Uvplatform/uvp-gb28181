@@ -1,0 +1,98 @@
+/* 设备列表与资源目录共用的操作列和更多菜单。 */
+.uvp-data-table :deep(.uvp-table-actions) {
+  gap: 1px;
+  justify-content: center;
+  white-space: nowrap;
+}
+.uvp-data-table :deep(.uvp-table-action) {
+  flex: 0 0 auto;
+  gap: 3px;
+  padding-inline: 4px;
+  line-height: 1;
+}
+.uvp-data-table :deep(.uvp-table-action .arco-link-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 0;
+  line-height: 0;
+}
+.uvp-data-table :deep(.uvp-table-action .arco-link-icon svg) {
+  display: block;
+}
+
+.gb-asset-table :deep(.uvp-table-action--preview) {
+  color: #2563eb;
+}
+.gb-asset-table :deep(.uvp-table-action--preview:hover) {
+  color: #1d4ed8;
+  background: rgb(37 99 235 / 8%);
+}
+.gb-asset-table :deep(.uvp-table-action--more) {
+  color: #475569;
+}
+.gb-asset-table :deep(.uvp-table-action--more:hover) {
+  color: #334155;
+  background: rgb(71 85 105 / 8%);
+}
+.gb-asset-table :deep(.uvp-table-action--detail) {
+  color: #c026d3;
+}
+.gb-asset-table :deep(.uvp-table-action--detail:hover) {
+  color: #a21caf;
+  background: rgb(192 38 211 / 8%);
+}
+
+:global(body[arco-theme="dark"] .uvp-data-table.gb-asset-table .uvp-table-action--preview) {
+  color: #60a5fa;
+}
+:global(body[arco-theme="dark"] .uvp-data-table.gb-asset-table .uvp-table-action--more) {
+  color: #94a3b8;
+}
+:global(body[arco-theme="dark"] .uvp-data-table.gb-asset-table .uvp-table-action--detail) {
+  color: #f0abfc;
+}
+:global(.arco-dropdown:has(.device-action-menu-item)) {
+  padding: 4px;
+  background: var(--uvp-panel-bg);
+  border: 1px solid var(--uvp-panel-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 26px -16px rgb(15 23 42 / 40%);
+}
+:global(.arco-dropdown:has(.device-action-menu-item) .arco-dropdown-list) {
+  padding: 0;
+}
+:global(.arco-dropdown:has(.device-action-menu-item) .device-action-menu-item) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 112px;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 13px;
+  line-height: 32px;
+  color: var(--uvp-text-secondary);
+  border-radius: 6px;
+}
+:global(.device-action-menu-item > .arco-dropdown-option-content) {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: inherit;
+}
+:global(.arco-dropdown:has(.device-action-menu-item) .device-action-menu-item:hover) {
+  color: var(--uvp-brand-strong);
+  background: color-mix(in srgb, var(--uvp-brand) 7%, var(--uvp-list-toolbar-bg));
+}
+
+/* 「更多」菜单里的危险项（删除设备 / 删除通道）：跟上面几条日志项之间加一道分隔线，
+   文字压在红色上，hover 也保持红 —— 别让它在菜单里看着跟「维护记录」一个分量。 */
+:global(.arco-dropdown:has(.device-action-menu-item) .device-delete-menu-item) {
+  margin-top: 4px;
+  color: var(--uvp-danger);
+  box-shadow: inset 0 1px 0 var(--uvp-panel-border);
+}
+:global(.arco-dropdown:has(.device-action-menu-item) .device-delete-menu-item:hover) {
+  color: var(--uvp-danger);
+  background: color-mix(in srgb, var(--uvp-danger) 8%, transparent);
+}

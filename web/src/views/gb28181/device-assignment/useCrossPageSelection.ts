@@ -1,4 +1,4 @@
-import { computed, ref } from "vue";
+import { computed, ref, shallowReactive, shallowRef } from "vue";
 
 export interface SelectionDevice {
   id: number;
@@ -12,61 +12,47 @@ export interface OperationResultIds {
   failed?: number[];
 }
 
-export function useCrossPageSelection() {
-  const selected = new Map<number, SelectionDevice>();
-  const visiblePage = ref<SelectionDevice[]>([]);
-  const selectedVersion = ref(0);
+export function useCrossPageSelection<T extends SelectionDevice = SelectionDevice>() {
+  const selected = shallowReactive(new Map<number, T>());
+  const visiblePage = shallowRef<T[]>([]);
   const unavailableIds = ref<number[]>([]);
 
-  const selectedDevices = computed(() => {
-    void selectedVersion.value;
-    return [...selected.values()];
-  });
+  const selectedDevices = computed(() => [...selected.values()]);
   const selectedIds = computed(() => selectedDevices.value.map(item => item.id));
   const selectedCount = computed(() => selectedDevices.value.length);
   const currentPageKeys = computed(() => visiblePage.value.filter(item => selected.has(item.id)).map(item => item.id));
   const hiddenCount = computed(() => selectedCount.value - currentPageKeys.value.length);
 
-  const touch = () => {
-    selectedVersion.value += 1;
-  };
-
-  const add = (device: SelectionDevice) => {
+  const add = (device: T) => {
     selected.set(device.id, device);
-    touch();
   };
 
   const remove = (deviceId: number) => {
-    if (selected.delete(deviceId)) touch();
+    selected.delete(deviceId);
   };
 
   const clear = () => {
-    if (!selected.size) return;
     selected.clear();
-    touch();
   };
 
-  const setVisiblePage = (devices: SelectionDevice[]) => {
+  const setVisiblePage = (devices: T[]) => {
     visiblePage.value = devices;
     for (const device of devices) {
       if (selected.has(device.id)) selected.set(device.id, device);
     }
-    touch();
   };
 
-  const applyPageSelection = (devices: SelectionDevice[], checkedIds: number[]) => {
+  const applyPageSelection = (devices: T[], checkedIds: number[]) => {
     setVisiblePage(devices);
     const checked = new Set(checkedIds);
     for (const device of devices) {
       if (checked.has(device.id)) selected.set(device.id, device);
       else selected.delete(device.id);
     }
-    touch();
   };
 
   const applyOperationResult = (result: OperationResultIds) => {
     for (const id of [...(result.changed ?? []), ...(result.skipped ?? [])]) selected.delete(id);
-    touch();
   };
 
   const removeUnavailable = (ids: number[]) => {
@@ -76,7 +62,6 @@ export function useCrossPageSelection() {
       current.add(id);
     }
     unavailableIds.value = [...current];
-    touch();
   };
 
   return {

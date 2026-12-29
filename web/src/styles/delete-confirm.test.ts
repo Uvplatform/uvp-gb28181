@@ -40,6 +40,10 @@ const MODAL_DELETE_EXCEPTIONS: Record<string, { count: number; reason: string }>
       "① 设备列表行内「更多」里的删除设备（工作区顶部那个「更多」复用同一入口）；" +
       "② 通道列表行内「更多」里的删除通道 —— 2026-12-11 收进菜单后新增，同为结构限制。"
   },
+  "src/views/gb28181/resources/index.vue": {
+    count: 1,
+    reason: "目录树的删除入口仅在节点下拉菜单中，选中后菜单卸载，与级联业务目录共用弹窗确认方式。"
+  },
   "src/views/gb28181/cascade/BusinessGroupManager.vue": {
     count: 2,
     reason:

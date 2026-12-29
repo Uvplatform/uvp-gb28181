@@ -20,6 +20,7 @@ import (
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/play"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/scheduler"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/middleware"
@@ -287,7 +288,7 @@ func (pc *PlayController) feedbackChannelVisible(c *gin.Context, deviceID, chann
 	var count int64
 	err := lookup.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
 		Joins("JOIN gb_device feedback_root ON feedback_root.device_id = gb_channel.device_id AND feedback_root.deleted_at IS NULL").
-		Scopes(datascope.VisibilityScopeWithDB(c, lookup, "gb_channel.owner_dept_id", "gb_channel.device_id")).
+		Scopes(resourceChannelScope(c, resource.Live)).
 		Where("gb_channel.device_id = ? AND gb_channel.channel_id = ? AND gb_channel.deleted_at IS NULL", deviceID, channelID).
 		Count(&count).Error
 	return err == nil && count == 1
@@ -510,7 +511,7 @@ func (pc *PlayController) authorizedChannel(c *gin.Context, deviceID, channelID 
 	result := lookup.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
 		Select("play_root.access_epoch, gb_channel.owner_dept_id AS channel_owner_dept_id, play_root.owner_dept_id AS root_owner_dept_id").
 		Joins("JOIN gb_device play_root ON play_root.device_id = gb_channel.device_id AND play_root.deleted_at IS NULL").
-		Scopes(datascope.VisibilityScopeWithDB(c, lookup, "gb_channel.owner_dept_id", "gb_channel.device_id")).
+		Scopes(resourceChannelScope(c, resource.Live)).
 		Where("gb_channel.device_id = ? AND gb_channel.channel_id = ? AND gb_channel.deleted_at IS NULL", deviceID, channelID).
 		Limit(2).Find(&rows)
 	if result.Error != nil {

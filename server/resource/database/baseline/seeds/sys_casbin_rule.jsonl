@@ -543,3 +543,8 @@
 {"id": 10378, "ptype": "p", "v0": "role_3", "v1": "/api/gb28181/cloud-recordings/files/dates", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 10379, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/snapshot-tasks", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 10380, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/snapshot-tasks/:sessionId", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
+{"id": 10388, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/resources/cascade-preview", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
+{"id": 10389, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/resources", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
+{"id": 10390, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/resources/grants", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
+{"id": 10391, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/resources/grants", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
+{"id": 10392, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/resources", "v2": "POST", "v3": "*", "v4": "", "v5": ""}

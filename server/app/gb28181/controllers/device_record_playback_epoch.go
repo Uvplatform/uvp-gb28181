@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	gbplayback "uvplatform.com/uvp-gb28181/app/gb28181/playback"
-	"uvplatform.com/uvp-gb28181/app/utils/datascope"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 )
 
 // The same SQL row supplies visibility, target identity and the original epoch.
@@ -36,8 +36,7 @@ func (dc *DeviceMgmtController) loadPlaybackTarget(c *gin.Context, channelID uin
 		playback_root.ip AS root_ip, playback_root.port AS root_port, playback_root.transport AS root_transport,
 		playback_root.status AS root_status, playback_root.zlm_node_id AS root_node_id`).
 		Joins("JOIN gb_device playback_root ON playback_root.device_id = gb_channel.device_id AND playback_root.deleted_at IS NULL").
-		Scopes(datascope.VisibilityScopeWithDB(c, lookup, "gb_channel.owner_dept_id", "gb_channel.device_id"),
-			datascope.VisibilityScopeWithDB(c, lookup, "playback_root.owner_dept_id", "playback_root.device_id")).
+		Scopes(resourceChannelScope(c, resource.Record)).
 		Where("gb_channel.id = ? AND gb_channel.deleted_at IS NULL", channelID).Limit(2).Find(&rows)
 	if result.Error != nil {
 		writePlaybackFailure(c, http.StatusServiceUnavailable, playbackFailure, "查询回放权限失败", "unavailable", "service_unavailable")

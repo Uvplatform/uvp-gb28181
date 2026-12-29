@@ -9,6 +9,7 @@ import {
   type MapDirectoryChannel,
   type PageResult
 } from "../api";
+import { isLocalView } from "../../components/directoryViews";
 import type { DirectoryState } from "../directoryState";
 
 export type MapChannelSelection = Pick<MapDirectoryChannel, "id" | "deviceId">;
@@ -81,7 +82,10 @@ export function useMapDirectory(
       const res = await listMapBranch({
         ...props.resourceFilter,
         ...(node.device
-          ? { deviceId: node.device.deviceId }
+          ? {
+              deviceId: node.device.deviceId,
+              ...(isLocalView(view.value) ? { directoryView: view.value, directoryKey: node.key } : {})
+            }
           : { directoryView: "administrative" as const, directoryKey: node.meta?.directKey }),
         page,
         focusId
@@ -145,7 +149,8 @@ export function useMapDirectory(
     const path = findPath(tree.value, n => n.key === parent.key);
     const withinScope =
       props.selectedDeviceId != null
-        ? parent.device?.id === props.selectedDeviceId
+        ? parent.device?.id === props.selectedDeviceId &&
+          (!isLocalView(view.value) || !scope || Boolean(path?.some(n => n.key === scope)))
         : !scope || Boolean(path?.some(n => n.key === scope));
     select(channel, parent, withinScope);
     selectedId.value = channel.id;
@@ -178,7 +183,16 @@ export function useMapDirectory(
       Boolean(branches.get(node.key)?.data?.list.some(row => row.id === target.id));
     const hit = findPath(subtree ? [subtree] : tree.value, match)?.at(-1);
     let key = hit?.key;
-    if (!key && view.value === "administrative") {
+    if (isLocalView(view.value) && !branches.get(key || "")?.data?.list.some(row => row.id === target.id)) {
+      try {
+        const res = await findMapChannelParent(target.id, props.resourceFilter, view.value);
+        if (version !== action) return;
+        if (res.code === 0) key = res.data?.key;
+      } catch {
+        if (version === action) Message.warning("未能找到通道所属目录");
+        return;
+      }
+    } else if (!key && view.value === "administrative") {
       try {
         const res = await findMapChannelParent(target.id, props.resourceFilter);
         if (version !== action) return;

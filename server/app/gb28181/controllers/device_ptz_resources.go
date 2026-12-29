@@ -11,12 +11,14 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
 	"uvplatform.com/uvp-gb28181/app/utils/logging"
 	"uvplatform.com/uvp-gb28181/app/utils/response"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/plugin/dbresolver"
 
@@ -24,6 +26,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/ptz"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	basemodels "uvplatform.com/uvp-gb28181/app/models"
 )
@@ -188,7 +191,7 @@ func (dc *DeviceMgmtController) loadHomePositionChannel(c *gin.Context) (*gbmode
 		return nil, homePositionFailure(http.StatusInternalServerError, ptz.ErrorCodeHomePositionInternal, "数据库未就绪", nil)
 	}
 	var channel gbmodels.GbChannel
-	result := db.WithContext(c.Request.Context()).Clauses(dbresolver.Write).Scopes(visibleScope(c)).Where("id = ?", id).Limit(1).Find(&channel)
+	result := db.WithContext(c.Request.Context()).Clauses(dbresolver.Write).Scopes(resourceChannelScope(c, resource.PTZ)).Where("id = ?", id).Limit(1).Find(&channel)
 	if result.Error != nil {
 		return nil, homePositionFailure(http.StatusInternalServerError, ptz.ErrorCodeHomePositionInternal, "查询通道失败", result.Error)
 	}
@@ -200,7 +203,7 @@ func (dc *DeviceMgmtController) loadHomePositionChannel(c *gin.Context) (*gbmode
 
 func (dc *DeviceMgmtController) loadHomePositionTarget(c *gin.Context, channel *gbmodels.GbChannel) (ptz.Target, *homePositionHTTPFailure) {
 	var device gbmodels.GbDevice
-	result := dc.db().WithContext(c.Request.Context()).Clauses(dbresolver.Write).Scopes(visibleScope(c)).
+	result := dc.db().WithContext(c.Request.Context()).Clauses(dbresolver.Write).Scopes(resourceDeviceScope(c, resource.PTZ)).
 		Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
 	if result.Error != nil {
 		return ptz.Target{}, homePositionFailure(http.StatusInternalServerError, ptz.ErrorCodeHomePositionInternal, "查询所属设备失败", result.Error)
@@ -255,11 +258,14 @@ func homePositionOperationFailure(err error) *homePositionHTTPFailure {
 }
 
 func (dc *DeviceMgmtController) loadPTZTarget(c *gin.Context, channel *gbmodels.GbChannel) (ptz.Target, bool) {
+	return dc.permittedPTZTarget(c, channel, visibleScope(c))
+}
+func (dc *DeviceMgmtController) permittedPTZTarget(c *gin.Context, channel *gbmodels.GbChannel, scope func(*gorm.DB) *gorm.DB) (ptz.Target, bool) {
 	if channel == nil {
 		return ptz.Target{}, false
 	}
 	var device gbmodels.GbDevice
-	result := dc.db().WithContext(c.Request.Context()).Scopes(visibleScope(c)).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
+	result := dc.db().WithContext(c.Request.Context()).Scopes(scope).Where("device_id = ?", channel.DeviceID).Limit(1).Find(&device)
 	if result.Error != nil || result.RowsAffected == 0 {
 		dc.FailAndAbort(c, "所属设备不存在或无权限", result.Error)
 		return ptz.Target{}, false
@@ -297,11 +303,11 @@ func (dc *DeviceMgmtController) executePTZExtendedResourceAs(c *gin.Context, pro
 		c.JSON(503, gin.H{"code": 503, "message": "PTZ Service 未就绪"})
 		return
 	}
-	channel, ok := dc.ptzChannel(c)
+	channel, ok := dc.permittedChannel(c, resourceChannelScope(c, resource.PTZ))
 	if !ok {
 		return
 	}
-	target, ok := dc.loadPTZTarget(c, channel)
+	target, ok := dc.permittedPTZTarget(c, channel, resourceDeviceScope(c, resource.PTZ))
 	if !ok {
 		return
 	}
@@ -507,11 +513,11 @@ func (dc *DeviceMgmtController) CreateCruiseTrack(c *gin.Context) {
 		dc.FailAndAbort(c, "巡航停留时间必须在 0-4095 秒之间", nil)
 		return
 	}
-	channel, ok := dc.ptzChannel(c)
+	channel, ok := dc.permittedChannel(c, resourceChannelScope(c, resource.PTZ))
 	if !ok {
 		return
 	}
-	target, ok := dc.loadPTZTarget(c, channel)
+	target, ok := dc.permittedPTZTarget(c, channel, resourceDeviceScope(c, resource.PTZ))
 	if !ok {
 		return
 	}

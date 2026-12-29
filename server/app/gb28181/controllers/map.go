@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/controllers"
-	gbdirectory "uvplatform.com/uvp-gb28181/app/gb28181/directory"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/gb28181/subscribe"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/models"
@@ -51,7 +51,7 @@ func applyMapFilters(c *gin.Context, db *gorm.DB, q *gorm.DB) *gorm.DB {
 	if c.Query("assetKind") == "device" {
 		dt := strings.TrimSpace(c.Query("deviceType"))
 		if dt != "" || c.Query("status") != "" || strings.TrimSpace(c.Query("q")) != "" {
-			devices := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(visibleScope(c))
+			devices := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(resourceDeviceScope(c, resource.Browse))
 			devices = filterDirectoryDevices(c, devices)
 			if dt != "" {
 				kind, valid := gbmodels.NormalizeDeviceType(dt)
@@ -81,29 +81,6 @@ func applyMapFilters(c *gin.Context, db *gorm.DB, q *gorm.DB) *gorm.DB {
 		}
 	}
 	return q
-}
-
-func applyMapDirectoryFilter(c *gin.Context, db *gorm.DB, q *gorm.DB) (*gorm.DB, error) {
-	if c.Query("directoryView") == "" && c.Query("directoryKey") == "" {
-		return q, nil
-	}
-	if c.Query("nodeId") != "" {
-		return q, gbdirectory.ErrDirectoryFilterInvalid
-	}
-	scope, err := resolveDirectoryDeviceScope(c, db)
-	if err != nil {
-		return q, err
-	}
-	if scope.ChannelIDs != nil {
-		if len(scope.ChannelIDs) == 0 {
-			return q.Where("1=0"), nil
-		}
-		return q.Where("gb_channel.id IN ?", scope.ChannelIDs), nil
-	}
-	if len(scope.Codes) == 0 {
-		return q.Where("1=0"), nil
-	}
-	return q.Where("gb_channel.device_id IN ?", scope.Codes), nil
 }
 
 type markerVO struct {
@@ -186,10 +163,10 @@ func (mc *MapController) Markers(c *gin.Context) {
 		limit = 500
 	}
 
-	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(datascope.VisibilityScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id")).
+	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(resourceChannelScope(c, resource.Browse)).
 		Where(mapLocatedCondition)
 	q = applyMapFilters(c, db, q)
-	q, err := applyMapDirectoryFilter(c, db, q)
+	q, err := applyChannelDirectoryFilter(c, db, q)
 	if err != nil {
 		mc.Fail(c, "目录筛选参数错误", err, 400)
 		return
@@ -274,7 +251,7 @@ type mapTreeDevice struct {
 //
 // ⛔ 必须来自库查询，不能拿 /map/markers 的结果反推：markers 是**按视野**过滤的，
 // 用它建树的话用户一拖地图，左侧就凭空出现/消失一批设备，树完全无法当索引用。
-// ⛔ 过滤口径与 markers **逐条一致**（同一个 applyMapFilters + applyMapDirectoryFilter），
+// ⛔ 过滤口径与 markers **逐条一致**（同一个 applyMapFilters + applyChannelDirectoryFilter），
 // 否则会出现本仓最忌讳的"地图上有点、左侧树里没有"两套口径。
 func (mc *MapController) ChannelTree(c *gin.Context) {
 	db := mc.db()
@@ -284,9 +261,9 @@ func (mc *MapController) ChannelTree(c *gin.Context) {
 	}
 	// 视野框**不参与**：树是全局索引，跟当前位置无关。
 	base := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).
-		Scopes(datascope.VisibilityScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id"))
+		Scopes(resourceChannelScope(c, resource.Browse))
 	base = applyMapFilters(c, db, base)
-	base, err := applyMapDirectoryFilter(c, db, base)
+	base, err := applyChannelDirectoryFilter(c, db, base)
 	if err != nil {
 		mc.Fail(c, "目录筛选参数错误", err, 400)
 		return
@@ -467,10 +444,10 @@ func (mc *MapController) Clusters(c *gin.Context) {
 	minLng, _ := strconv.ParseFloat(c.Query("minLng"), 64)
 	maxLng, _ := strconv.ParseFloat(c.Query("maxLng"), 64)
 
-	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(datascope.VisibilityScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id")).
+	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(resourceChannelScope(c, resource.Browse)).
 		Where(mapLocatedCondition)
 	q = applyMapFilters(c, db, q)
-	q, err := applyMapDirectoryFilter(c, db, q)
+	q, err := applyChannelDirectoryFilter(c, db, q)
 	if err != nil {
 		mc.Fail(c, "目录筛选参数错误", err, 400)
 		return
@@ -568,9 +545,9 @@ func (mc *MapController) NoCoordCount(c *gin.Context) {
 		mc.FailAndAbort(c, "DB 未就绪", nil)
 		return
 	}
-	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(datascope.VisibilityScope(c, "gb_channel.owner_dept_id", "gb_channel.device_id"))
+	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(resourceChannelScope(c, resource.Browse))
 	q = applyMapFilters(c, db, q)
-	q, err := applyMapDirectoryFilter(c, db, q)
+	q, err := applyChannelDirectoryFilter(c, db, q)
 	if err != nil {
 		mc.Fail(c, "目录筛选参数错误", err, 400)
 		return

@@ -4,6 +4,25 @@ import { useCrossPageSelection, type SelectionDevice } from "./useCrossPageSelec
 const device = (id: number): SelectionDevice => ({ id, deviceId: `D${id}`, name: `设备 ${id}` });
 
 describe("useCrossPageSelection", () => {
+  it("updates already rendered checkboxes on the same page without reloading its rows", () => {
+    const selection = useCrossPageSelection();
+    const rows = [device(1), device(2)];
+    selection.add(device(3));
+    selection.setVisiblePage(rows);
+    expect(selection.currentPageKeys.value).toEqual([]);
+
+    selection.add(rows[0]);
+    expect(selection.currentPageKeys.value).toEqual([1]);
+    expect(selection.hiddenCount.value).toBe(1);
+    selection.applyPageSelection(rows, [1, 2]);
+    expect(selection.currentPageKeys.value).toEqual([1, 2]);
+    selection.remove(1);
+    expect(selection.currentPageKeys.value).toEqual([2]);
+    selection.clear();
+    expect(selection.currentPageKeys.value).toEqual([]);
+    expect(selection.hiddenCount.value).toBe(0);
+  });
+
   it("accumulates devices across pages and removes only the current page cancellation", () => {
     const selection = useCrossPageSelection();
     selection.applyPageSelection([device(1), device(2)], [1]);

@@ -16,6 +16,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/civilcode"
 	gbdirectory "uvplatform.com/uvp-gb28181/app/gb28181/directory"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	basemodels "uvplatform.com/uvp-gb28181/app/models"
 )
@@ -38,13 +39,17 @@ func (dc *DirectoryController) SetDB(provider func() *gorm.DB) { dc.db = provide
 
 func (dc *DirectoryController) Tree(c *gin.Context) {
 	view := c.Query("view")
-	if view != "national" && view != "administrative" && view != "department" && view != "business" && view != "custom" {
+	if view != "devices" && !resource.Local(view) && view != "national" && view != "administrative" && view != "department" && view != "business" && view != "custom" {
 		dc.Fail(c, "目录视图参数错误", nil, http.StatusBadRequest)
 		return
 	}
 	db := dc.db()
 	if db == nil {
 		dc.Fail(c, "DB 未就绪", nil, http.StatusServiceUnavailable)
+		return
+	}
+	if view == "devices" || resource.Local(view) {
+		dc.localTree(c, db, view)
 		return
 	}
 	var tree []gbdirectory.DirectoryNodeVO

@@ -15,7 +15,7 @@ export type OnlineStatus = "online" | "offline";
 export type AssetKind = "channel" | "device";
 export type ProtocolOverride = "auto" | "2016" | "2022";
 export type ProtocolVersionSource = "register" | "override" | "history" | "default" | string;
-export type DirectoryView = "national" | "administrative" | "department" | "business" | "custom";
+export type DirectoryView = "national" | "custom" | import("../components/directoryViews").BrowseView;
 
 export interface DirectoryNode {
   key: string;
@@ -32,6 +32,7 @@ export interface DirectoryNode {
 }
 
 export interface DirectoryDevice {
+  sharedOnly?: boolean;
   id: number;
   deviceId: string;
   name: string;
@@ -41,6 +42,7 @@ export interface DirectoryDevice {
 }
 
 export interface DirectoryQuery {
+  mediaUse?: "live" | "record";
   directoryView?: DirectoryView;
   directoryKey?: string;
 }
@@ -93,6 +95,8 @@ export interface CatalogNode {
 }
 
 export interface DeviceVO {
+  sharedOnly?: boolean;
+  directoryCount?: number;
   id: number;
   deviceId: string;
   name: string;
@@ -294,6 +298,9 @@ export interface DeviceSubscription {
 }
 
 export interface ChannelVO {
+  rights?: { live: boolean; record: boolean; ptz: boolean };
+  ownerDeptId?: number;
+  sharedOnly?: boolean;
   id: number;
   videoShare?: ChannelVideoShareState;
   /**
@@ -507,6 +514,7 @@ export const listCatalogRoots = () =>
   http.request<BaseResult<{ list: CatalogNode[]; total: number }>>("get", baseUrlApi("gb28181/device-mgmt/catalog/tree"));
 
 export interface DirectoryResourceFilter {
+  mediaUse?: "live" | "record";
   locatedOnly?: 1;
   assetKind?: AssetKind;
   q?: string;
@@ -690,9 +698,13 @@ export const listMapBranch = (
     params: { ...params, branch: 1 }
   });
 
-export const findMapChannelParent = (channelParentId: number, filters?: DirectoryResourceFilter) =>
+export const findMapChannelParent = (
+  channelParentId: number,
+  filters?: DirectoryResourceFilter,
+  view: DirectoryView = "administrative"
+) =>
   http.request<BaseResult<{ key: string }>>("get", baseUrlApi("gb28181/device-mgmt/directory/tree"), {
-    params: { ...filters, view: "administrative", channelParentId }
+    params: { ...filters, view, channelParentId }
   });
 
 export interface MapLocationStats {

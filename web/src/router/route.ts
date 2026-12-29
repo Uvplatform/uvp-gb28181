@@ -31,6 +31,7 @@ export const staticRoutes = [
     path: "/",
     redirect: HOME_PATH
   },
+  { path: "/gb28181/device-assignment", redirect: "/gb28181/resources" },
   {
     path: "/login",
     name: "login",

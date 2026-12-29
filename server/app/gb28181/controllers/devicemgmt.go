@@ -25,6 +25,7 @@ import (
 	gbplayback "uvplatform.com/uvp-gb28181/app/gb28181/playback"
 	"uvplatform.com/uvp-gb28181/app/gb28181/ptz"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordquery"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/gb28181/sdp"
 	"uvplatform.com/uvp-gb28181/app/gb28181/upgrade"
 	"uvplatform.com/uvp-gb28181/app/gb28181/videoshare"
@@ -97,6 +98,8 @@ func (dc *DeviceMgmtController) videoShareBatchStatus() VideoShareBatchStatusPro
 }
 
 type channelListRow struct {
+	Rights     *resource.Rights `json:"rights,omitempty"`
+	SharedOnly bool             `json:"sharedOnly,omitempty"`
 	*gbmodels.GbChannel
 	VideoShare *videoshare.StatusSummary `json:"videoShare,omitempty"`
 	// 所属设备名称（设备名 + 用户别名），通道列表页「所属设备」列要显示人看得懂的名字，
@@ -208,6 +211,8 @@ func (dc *DeviceMgmtController) nextPTZSN() int {
 
 // channelStats 单个 channel 的派生聚合
 type deviceVOExtra struct {
+	SharedOnly     bool   `json:"sharedOnly,omitempty"`
+	DirectoryCount *int64 `json:"directoryCount,omitempty"`
 	*gbmodels.GbDevice
 	Online bool `json:"online"`
 	// HasPassword 该设备是否配了独立密码；明文密码永不出接口，前端只凭此值回显状态。
@@ -345,7 +350,8 @@ func (dc *DeviceMgmtController) ListDevices(c *gin.Context) {
 		pageSize = 20
 	}
 
-	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(visibleScope(c))
+	var scopedChannels *gorm.DB
+	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(resourceDeviceScope(c, resourceReadAction(c)))
 
 	q, err := applyAssignmentFilter(q, c.Query("assignment"))
 	if err != nil {
@@ -371,7 +377,10 @@ func (dc *DeviceMgmtController) ListDevices(c *gin.Context) {
 			dc.Fail(c, "目录筛选参数错误", err, status)
 			return
 		}
-		if len(scope.IDs) == 0 {
+		if scope.DeviceQuery != nil {
+			q = q.Where("id IN (?)", scope.DeviceQuery)
+			scopedChannels = scope.ChannelQuery
+		} else if len(scope.IDs) == 0 {
 			q = q.Where("1=0")
 		} else {
 			q = q.Where("id IN ?", scope.IDs)
@@ -496,12 +505,44 @@ func (dc *DeviceMgmtController) ListDevices(c *gin.Context) {
 		return
 	}
 
+	directoryCounts := map[string]int64{}
+	if scopedChannels != nil && len(deviceIDs) > 0 {
+		var rows []struct {
+			DeviceID string
+			Total    int64
+		}
+		counts := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(resourceChannelScope(c, resourceReadAction(c))).Where("deleted_at IS NULL AND device_id IN ? AND id IN (?)", deviceIDs, scopedChannels)
+		if dropped := gbconfig.ChannelTypeFilter(); len(dropped) > 0 {
+			counts = counts.Where("channel_type NOT IN ?", dropped)
+		}
+		if err := counts.Select("device_id,COUNT(*) AS total").Group("device_id").Scan(&rows).Error; err != nil {
+			dc.FailAndAbort(c, "统计目录通道失败", err)
+			return
+		}
+		for _, r := range rows {
+			directoryCounts[r.DeviceID] = r.Total
+		}
+	}
+	owned, err := ownedResources(c, db, deviceIDs)
+	if err != nil {
+		dc.FailAndAbort(c, "读取设备归属失败", err)
+		return
+	}
 	vos := make([]deviceVOExtra, 0, len(list))
 	for i := range list {
 		d := list[i]
 		stats := statsByDevice[d.DeviceID]
+		var count *int64
+		if scopedChannels != nil {
+			v := directoryCounts[d.DeviceID]
+			count = &v
+		}
+		shared := owned != nil && !owned[d.DeviceID]
+		if shared {
+			d = resourceDeviceSummary(d)
+		}
 		vos = append(vos, deviceVOExtra{
-			GbDevice:           &d,
+			GbDevice: &d, SharedOnly: shared, DirectoryCount: count,
 			Online:             d.Status == gbmodels.DeviceStatusOnline,
 			HasPassword:        strings.TrimSpace(d.Password) != "",
 			ChannelCount:       stats.total,
@@ -556,7 +597,7 @@ func (dc *DeviceMgmtController) channelAggregates(c *gin.Context, db *gorm.DB, d
 	}
 	var rows []aggregateRow
 	err := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).
-		Scopes(visibleScope(c)).
+		Scopes(resourceChannelScope(c, resourceReadAction(c))).
 		Select("device_id, COUNT(*) AS total, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS online", gbmodels.ChannelStatusOnline).
 		Where("device_id IN ?", deviceIDs).
 		Group("device_id").
@@ -644,28 +685,11 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 		pageSize = 40
 	}
 
-	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(visibleScope(c))
-	if c.Query("directoryView") != "" || c.Query("directoryKey") != "" {
-		if c.Query("nodeId") != "" {
-			dc.Fail(c, "新旧目录参数不能同时使用", nil, http.StatusBadRequest)
-			return
-		}
-		scope, err := resolveDirectoryDeviceScope(c, db)
-		if err != nil {
-			dc.Fail(c, "目录筛选参数错误", err, http.StatusBadRequest)
-			return
-		}
-		if scope.ChannelIDs != nil {
-			if len(scope.ChannelIDs) == 0 {
-				q = q.Where("1=0")
-			} else {
-				q = q.Where("id IN ?", scope.ChannelIDs)
-			}
-		} else if len(scope.Codes) == 0 {
-			q = q.Where("1=0")
-		} else {
-			q = q.Where("device_id IN ?", scope.Codes)
-		}
+	q := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(resourceChannelScope(c, resourceReadAction(c)))
+	q, filterErr := applyChannelDirectoryFilter(c, db, q)
+	if filterErr != nil {
+		dc.Fail(c, "目录筛选参数错误", filterErr, http.StatusBadRequest)
+		return
 	}
 	if deviceID := strings.TrimSpace(c.Query("deviceId")); deviceID != "" {
 		q = q.Where("device_id = ?", deviceID)
@@ -720,27 +744,48 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 		return
 	}
 
+	codes := make([]string, 0, len(list))
+	for _, ch := range list {
+		codes = append(codes, ch.DeviceID)
+	}
+	owned, err := ownedResources(c, db, codes)
+	if err != nil {
+		dc.FailAndAbort(c, "读取通道归属失败", err)
+		return
+	}
 	rows := make([]channelListRow, len(list))
 	for i := range list {
+		rows[i].SharedOnly = owned != nil && !owned[list[i].DeviceID]
+		if rows[i].SharedOnly {
+			list[i] = resource.ChannelSummary(list[i])
+		}
 		rows[i].GbChannel = &list[i]
+	}
+	if err := sharedChannelRights(c, db, rows); err != nil {
+		dc.FailAndAbort(c, "读取通道权限失败", err)
+		return
 	}
 	dc.fillChannelDeviceNames(c, db, rows)
 	dc.fillChannelTalkStates(c, db, rows)
 	if provider, actorID := dc.videoShareBatchStatus(), dc.GetCurrentUserID(c); provider != nil && actorID != 0 && len(list) > 0 {
-		channelIDs := make([]uint, len(list))
+		channelIDs := make([]uint, 0, len(list))
 		for i := range list {
-			channelIDs[i] = list[i].ID
+			if !rows[i].SharedOnly {
+				channelIDs = append(channelIDs, list[i].ID)
+			}
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
-		states, err := provider(ctx, channelIDs, actorID)
-		cancel()
-		if err != nil {
-			dc.Fail(c, "读取视频分享状态失败", err, http.StatusServiceUnavailable)
-			return
-		}
-		for i := range rows {
-			if state, ok := states[rows[i].ID]; ok {
-				rows[i].VideoShare = &state
+		if len(channelIDs) > 0 {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+			states, err := provider(ctx, channelIDs, actorID)
+			cancel()
+			if err != nil {
+				dc.Fail(c, "读取视频分享状态失败", err, http.StatusServiceUnavailable)
+				return
+			}
+			for i := range rows {
+				if state, ok := states[rows[i].ID]; ok {
+					rows[i].VideoShare = &state
+				}
 			}
 		}
 	}
@@ -780,7 +825,7 @@ func (dc *DeviceMgmtController) fillChannelDeviceNames(c *gin.Context, db *gorm.
 	}
 	var nameRows []deviceNameRow
 	if err := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).
-		Scopes(visibleScope(c)).
+		Scopes(resourceDeviceScope(c, resourceReadAction(c))).
 		Select("device_id, name, alias").
 		Where("device_id IN ?", codes).
 		Find(&nameRows).Error; err != nil {
@@ -811,9 +856,14 @@ func (dc *DeviceMgmtController) fillChannelTalkStates(c *gin.Context, db *gorm.D
 	if len(rows) == 0 {
 		return
 	}
-	channelIDs := make([]uint, len(rows))
+	channelIDs := make([]uint, 0, len(rows))
 	for i := range rows {
-		channelIDs[i] = rows[i].ID
+		if !rows[i].SharedOnly {
+			channelIDs = append(channelIDs, rows[i].ID)
+		}
+	}
+	if len(channelIDs) == 0 {
+		return
 	}
 	type talkStateRow struct {
 		ChannelID uint   `gorm:"column:channel_id"`

@@ -138,6 +138,7 @@ import MapTrajectoryControls from "./MapTrajectoryControls.vue";
 import ChannelLocationPicker from "./ChannelLocationPicker.vue";
 import ChannelVideoShareControl from "./components/ChannelVideoShareControl.vue";
 import PlayWindow from "../components/PlayWindow.vue";
+import { isLocalView, viewRecord, type BrowseView } from "../components/directoryViews";
 import {
   createDirectoryState,
   directoryQuery,
@@ -149,6 +150,7 @@ import {
 } from "./directoryState";
 import { normalizeProtocolOverride, protocolOverrideAfterSave } from "./protocolOverrideState";
 import { consumeDeviceMgmtReturnSnapshot, saveDeviceMgmtReturnSnapshot } from "../device-record-playback/returnSnapshot";
+import AssetKindSwitch from "../components/AssetKindSwitch.vue";
 import { useDeviceStatusLabel } from "../useDeviceStatusDict";
 import { reportedCharsetText } from "../reportedCharsetText";
 import { DICT_CODE_MEDIA_NODE_STATE, MEDIA_NODE_STATE_LABEL_FALLBACK } from "../mediaNodeState";
@@ -171,7 +173,7 @@ type DeviceListReturnSnapshot = {
   deviceIdFilter: string;
   statusFilter: OnlineStatus | undefined;
   directoryState: DirectoryState;
-  selectedDirectories: Record<"administrative" | "department" | "business", DirectoryNode | null>;
+  selectedDirectories: Record<BrowseView, DirectoryNode | null>;
   page: number;
   listPageSize: number;
   cardPageSize: number;
@@ -231,7 +233,12 @@ const deviceListReturnSnapshot = ref<DeviceListReturnSnapshot | null>(null);
 let restoringDeviceListSnapshot = false;
 let directoryDeviceRequestVersion = 0;
 const channelScope = computed(() =>
-  navigationMode.value === "device" ? { deviceId: deviceIdFilter.value || undefined } : directoryQuery(directoryState.value)
+  navigationMode.value === "device"
+    ? {
+        deviceId: deviceIdFilter.value || undefined,
+        ...(isLocalView(directoryState.value.view) ? directoryQuery(directoryState.value) : {})
+      }
+    : directoryQuery(directoryState.value)
 );
 const keyword = ref("");
 const keywordInput = ref<HTMLInputElement | null>(null);
@@ -249,11 +256,7 @@ const deviceTypeFilter = ref<DeviceType | undefined>();
 const deviceStatusLabel = useDeviceStatusLabel();
 const mediaNodeStateLabel = useDictLabel(DICT_CODE_MEDIA_NODE_STATE, MEDIA_NODE_STATE_LABEL_FALLBACK);
 const directoryState = ref(createDirectoryState());
-const selectedDirectories = ref<Record<"administrative" | "department" | "business", DirectoryNode | null>>({
-  administrative: null,
-  department: null,
-  business: null
-});
+const selectedDirectories = ref<Record<BrowseView, DirectoryNode | null>>(viewRecord<DirectoryNode | null>(() => null));
 const selectedDirectory = computed(() =>
   navigationMode.value === "directory" ? selectedDirectories.value[directoryState.value.view] : null
 );
@@ -1127,6 +1130,7 @@ function deviceSummary(device: DeviceVO): DirectoryDevice {
     alias: device.alias,
     // 带类型：顶部「当前设备」的图标要跟设备类型走，摘要丢了类型就只剩默认的摄像机图标。
     deviceType: device.deviceType,
+    sharedOnly: device.sharedOnly,
     online: device.online
   };
 }
@@ -1140,14 +1144,18 @@ function onDeviceSelect(device: DeviceVO | null) {
   ++directoryDeviceRequestVersion;
   if (device) assetKind.value = "channel";
   navigationMode.value = device ? "device" : "directory";
-  selectedDevice.value = device;
+  selectedDevice.value = device?.sharedOnly ? null : device;
   selectedDeviceSummary.value = device ? deviceSummary(device) : null;
   deviceIdFilter.value = device?.deviceId || "";
-  if (device) clearDirectoryNodeSelection();
-  else syncAssetKindForDirectoryView();
+  if (device) {
+    if (!isLocalView(directoryState.value.view)) clearDirectoryNodeSelection();
+  } else {
+    if (directoryState.value.selectedKey[directoryState.value.view]?.includes(":device:")) clearDirectoryNodeSelection();
+    syncAssetKindForDirectoryView();
+  }
   changeChannelScope();
 }
-async function onDirectoryDeviceSelect(device: DirectoryDevice) {
+async function onDirectoryDeviceSelect(device: DirectoryDevice, node?: DirectoryNode) {
   if (!canViewDevices.value) return;
   // 和设备卡片双击「进入通道」走同一份准备逻辑（留返回快照 + 清列表残留筛选），
   // 顶层筛选条才会是「所属设备: xxx ←」而不是一个 X「清除所属设备筛选」。
@@ -1158,8 +1166,12 @@ async function onDirectoryDeviceSelect(device: DirectoryDevice) {
   selectedDevice.value = null;
   selectedDeviceSummary.value = device;
   deviceIdFilter.value = device.deviceId;
-  clearDirectoryNodeSelection();
+  if (node && isLocalView(directoryState.value.view)) {
+    directoryState.value = selectDirectory(directoryState.value, node.key);
+    selectedDirectories.value = { ...selectedDirectories.value, [directoryState.value.view]: node };
+  } else clearDirectoryNodeSelection();
   changeChannelScope();
+  if (device.sharedOnly) return;
   try {
     const response = await getDevice(device.id);
     if (requestVersion !== directoryDeviceRequestVersion || deviceIdFilter.value !== device.deviceId) return;
@@ -1189,7 +1201,7 @@ function changeChannelScope() {
 }
 async function refreshSelectedDevice() {
   const device = selectedDevice.value;
-  if (!device) return;
+  if (!device || device.sharedOnly) return;
   try {
     const response = await getDevice(device.id);
     if (selectedDevice.value?.id !== device.id) return;
@@ -1286,7 +1298,7 @@ function onDirectoryChannelSelect(channel: MapDirectoryChannel, parent: Director
   if (!canViewDevices.value || viewMode.value !== "map") return;
   // 走到其他分支时，先让地图范围与目标一致。同一分支内定位保留其他点位和统计。
   if (!withinScope) {
-    if (parent.device) void onDirectoryDeviceSelect(parent.device);
+    if (parent.device) void onDirectoryDeviceSelect(parent.device, parent);
     else {
       directoryState.value = selectDirectory(directoryState.value, parent.key);
       onDirectorySelect(parent);
@@ -1385,7 +1397,7 @@ function clearDirectorySelection(refresh = true) {
   selectedRowKeys.value = [];
   if (refresh && canViewDevices.value) changeChannelScope();
 }
-function onDirectoryTreeLoaded(view: "administrative" | "department" | "business", tree: DirectoryNode[]) {
+function onDirectoryTreeLoaded(view: BrowseView, tree: DirectoryNode[]) {
   const selectedKey = directoryState.value.selectedKey[view];
   const node = findDirectoryNode(tree, selectedKey);
   if (!node) return;
@@ -2333,7 +2345,7 @@ function onTrajectorySpeedChange(speed: number) {
  */
 async function applyDefaultMapCenter(initial = false): Promise<boolean> {
   const instance = mapInstance;
-  if (!instance) return false;
+  if (!instance || !canViewDevices.value) return false;
   const version = mapDataSeq;
   const focusVersion = markerFocusSeq;
   try {
@@ -2699,6 +2711,14 @@ function reportLoadError(error: unknown, fallback: string) {
 
 let channelRequestVersion = 0;
 let deviceRequestVersion = 0;
+// Both tables use Arco's record.disabled for row and select-all checkboxes.
+// A role can maintain its own devices and also receive read-only shares.
+function markSharedRows<T extends { id: number; sharedOnly?: boolean }>(rows: T[]): T[] {
+  const shared = new Set(rows.filter(row => row.sharedOnly).map(row => row.id));
+  if (!shared.size) return rows;
+  selectedRowKeys.value = selectedRowKeys.value.filter(id => !shared.has(id));
+  return rows.map(row => (row.sharedOnly ? { ...row, disabled: true } : row));
+}
 async function loadChannelsData(background = false) {
   if (!canViewDevices.value) return;
   const version = ++channelRequestVersion;
@@ -2713,7 +2733,7 @@ async function loadChannelsData(background = false) {
     });
     if (version !== channelRequestVersion) return;
     if (res.code === 0) {
-      channels.value = res.data?.list || [];
+      channels.value = markSharedRows(res.data?.list || []);
       const currentTarget = channels.value.find(channel => channel.id === channelOperationTarget.value?.id);
       if (currentTarget) channelOperationTarget.value = currentTarget;
       total.value = res.data?.total || 0;
@@ -2740,7 +2760,7 @@ async function loadDevicesData(background = false) {
     });
     if (version !== deviceRequestVersion) return;
     if (response.code === 0) {
-      devices.value = response.data?.list || [];
+      devices.value = markSharedRows(response.data?.list || []);
       total.value = response.data?.total || 0;
     }
   } catch (error: any) {
@@ -2856,7 +2876,8 @@ async function refreshStats() {
 
 // 形参只要 id:列表行(ChannelVO)、地图标记点(MapMarker)、聚合里落单的通道(MarkerPoint)
 // 三种来源都会调它,而这里确实只用得到 id。
-async function openChannel(record: { id: number }) {
+async function openChannel(record: { id: number; sharedOnly?: boolean }) {
+  if (record.sharedOnly) return;
   if (!canViewDevices.value) return;
   drawerTarget.value = { type: "channel", id: record.id };
   drawerVisible.value = true;
@@ -2878,6 +2899,10 @@ async function openChannel(record: { id: number }) {
 }
 
 async function openDevice(record: DeviceVO) {
+  if (record.sharedOnly) {
+    showDeviceChannels(record);
+    return;
+  }
   if (!canViewDevices.value) return;
   drawerTarget.value = { type: "device", id: record.id };
   drawerVisible.value = true;
@@ -3272,12 +3297,16 @@ async function handleStopChannel(record: ChannelVO) {
 }
 
 function playChannel(record: ChannelVO) {
+  if (record.rights && !record.rights.live) {
+    Message.warning("该通道未授予实时预览权限");
+    return;
+  }
   if (!canStartPlayback.value) return;
   playbackConsole.open(record);
 }
 
 function openRecordQuery(record: ChannelVO) {
-  if (!canQueryDeviceRecords.value) return;
+  if (!canQueryDeviceRecords.value || record.rights?.record === false) return;
   const returnKey = saveDeviceMgmtReturnSnapshot({
     version: 1,
     viewMode: viewMode.value,
@@ -4066,26 +4095,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="toolbar-actions">
-              <div class="segmented asset-kind-switch" aria-label="资产类型">
-                <button
-                  type="button"
-                  data-asset-kind="device"
-                  :class="{ active: assetKind === 'device' }"
-                  @click="setAssetKind('device')"
-                >
-                  <Cctv :size="14" aria-hidden="true" />
-                  <span>设备</span>
-                </button>
-                <button
-                  type="button"
-                  data-asset-kind="channel"
-                  :class="{ active: assetKind === 'channel' }"
-                  @click="setAssetKind('channel')"
-                >
-                  <Camera :size="14" aria-hidden="true" />
-                  <span>通道</span>
-                </button>
-              </div>
+              <AssetKindSwitch :model-value="assetKind" @update:model-value="setAssetKind" />
               <div class="view-switch" aria-label="展示形态">
                 <button
                   v-for="item in viewOptions"
@@ -4208,10 +4218,17 @@ onUnmounted(() => {
             </div>
             <p>
               {{
-                `${selectedDeviceContext.deviceId}${selectedDevice ? ` · ${endpointText(selectedDevice)}` : " · 正在读取设备信息"}`
+                `${selectedDeviceContext.deviceId}${selectedDeviceContext.sharedOnly ? " · 共享设备，仅显示已授权通道" : selectedDevice ? ` · ${endpointText(selectedDevice)}` : " · 正在读取设备信息"}`
               }}
             </p>
           </div>
+          <a-button
+            v-if="selectedDeviceContext.sharedOnly && canReturnToDeviceList"
+            size="small"
+            class="device-action tone-back"
+            @click="returnToDeviceList"
+            ><ArrowLeft :size="14" />返回设备列表</a-button
+          >
           <div v-if="selectedDevice" class="device-context-actions" role="group" aria-label="设备操作">
             <!-- 双击下钻进来才有「回去」可言。放在操作组第一格而不是标题左边：
                  窄屏下整组会换行并整体缩进，多插一个独立元素会把这套对齐顶歪。 -->
@@ -4355,7 +4372,7 @@ onUnmounted(() => {
             row-key="id"
             :scroll="{ x: 2120, y: '85%' }"
             :row-selection="{ type: 'checkbox', showCheckedAll: true }"
-            class="uvp-data-table"
+            class="uvp-data-table gb-asset-table"
             @page-change="onPageChange"
             @page-size-change="onPageSizeChange"
             @row-dblclick="onChannelDblclick"
@@ -4401,7 +4418,7 @@ onUnmounted(() => {
                       <span class="status-dot"></span>
                       <span>{{ deviceStatusLabel(record.status === 1) }}</span>
                     </span>
-                    <span v-if="isChannelPlaying(record)" class="status-inline playing">
+                    <span v-if="!record.sharedOnly && isChannelPlaying(record)" class="status-inline playing">
                       <span class="status-dot"></span>
                       <span>直播中</span>
                     </span>
@@ -4431,7 +4448,8 @@ onUnmounted(() => {
               </a-table-column>
               <a-table-column title="流传输模式" :width="150">
                 <template #cell="{ record }">
-                  <template v-if="canEditTransport">
+                  <span v-if="record.sharedOnly">—</span>
+                  <template v-else-if="canEditTransport">
                     <a-select
                       :model-value="record.streamTransport || 'UDP'"
                       size="small"
@@ -4448,7 +4466,7 @@ onUnmounted(() => {
               </a-table-column>
               <a-table-column title="摄像头类型" :width="150">
                 <template #cell="{ record }">
-                  <template v-if="canEditChannel">
+                  <template v-if="canEditChannel && !record.sharedOnly">
                     <a-select
                       :model-value="String(record.ptzType || 0)"
                       size="small"
@@ -4466,7 +4484,7 @@ onUnmounted(() => {
 
               <a-table-column title="音频" :width="90" align="center">
                 <template #cell="{ record }">
-                  <template v-if="canEditChannel">
+                  <template v-if="canEditChannel && !record.sharedOnly">
                     <a-switch
                       :model-value="record.audioEnabled"
                       size="small"
@@ -4480,7 +4498,8 @@ onUnmounted(() => {
               </a-table-column>
               <a-table-column title="按需直播" :width="90" align="center">
                 <template #cell="{ record }">
-                  <template v-if="canEditChannel">
+                  <span v-if="record.sharedOnly">—</span>
+                  <template v-else-if="canEditChannel">
                     <a-switch
                       :model-value="record.onDemandLive !== false"
                       size="small"
@@ -4497,7 +4516,8 @@ onUnmounted(() => {
                   <!-- 只有开关（列 90px）。「已关闭/录像中」这类文案、以及曾经那颗区分
                        非中性态的小圆点，都会把开关挤到边缘，已一并去掉；状态与失败原因
                        仍在开关自己的 tooltip，读屏走 aria-label。 -->
-                  <div class="cloud-recording-control">
+                  <span v-if="record.sharedOnly">—</span>
+                  <div v-else class="cloud-recording-control">
                     <a-tooltip :content="recordingMeta(record).tooltip || recordingMeta(record).label" position="top">
                       <a-switch
                         :model-value="record.cloudRecordingEnabled"
@@ -4532,7 +4552,7 @@ onUnmounted(() => {
                       <span class="relative text-ellipsis">{{ locationText(record) }}</span>
                     </a-tooltip>
                     <span v-if="positionSourceText(record)" class="coord-source">{{ positionSourceText(record) }}</span>
-                    <a-tooltip v-if="canEditChannel" content="编辑位置 / 填写经纬度" position="top">
+                    <a-tooltip v-if="canEditChannel && !record.sharedOnly" content="编辑位置 / 填写经纬度" position="top">
                       <button
                         class="icon-btn small framed coord-edit-btn"
                         type="button"
@@ -4571,7 +4591,7 @@ onUnmounted(() => {
                       @change="record.videoShare = $event"
                     />
                     <a-link
-                      :disabled="!canStartPlayback"
+                      :disabled="!canStartPlayback || record.rights?.live === false"
                       class="uvp-table-action uvp-table-action--preview"
                       @click="playChannel(record)"
                     >
@@ -4580,7 +4600,7 @@ onUnmounted(() => {
                     </a-link>
                     <!-- 停止紧挨播放：直播中的开关动作放一起，别被「详情」隔开。 -->
                     <a-link
-                      v-if="isChannelPlaying(record)"
+                      v-if="!record.sharedOnly && isChannelPlaying(record)"
                       class="uvp-table-action uvp-table-action--stop"
                       :loading="stoppingChannels.has(record.id)"
                       :disabled="!canStopPlayback"
@@ -4593,18 +4613,22 @@ onUnmounted(() => {
                        藏两层菜单里要多点一次。权限不够时按钮置灰（与播放一致），不藏起来，
                        免得有人以为「没有这个功能」。 -->
                     <a-link
-                      :disabled="!canQueryDeviceRecords"
+                      :disabled="!canQueryDeviceRecords || record.rights?.record === false"
                       class="uvp-table-action uvp-table-action--record"
                       @click="openRecordQuery(record)"
                     >
                       <template #icon><History :size="13" /></template>
                       <span>录像查询</span>
                     </a-link>
-                    <a-link class="uvp-table-action uvp-table-action--detail" @click="openChannel(record)">
+                    <a-link
+                      v-if="!record.sharedOnly"
+                      class="uvp-table-action uvp-table-action--detail"
+                      @click="openChannel(record)"
+                    >
                       <template #icon><Eye :size="13" /></template>
                       <span>详情</span>
                     </a-link>
-                    <a-dropdown trigger="click" position="br">
+                    <a-dropdown v-if="!record.sharedOnly" trigger="click" position="br">
                       <a-link class="uvp-table-action uvp-table-action--more" aria-label="更多通道操作">
                         <template #icon><MoreHorizontal :size="13" /></template>
                         <span>更多</span>
@@ -4650,7 +4674,7 @@ onUnmounted(() => {
             row-key="id"
             :scroll="{ x: 1880, y: '85%' }"
             :row-selection="{ type: 'checkbox', showCheckedAll: true }"
-            class="uvp-data-table device-data-table"
+            class="uvp-data-table device-data-table gb-asset-table"
             @page-change="onPageChange"
             @page-size-change="onPageSizeChange"
             @row-dblclick="onDeviceDblclick"
@@ -4665,7 +4689,7 @@ onUnmounted(() => {
                       <div class="device-name">
                         <span class="cell-primary text-ellipsis">{{ deviceNameText(record) }}</span>
                         <button
-                          v-if="maintenanceActivity.label(record.id)"
+                          v-if="!record.sharedOnly && maintenanceActivity.label(record.id)"
                           class="maintenance-task-link"
                           type="button"
                           :disabled="!canViewMaintenance"
@@ -4697,7 +4721,7 @@ onUnmounted(() => {
               <a-table-column title="状态" :width="110" align="center">
                 <template #cell="{ record }">
                   <button
-                    v-if="canViewTraffic"
+                    v-if="canViewTraffic && !record.sharedOnly"
                     class="status-inline status-trigger"
                     :class="{ online: record.online }"
                     type="button"
@@ -4759,6 +4783,7 @@ onUnmounted(() => {
                       <template #icon><Camera :size="13" /></template><span>通道</span>
                     </a-link>
                     <a-link
+                      v-if="!record.sharedOnly"
                       class="uvp-table-action uvp-table-action--sync"
                       :disabled="refreshingCatalog[record.id] || !record.online || !canRefreshCatalog"
                       @click="handleRefreshDeviceCatalog(record)"
@@ -4768,10 +4793,11 @@ onUnmounted(() => {
                       /></template>
                       <span>刷新</span>
                     </a-link>
-                    <a-link class="uvp-table-action uvp-table-action--detail" @click="openDevice(record)">
+                    <a-tag v-if="record.sharedOnly" size="small">共享</a-tag
+                    ><a-link v-else class="uvp-table-action uvp-table-action--detail" @click="openDevice(record)">
                       <template #icon><Eye :size="13" /></template><span>详情</span>
                     </a-link>
-                    <a-dropdown trigger="click" position="br">
+                    <a-dropdown v-if="!record.sharedOnly" trigger="click" position="br">
                       <a-link class="uvp-table-action uvp-table-action--more" aria-label="更多设备操作">
                         <template #icon><MoreHorizontal :size="13" /></template><span>更多</span>
                       </a-link>
@@ -4849,7 +4875,7 @@ onUnmounted(() => {
                     >
                   </div>
                 </div>
-                <a-tooltip v-if="canViewTraffic" content="运行监控" position="top">
+                <a-tooltip v-if="canViewTraffic && !item.sharedOnly" content="运行监控" position="top">
                   <button
                     class="device-status-ribbon"
                     :class="{ online: item.online }"
@@ -4898,7 +4924,7 @@ onUnmounted(() => {
                   </div>
                 </div>
                 <button
-                  v-if="maintenanceActivity.label(item.id)"
+                  v-if="!item.sharedOnly && maintenanceActivity.label(item.id)"
                   class="maintenance-task-link"
                   type="button"
                   :disabled="!canViewMaintenance"
@@ -4911,81 +4937,85 @@ onUnmounted(() => {
                     ><button class="icon-btn small framed primary" type="button" @click.stop="showDeviceChannels(item)">
                       <Camera :size="13" /></button
                   ></a-tooltip>
-                  <a-tooltip content="查看详情" position="top"
-                    ><button class="icon-btn small framed detail" type="button" @click.stop="openDevice(item)">
-                      <Eye :size="13" /></button
-                  ></a-tooltip>
-                  <a-tooltip :content="item.online ? '刷新通道目录' : '设备离线,无法刷新'" position="top">
-                    <button
-                      class="icon-btn small framed refresh uvp-refresh-btn"
-                      type="button"
-                      :disabled="refreshingCatalog[item.id] || !item.online || !canRefreshCatalog"
-                      @click.stop="handleRefreshDeviceCatalog(item)"
-                    >
-                      <Loader2 v-if="refreshingCatalog[item.id]" :size="13" class="spin" /><RefreshCcw v-else :size="13" />
-                    </button>
-                  </a-tooltip>
-                  <a-tooltip content="订阅管理" position="top"
-                    ><button
-                      class="icon-btn small framed subscription"
-                      type="button"
-                      :disabled="!canManageSubscriptions"
-                      @click.stop="openSubscriptionManager(item)"
-                    >
-                      <Bell :size="13" /></button
-                  ></a-tooltip>
-                  <a-tooltip content="编辑设备" position="top"
-                    ><button
-                      class="icon-btn small framed warning"
-                      type="button"
-                      :disabled="!canEditDevice"
-                      @click.stop="openEditDeviceModal(item)"
-                    >
-                      <Pencil :size="13" /></button
-                  ></a-tooltip>
-                  <a-popconfirm
-                    type="warning"
-                    ok-text="删除"
-                    cancel-text="取消"
-                    :ok-button-props="{ status: 'danger' }"
-                    :disabled="deleting || !canDeleteDevice"
-                    @click.stop
-                    @ok="handleDeleteDevice(item)"
-                  >
-                    <template #content>
-                      <div class="uvp-confirm-title">删除设备？</div>
-                      <div class="uvp-confirm-desc">
-                        即将删除设备「{{ deviceNameText(item) }}（{{ item.deviceId }}）」及其所有通道、目录挂载，此操作不可恢复。
-                      </div>
-                    </template>
-                    <a-tooltip content="删除设备" position="top"
-                      ><button class="icon-btn small framed danger" type="button" :disabled="deleting || !canDeleteDevice">
-                        <Trash2 :size="13" /></button
+                  <a-tag v-if="item.sharedOnly" size="small">共享</a-tag
+                  ><template v-else
+                    ><a-tooltip content="查看详情" position="top"
+                      ><button class="icon-btn small framed detail" type="button" @click.stop="openDevice(item)">
+                        <Eye :size="13" /></button
                     ></a-tooltip>
-                  </a-popconfirm>
-                  <a-dropdown trigger="click" position="br" :popup-max-height="false">
-                    <button
-                      class="icon-btn small framed"
-                      type="button"
-                      aria-label="更多设备操作"
-                      :disabled="!canViewMaintenance && !canViewSipLog"
+                    <a-tooltip :content="item.online ? '刷新通道目录' : '设备离线,无法刷新'" position="top">
+                      <button
+                        class="icon-btn small framed refresh uvp-refresh-btn"
+                        type="button"
+                        :disabled="refreshingCatalog[item.id] || !item.online || !canRefreshCatalog"
+                        @click.stop="handleRefreshDeviceCatalog(item)"
+                      >
+                        <Loader2 v-if="refreshingCatalog[item.id]" :size="13" class="spin" /><RefreshCcw v-else :size="13" />
+                      </button>
+                    </a-tooltip>
+                    <a-tooltip content="订阅管理" position="top"
+                      ><button
+                        class="icon-btn small framed subscription"
+                        type="button"
+                        :disabled="!canManageSubscriptions"
+                        @click.stop="openSubscriptionManager(item)"
+                      >
+                        <Bell :size="13" /></button
+                    ></a-tooltip>
+                    <a-tooltip content="编辑设备" position="top"
+                      ><button
+                        class="icon-btn small framed warning"
+                        type="button"
+                        :disabled="!canEditDevice"
+                        @click.stop="openEditDeviceModal(item)"
+                      >
+                        <Pencil :size="13" /></button
+                    ></a-tooltip>
+                    <a-popconfirm
+                      type="warning"
+                      ok-text="删除"
+                      cancel-text="取消"
+                      :ok-button-props="{ status: 'danger' }"
+                      :disabled="deleting || !canDeleteDevice"
+                      @click.stop
+                      @ok="handleDeleteDevice(item)"
                     >
-                      <MoreHorizontal :size="13" />
-                    </button>
-                    <template #content>
-                      <a-doption v-if="canViewSipLog" class="device-action-menu-item" @click="openDeviceSipLog(item)">
-                        <Activity :size="14" /><span>SIP 日志</span>
-                      </a-doption>
-                      <DeviceMaintenanceMenu
-                        v-if="canViewMaintenance"
-                        :can-upgrade="canUpgradeDevice"
-                        :can-reboot="canRebootDevice"
-                        @upgrade="openDeviceUpgrade(item)"
-                        @records="openMaintenanceRecords(item)"
-                        @reboot="openDeviceReboot(item)"
-                      />
-                    </template>
-                  </a-dropdown>
+                      <template #content>
+                        <div class="uvp-confirm-title">删除设备？</div>
+                        <div class="uvp-confirm-desc">
+                          即将删除设备「{{ deviceNameText(item) }}（{{
+                            item.deviceId
+                          }}）」及其所有通道、目录挂载，此操作不可恢复。
+                        </div>
+                      </template>
+                      <a-tooltip content="删除设备" position="top"
+                        ><button class="icon-btn small framed danger" type="button" :disabled="deleting || !canDeleteDevice">
+                          <Trash2 :size="13" /></button
+                      ></a-tooltip>
+                    </a-popconfirm>
+                    <a-dropdown trigger="click" position="br" :popup-max-height="false">
+                      <button
+                        class="icon-btn small framed"
+                        type="button"
+                        aria-label="更多设备操作"
+                        :disabled="!canViewMaintenance && !canViewSipLog"
+                      >
+                        <MoreHorizontal :size="13" />
+                      </button>
+                      <template #content>
+                        <a-doption v-if="canViewSipLog" class="device-action-menu-item" @click="openDeviceSipLog(item)">
+                          <Activity :size="14" /><span>SIP 日志</span>
+                        </a-doption>
+                        <DeviceMaintenanceMenu
+                          v-if="canViewMaintenance"
+                          :can-upgrade="canUpgradeDevice"
+                          :can-reboot="canRebootDevice"
+                          @upgrade="openDeviceUpgrade(item)"
+                          @records="openMaintenanceRecords(item)"
+                          @reboot="openDeviceReboot(item)"
+                        />
+                      </template> </a-dropdown
+                  ></template>
                 </div>
               </article>
             </template>
@@ -5009,7 +5039,7 @@ onUnmounted(() => {
                     <span>暂无快照</span>
                   </div>
                   <div v-if="isChannelPlaying(item) || channelTalkText(item)" class="channel-snapshot-badges">
-                    <span v-if="isChannelPlaying(item)" class="channel-snapshot-live-badge">
+                    <span v-if="!item.sharedOnly && isChannelPlaying(item)" class="channel-snapshot-live-badge">
                       <span class="live-dot"></span>
                       <span>直播中</span>
                     </span>
@@ -5047,7 +5077,7 @@ onUnmounted(() => {
                            否则切一下视图就找不到刚才那个铅笔了。 -->
                       <strong class="channel-card-coord">
                         <span class="text-ellipsis">{{ locationText(item) }}</span>
-                        <a-tooltip v-if="canEditChannel" content="编辑位置 / 填写经纬度" position="top">
+                        <a-tooltip v-if="canEditChannel && !item.sharedOnly" content="编辑位置 / 填写经纬度" position="top">
                           <button
                             class="icon-btn small framed coord-edit-btn"
                             type="button"
@@ -5061,7 +5091,7 @@ onUnmounted(() => {
                     </div>
                     <div>
                       <span>摄像头类型</span>
-                      <template v-if="canEditChannel">
+                      <template v-if="canEditChannel && !item.sharedOnly">
                         <a-select
                           :model-value="String(item.ptzType || 0)"
                           size="small"
@@ -5077,7 +5107,7 @@ onUnmounted(() => {
                       </template>
                       <strong v-else>{{ cameraTypeText(item.ptzType) }}</strong>
                     </div>
-                    <div>
+                    <div v-if="!item.sharedOnly">
                       <span>流传输模式</span>
                       <template v-if="canEditTransport">
                         <a-select
@@ -5095,7 +5125,7 @@ onUnmounted(() => {
                       </template>
                       <strong v-else>{{ streamTransportText(item.streamTransport) }}</strong>
                     </div>
-                    <div>
+                    <div v-if="!item.sharedOnly">
                       <span>播放码流</span>
                       <a-select
                         v-if="canEditTransport"
@@ -5123,14 +5153,14 @@ onUnmounted(() => {
                       </a-select>
                       <strong v-else>{{ streamIdentificationText(item.streamIdentification) }}</strong>
                     </div>
-                    <div v-if="streamIdentificationNotice(item)" class="channel-stream-notice">
+                    <div v-if="!item.sharedOnly && streamIdentificationNotice(item)" class="channel-stream-notice">
                       {{ streamIdentificationNotice(item) }}
                     </div>
                   </div>
-                  <div class="channel-card-switches">
+                  <div v-if="!item.sharedOnly" class="channel-card-switches">
                     <div class="switch-item">
                       <span>音频</span>
-                      <template v-if="canEditChannel">
+                      <template v-if="canEditChannel && !item.sharedOnly">
                         <a-switch
                           :model-value="item.audioEnabled"
                           :aria-label="`音频:${item.audioEnabled ? '开' : '关'}`"
@@ -5146,7 +5176,7 @@ onUnmounted(() => {
                     </div>
                     <div class="switch-item">
                       <span>按需直播</span>
-                      <template v-if="canEditChannel">
+                      <template v-if="canEditChannel && !item.sharedOnly">
                         <a-switch
                           :model-value="item.onDemandLive !== false"
                           :aria-label="`按需直播:${item.onDemandLive !== false ? '开' : '关'}`"
@@ -5220,7 +5250,7 @@ onUnmounted(() => {
                         class="icon-btn small framed primary"
                         type="button"
                         aria-label="点播"
-                        :disabled="!canStartPlayback"
+                        :disabled="!canStartPlayback || item.rights?.live === false"
                         @click.stop="playChannel(item)"
                       >
                         <Play :size="13" />
@@ -5231,83 +5261,89 @@ onUnmounted(() => {
                         class="icon-btn small framed record-query-entry"
                         type="button"
                         aria-label="查询设备录像"
-                        :disabled="!canQueryDeviceRecords"
+                        :disabled="!canQueryDeviceRecords || item.rights?.record === false"
                         @click.stop="openRecordQuery(item)"
                         @dblclick.stop
                       >
                         <History :size="13" />
                       </button>
                     </a-tooltip>
-                    <a-tooltip content="通道操作" position="top">
-                      <button
-                        class="icon-btn small framed operations"
-                        type="button"
-                        aria-label="通道操作"
-                        :disabled="!canUseDeviceControl && !canSnapshotDevice && !canViewDeviceFacts"
-                        @click.stop="openChannelOperations(item)"
-                      >
-                        <Joystick :size="13" />
-                      </button>
-                    </a-tooltip>
-                    <a-tooltip v-if="isChannelPlaying(item)" content="强制停止当前直播(会断开其他观看者)" position="top">
-                      <button
-                        class="icon-btn small framed stop"
-                        type="button"
-                        aria-label="停止当前直播"
-                        :disabled="stoppingChannels.has(item.id) || !canStopPlayback"
-                        @click.stop="handleStopChannel(item)"
-                      >
-                        <Square :size="13" />
-                      </button>
-                    </a-tooltip>
-                    <!-- 卡片视图以前压根没有「详情」入口：单击卡片什么都不做，双击是播放，
-                         只能靠表格视图才能进详情抽屉（老板 2026-12-11：「通道卡片上缺少一个查看详情的按钮」）。 -->
-                    <a-tooltip content="查看详情" position="top">
-                      <button
-                        class="icon-btn small framed detail"
-                        type="button"
-                        aria-label="查看通道详情"
-                        :disabled="!canViewDevices"
-                        @click.stop="openChannel(item)"
-                      >
-                        <Eye :size="13" />
-                      </button>
-                    </a-tooltip>
-                    <a-tooltip content="编辑通道" position="top"
-                      ><button
-                        class="icon-btn small framed warning"
-                        type="button"
-                        aria-label="编辑通道"
-                        :disabled="!canEditChannel"
-                        @click.stop="openEditChannelModal(item)"
-                      >
-                        <Pencil :size="13" /></button
-                    ></a-tooltip>
-                    <a-popconfirm
-                      type="warning"
-                      ok-text="删除"
-                      cancel-text="取消"
-                      :ok-button-props="{ status: 'danger' }"
-                      :disabled="deleting || !canDeleteChannel"
-                      @click.stop
-                      @ok="handleDeleteChannel(item)"
-                    >
-                      <template #content>
-                        <div class="uvp-confirm-title">删除通道？</div>
-                        <div class="uvp-confirm-desc">
-                          即将删除通道「{{ displayName(item) }}（{{ item.channelId }}）」及其所有目录挂载，此操作不可恢复。
-                        </div>
-                      </template>
-                      <a-tooltip content="删除通道" position="top"
-                        ><button
-                          class="icon-btn small framed danger"
+                    <a-tag v-if="item.sharedOnly" size="small">共享</a-tag
+                    ><template v-else
+                      ><a-tooltip content="通道操作" position="top">
+                        <button
+                          class="icon-btn small framed operations"
                           type="button"
-                          aria-label="删除通道"
-                          :disabled="deleting || !canDeleteChannel"
+                          aria-label="通道操作"
+                          :disabled="!canUseDeviceControl && !canSnapshotDevice && !canViewDeviceFacts"
+                          @click.stop="openChannelOperations(item)"
                         >
-                          <Trash2 :size="13" /></button
+                          <Joystick :size="13" />
+                        </button>
+                      </a-tooltip>
+                      <a-tooltip
+                        v-if="!item.sharedOnly && isChannelPlaying(item)"
+                        content="强制停止当前直播(会断开其他观看者)"
+                        position="top"
+                      >
+                        <button
+                          class="icon-btn small framed stop"
+                          type="button"
+                          aria-label="停止当前直播"
+                          :disabled="stoppingChannels.has(item.id) || !canStopPlayback"
+                          @click.stop="handleStopChannel(item)"
+                        >
+                          <Square :size="13" />
+                        </button>
+                      </a-tooltip>
+                      <!-- 卡片视图以前压根没有「详情」入口：单击卡片什么都不做，双击是播放，
+                         只能靠表格视图才能进详情抽屉（老板 2026-12-11：「通道卡片上缺少一个查看详情的按钮」）。 -->
+                      <a-tooltip content="查看详情" position="top">
+                        <button
+                          class="icon-btn small framed detail"
+                          type="button"
+                          aria-label="查看通道详情"
+                          :disabled="!canViewDevices"
+                          @click.stop="openChannel(item)"
+                        >
+                          <Eye :size="13" />
+                        </button>
+                      </a-tooltip>
+                      <a-tooltip content="编辑通道" position="top"
+                        ><button
+                          class="icon-btn small framed warning"
+                          type="button"
+                          aria-label="编辑通道"
+                          :disabled="!canEditChannel"
+                          @click.stop="openEditChannelModal(item)"
+                        >
+                          <Pencil :size="13" /></button
                       ></a-tooltip>
-                    </a-popconfirm>
+                      <a-popconfirm
+                        type="warning"
+                        ok-text="删除"
+                        cancel-text="取消"
+                        :ok-button-props="{ status: 'danger' }"
+                        :disabled="deleting || !canDeleteChannel"
+                        @click.stop
+                        @ok="handleDeleteChannel(item)"
+                      >
+                        <template #content>
+                          <div class="uvp-confirm-title">删除通道？</div>
+                          <div class="uvp-confirm-desc">
+                            即将删除通道「{{ displayName(item) }}（{{ item.channelId }}）」及其所有目录挂载，此操作不可恢复。
+                          </div>
+                        </template>
+                        <a-tooltip content="删除通道" position="top"
+                          ><button
+                            class="icon-btn small framed danger"
+                            type="button"
+                            aria-label="删除通道"
+                            :disabled="deleting || !canDeleteChannel"
+                          >
+                            <Trash2 :size="13" /></button
+                        ></a-tooltip> </a-popconfirm
+                    ></template>
                   </div>
                 </div>
               </article>
@@ -6929,40 +6965,6 @@ $status-online: #10b981;
   color: inherit;
   opacity: 0.72;
 }
-.segmented {
-  display: inline-flex;
-  flex: 0 0 auto;
-  gap: 2px;
-  padding: 3px;
-  background: var(--uvp-list-toolbar-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 10px;
-  box-shadow: var(--uvp-search-secondary-btn-shadow);
-}
-.segmented button {
-  min-width: 52px;
-  height: 30px;
-  padding: 0 12px;
-  font-size: 12px;
-  line-height: 30px;
-  color: var(--uvp-text-secondary);
-  white-space: nowrap;
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-}
-.segmented button.active {
-  font-weight: 620;
-  color: var(--uvp-brand);
-  background: var(--uvp-brand-soft);
-}
-.asset-kind-switch button {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  justify-content: center;
-  line-height: normal;
-}
 .toolbar-select {
   flex: 0 0 auto;
 }
@@ -7443,27 +7445,6 @@ $status-online: #10b981;
   background: var(--uvp-brand-soft);
   border: 1px solid color-mix(in srgb, var(--uvp-brand) 24%, transparent);
 }
-.uvp-data-table :deep(.uvp-table-actions) {
-  gap: 1px;
-  justify-content: center;
-  white-space: nowrap;
-}
-.uvp-data-table :deep(.uvp-table-action) {
-  flex: 0 0 auto;
-  gap: 3px;
-  padding-inline: 4px;
-  line-height: 1;
-}
-.uvp-data-table :deep(.uvp-table-action .arco-link-icon) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: 0;
-  line-height: 0;
-}
-.uvp-data-table :deep(.uvp-table-action .arco-link-icon svg) {
-  display: block;
-}
 
 /* ⭐ 行内操作按钮一律「一个动作一个颜色」（老板 2026-11-04：「这些按钮都需要用不同的颜色，
    我不想让它用统一的颜色」——曾经试过统一成一支紫，被否）。
@@ -7483,27 +7464,6 @@ $status-online: #10b981;
       现在用洋红 #c026d3：离红 69°、离紫 30°、离蓝 70°。
    ⛔ 别再把详情放回青绿族，也别把「更多」这种菜单触发器重新上色抢色相。
    新增动作请挑一个本表没被占用的色相，别复用。 */
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--preview) {
-  color: #2563eb;
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--preview:hover) {
-  color: #1d4ed8;
-  background: rgb(37 99 235 / 8%);
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--more) {
-  color: #475569;
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--more:hover) {
-  color: #334155;
-  background: rgb(71 85 105 / 8%);
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--detail) {
-  color: #c026d3;
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--detail:hover) {
-  color: #a21caf;
-  background: rgb(192 38 211 / 8%);
-}
 
 /* 录像查询（老板 2026-12-11：「通道操作列帮我把录像查询放出来不要收进更多」）。
    通道表这一排此时已有 绿(分享)/蓝(播放)/橙(停止)/洋红(详情)/灰(更多)，色相环上只剩
@@ -7545,15 +7505,6 @@ $status-online: #10b981;
 
 /* 暗色底上上面这些深色值会发闷发灰（老板截图就是暗色），逐色换成同色相的亮版本，
    色相分工不变 —— 暗色下按钮之间仍要能一眼分开。 */
-:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--preview) {
-  color: #60a5fa;
-}
-:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--more) {
-  color: #94a3b8;
-}
-:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--detail) {
-  color: #f0abfc;
-}
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--record) {
   color: #c4b5fd;
 }
@@ -7566,46 +7517,8 @@ $status-online: #10b981;
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--share) {
   color: #4ade80;
 }
-:global(.arco-dropdown:has(.device-action-menu-item)) {
-  padding: 4px;
-  background: var(--uvp-panel-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 8px;
-  box-shadow: 0 12px 26px -16px rgb(15 23 42 / 40%);
-}
-:global(.arco-dropdown:has(.device-action-menu-item) .arco-dropdown-list) {
-  padding: 0;
-}
 :global(.device-card-maintenance-dropdown .arco-scrollbar-thumb-direction-vertical) {
   display: none;
-}
-:global(.arco-dropdown:has(.device-action-menu-item) .device-action-menu-item) {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-width: 112px;
-  height: 32px;
-  padding: 0 9px;
-  font-size: 13px;
-  line-height: 32px;
-  color: var(--uvp-text-secondary);
-  border-radius: 6px;
-}
-:global(.arco-dropdown:has(.device-action-menu-item) .device-action-menu-item:hover) {
-  color: var(--uvp-brand-strong);
-  background: color-mix(in srgb, var(--uvp-brand) 7%, var(--uvp-list-toolbar-bg));
-}
-
-/* 「更多」菜单里的危险项（删除设备 / 删除通道）：跟上面几条日志项之间加一道分隔线，
-   文字压在红色上，hover 也保持红 —— 别让它在菜单里看着跟「维护记录」一个分量。 */
-:global(.arco-dropdown:has(.device-action-menu-item) .device-delete-menu-item) {
-  margin-top: 4px;
-  color: var(--uvp-danger);
-  box-shadow: inset 0 1px 0 var(--uvp-panel-border);
-}
-:global(.arco-dropdown:has(.device-action-menu-item) .device-delete-menu-item:hover) {
-  color: var(--uvp-danger);
-  background: color-mix(in srgb, var(--uvp-danger) 8%, transparent);
 }
 .btn-ghost.compact {
   height: 28px;
@@ -10403,3 +10316,5 @@ $status-online: #10b981;
   }
 }
 </style>
+
+<style scoped lang="scss" src="../components/asset-table-actions.scss"></style>

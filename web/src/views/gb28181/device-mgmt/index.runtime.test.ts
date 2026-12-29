@@ -1,3 +1,4 @@
+import { directoryDropdownStubs } from "../components/directoryChooser.test-utils";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
@@ -453,6 +454,7 @@ function mountPage(options: { teleport?: boolean; workspace?: boolean; directory
     shallow: true,
     global: {
       stubs: {
+        AssetKindSwitch: false,
         ...(options.teleport ? { teleport: false } : {}),
         ...(options.workspace
           ? {
@@ -566,7 +568,8 @@ function mountPage(options: { teleport?: boolean; workspace?: boolean; directory
         "a-timeline": passthroughStub,
         "a-timeline-item": passthroughStub,
         "a-link": passthroughStub,
-        "a-image": passthroughStub
+        "a-image": passthroughStub,
+        ...(options.directory ? { DirectoryChooser: false, ...directoryDropdownStubs } : {})
       }
     }
   });
@@ -919,6 +922,7 @@ describe("device-mgmt round-2 修复回归", () => {
     const row = (key: string) => `[data-node-key="${key}"] .directory-node`;
 
     beforeEach(() => {
+      window.localStorage.setItem("uvp.gb28181.device-mgmt.directory-view", "administrative");
       api.listDirectoryTree.mockImplementation((view: string) =>
         Promise.resolve(okList(2, view === "administrative" ? [{ ...parent, children: [catalog] }, ordinary] : []))
       );
@@ -2079,7 +2083,7 @@ describe("device-mgmt round-2 修复回归", () => {
     wrapper.unmount();
   });
 
-  it.each(["national", "custom"] as const)("maps legacy %s return snapshots to administrative", async directoryView => {
+  it.each(["national", "custom"] as const)("maps legacy %s return snapshots to local folders", async directoryView => {
     routeQuery.returnKey = "device-return";
     window.sessionStorage.setItem(
       "uvp.device-record-return:device-return",
@@ -2105,7 +2109,8 @@ describe("device-mgmt round-2 修复回归", () => {
     const wrapper = mountPage();
     await flushPromises();
     const directory = wrapper.findComponent({ name: "DirectoryPanel" });
-    expect(directory.props("modelValue").view).toBe("administrative");
+    expect(directory.props("modelValue").view).toBe("area");
+    expect(directory.props("modelValue").selectedKey.area).toBeNull();
     expect(directory.props("modelValue").selectedKey.administrative).toBeNull();
     expect(api.getDevice).toHaveBeenCalledWith(31);
     expect(wrapper.text()).toContain("返回的设备");

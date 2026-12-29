@@ -375,6 +375,8 @@ onBeforeUnmount(() => {
     <button v-if="mobile && showTree" class="tree-mask" aria-label="关闭通道目录" @click="showTree = false" />
     <aside v-show="showTree" class="channel-browse__tree">
       <ChannelSourceTree
+        media-use="record"
+        preference-scope="cloud-recordings"
         ref="tree"
         :selected-channel-id="Number(selected?.channelId) || null"
         :reveal-channel="reveal"

@@ -78,7 +78,7 @@ const canManageFavorites = computed(() => hasPermission("gb28181:channel-favorit
 const canRenderPtz = computed(() => hasPermission("gb28181:ptz:view") || hasPermission("gb28181:ptz:control"));
 const isFullscreen = ref(false);
 const pollingVisible = ref(false);
-type SourceView = "devices" | "administrative" | "department" | "business" | "favorites";
+import type { SourceView } from "../components/directoryViews";
 const sourceView = ref<SourceView>();
 const sourceTreeRef = ref<{ openFavoriteDialogForChannels?: (channels: ChannelVO[]) => void } | null>(null);
 /** 推拉流列表的刷新入口：树组件的刷新按钮在流视图下转发到这里。 */
@@ -893,6 +893,8 @@ onBeforeUnmount(() => {
   <div class="snow-fill gb28181-page multi-screen-page" :class="{ 'wall-fullscreen': isFullscreen }">
     <section class="source-panel" aria-label="设备树和云台控制">
       <ChannelSourceTree
+        media-use="live"
+        default-expand-all
         ref="sourceTreeRef"
         v-model:view="sourceView"
         :used-channel-ids="usedChannelIds"

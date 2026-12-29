@@ -2,7 +2,11 @@
 import { computed, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { Building2, Check, Folder, FolderOpen } from "lucide-vue-next";
-import type { DivisionItem } from "@/api/department";
+export interface AssignmentDepartment {
+  id: number;
+  name: string;
+  children?: AssignmentDepartment[] | null;
+}
 import {
   applyPermissionWorkbenchAssignments,
   applyPermissionWorkbenchDepartmentAssignment,
@@ -28,7 +32,7 @@ const props = withDefaults(
     sourceDeptName?: string;
     sourceDirectCount?: number;
     sourceSubtreeCount?: number;
-    departments: DivisionItem[];
+    departments: AssignmentDepartment[];
   }>(),
   { sourceDeptId: 0, sourceDeptName: "", sourceDirectCount: 0, sourceSubtreeCount: 0 }
 );
@@ -53,7 +57,7 @@ const resolvedDevices = ref<AssignmentDeviceBrief[]>([]);
 
 const title = computed(() => (props.mode === "department" ? "调整部门设备归属" : `调整 ${props.devices.length} 台设备归属`));
 const targetName = computed(() => {
-  const find = (nodes: DivisionItem[]): string => {
+  const find = (nodes: AssignmentDepartment[]): string => {
     for (const node of nodes) {
       if (node.id === targetDeptId.value) return node.name;
       if (node.children?.length) {
@@ -72,13 +76,13 @@ const assignmentPreview = computed(() => {
   return { changed, skipped: resolvedDevices.value.length - changed };
 });
 
-const isTargetDisabled = (node: DivisionItem) => {
+const isTargetDisabled = (node: AssignmentDepartment) => {
   if (props.mode === "department") return node.id === props.sourceDeptId;
   return resolvedDevices.value.length > 0 && resolvedDevices.value.every(device => device.ownerDeptId === node.id);
 };
 
 const targetDepartments = computed(() => {
-  const map = (nodes: DivisionItem[]): Array<DivisionItem & { disabled?: boolean }> =>
+  const map = (nodes: AssignmentDepartment[]): Array<AssignmentDepartment & { disabled?: boolean }> =>
     nodes.map(node => ({
       ...node,
       disabled: isTargetDisabled(node),

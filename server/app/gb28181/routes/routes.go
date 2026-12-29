@@ -1013,6 +1013,11 @@ func RegisterRoutes(protected *gin.RouterGroup) {
 			// B1 catalogtree:目录树
 			dmgmt.GET("/catalog/tree", catalogTreeController.Tree)
 			dmgmt.GET("/directory/tree", directoryController.Tree)
+			dmgmt.GET("/resources", directoryController.Resources)
+			dmgmt.POST("/resources", directoryController.ChangeResources)
+			dmgmt.GET("/resources/grants", directoryController.ResourceGrants)
+			dmgmt.GET("/resources/cascade-preview", directoryController.CascadePreview)
+			dmgmt.POST("/resources/grants", directoryController.ApplyResourceGrants)
 			dmgmt.POST("/custom-groups", customGroupController.Create)
 			dmgmt.PATCH("/custom-groups/:id", customGroupController.Rename)
 			dmgmt.POST("/custom-groups/:id/move", customGroupController.Move)

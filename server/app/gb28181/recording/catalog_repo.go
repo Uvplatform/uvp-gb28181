@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 )
 
 const (
@@ -22,6 +23,8 @@ const (
 var ErrRecordingFileNotFound = errors.New("recording file not found")
 
 type FileQuery struct {
+	// Set only by authenticated catalog reads. Delete and download never set it.
+	playbackUser      uint
 	Page              int
 	PageSize          int
 	Start             *time.Time
@@ -110,7 +113,14 @@ func (r *GormRepo) CatalogOptions(ctx context.Context, query FileQuery) (Catalog
 }
 
 func (r *GormRepo) GetCatalogFile(ctx context.Context, id uint64, allowedDeptIDs []uint, fullAccess bool) (*models.GbRecordingFile, error) {
-	query := FileQuery{AllowedDeptIDs: allowedDeptIDs, FullAccess: fullAccess}
+	return r.getCatalogFile(ctx, id, FileQuery{AllowedDeptIDs: allowedDeptIDs, FullAccess: fullAccess})
+}
+
+func (r *GormRepo) GetPlaybackFile(ctx context.Context, id uint64, access CatalogAccess, userID uint) (*models.GbRecordingFile, error) {
+	return r.getCatalogFile(ctx, id, FileQuery{AllowedDeptIDs: access.DeptIDs, FullAccess: access.FullAccess, playbackUser: userID})
+}
+
+func (r *GormRepo) getCatalogFile(ctx context.Context, id uint64, query FileQuery) (*models.GbRecordingFile, error) {
 	var file models.GbRecordingFile
 	result := r.catalogFileQuery(ctx, query).Where("id = ?", id).Limit(1).Find(&file)
 	if result.Error != nil {
@@ -228,11 +238,29 @@ func (r *GormRepo) catalogFileQuery(ctx context.Context, query FileQuery) *gorm.
 	if !query.FullAccess {
 		// 推流接入没有部门归属（表里就没有这个维度），只能按「有录像查看权限即可见」
 		// 处理；通道录像仍按部门隔离。
-		if len(query.AllowedDeptIDs) == 0 {
-			db = db.Where("owner_type = ?", models.RecordingOwnerPushIngest)
-		} else {
-			db = db.Where("owner_dept_id IN ? OR owner_type = ?", query.AllowedDeptIDs, models.RecordingOwnerPushIngest)
+		scope := r.db.WithContext(ctx).Where("owner_type = ?", models.RecordingOwnerPushIngest)
+		if len(query.AllowedDeptIDs) > 0 {
+			scope = scope.Or("owner_dept_id IN ?", query.AllowedDeptIDs)
 		}
+		if query.playbackUser != 0 && resource.Available(db) {
+			viewer, err := resource.ResolveRecipient(db, query.playbackUser)
+			if err != nil {
+				db.AddError(err)
+				return db
+			}
+			channels, err := viewer.SharedChannels(db, resource.Record)
+			if err != nil {
+				db.AddError(err)
+				return db
+			}
+			// A recording retains the owner it had when written. A current share
+			// must not expose files from a previous owner or a re-used channel ID.
+			shares := channels.Select("1").Where(`sc.id=gb_recording_file.channel_id
+   AND sc.owner_dept_id=gb_recording_file.owner_dept_id AND sc.device_id=gb_recording_file.device_id
+   AND (gb_recording_file.channel_code='' OR sc.channel_id=gb_recording_file.channel_code)`)
+			scope = scope.Or("EXISTS (?)", shares)
+		}
+		db = db.Where(scope)
 	}
 	if query.Start != nil {
 		// 待完善录像没有 start_time，按对账登记的日期 record_date 兜底参与时间过滤，

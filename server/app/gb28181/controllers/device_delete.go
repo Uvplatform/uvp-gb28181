@@ -3,6 +3,7 @@ package controllers
 import (
 	"errors"
 	"strconv"
+
 	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +13,7 @@ import (
 	gbcascaderepo "uvplatform.com/uvp-gb28181/app/gb28181/cascade/repository"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan"
+	"uvplatform.com/uvp-gb28181/app/gb28181/resource"
 	"uvplatform.com/uvp-gb28181/app/gb28181/videoshare"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 )
@@ -165,6 +167,9 @@ func (dc *DeviceMgmtController) deleteDeviceByID(c *gin.Context, db *gorm.DB, id
 		if res.RowsAffected == 0 {
 			return errors.New("设备不存在或无权限")
 		}
+		if err := resource.Purge(tx, dev.ID, dev.DeviceID, 0); err != nil {
+			return err
+		}
 		if err := videoshare.RevokeDeletedTargetTx(c.Request.Context(), tx, dev.ID, 0); err != nil {
 			return err
 		}
@@ -291,6 +296,9 @@ func (dc *DeviceMgmtController) deleteChannelByID(c *gin.Context, db *gorm.DB, i
 		}
 		if res.RowsAffected == 0 {
 			return errors.New("通道不存在或无权限")
+		}
+		if err := resource.Purge(tx, 0, "", ch.ID); err != nil {
+			return err
 		}
 		if err := videoshare.RevokeDeletedTargetTx(c.Request.Context(), tx, 0, ch.ID); err != nil {
 			return err

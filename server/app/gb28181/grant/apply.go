@@ -379,3 +379,16 @@ func uniqueApplyTargets(values []ApplyTarget) ([]ApplyTarget, error) {
 	}
 	return result, nil
 }
+
+// ValidateTargets applies the workbench's active-user and department rules
+// to granular resource grants under the same authority transaction.
+func ValidateTargets(tx *gorm.DB, values []ApplyTarget, access datascope.OwnerDeptAccess) ([]ApplyTarget, error) {
+	targets, err := uniqueApplyTargets(values)
+	if err != nil {
+		return nil, err
+	}
+	if err = validateAddTargets(tx, targets, access); err != nil {
+		return nil, err
+	}
+	return targets, nil
+}
