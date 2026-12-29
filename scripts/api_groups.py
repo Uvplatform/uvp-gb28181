@@ -71,6 +71,7 @@ API_GROUP_RULES = [
     ("/api/gb28181/device-mgmt/device/:id/sip-trace-capture", "日志中心"),
 
     ("/api/gb28181/device-mgmt/resources", "资源目录"),
+    ("/api/gb28181/storage/", "存储管理"),
     ("/api/gb28181/device-mgmt/permission-workbench", "设备权限工作台"),
     ("/api/gb28181/device-mgmt/snapshots", "图像库"),
 
@@ -145,6 +146,11 @@ GROUP_BY_PAGE = {
     "/gb28181/sip/config": "国标服务配置",
     "/security-preview": "国标接入安全",
     "/gb28181/resources": "资源目录",
+    "/storage-center/overview": "存储管理",
+    "/storage-center/pools": "存储管理",
+    "/storage-center/policies": "存储管理",
+    "/storage-center/jobs": "存储管理",
+    "/storage-center/alerts": "存储管理",
     "/gb28181/device-assignment": "设备权限工作台",
     "/media/ingress": "流媒体管理",
     "/media/monitoring": "流媒体管理",

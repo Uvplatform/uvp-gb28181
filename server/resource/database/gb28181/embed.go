@@ -29,4 +29,6 @@ import "embed"
 //go:embed migrations/2026-12-29-cascade-directory-options*.sql
 //go:embed migrations/2026-12-29-cascade-directory-preview*.sql
 //go:embed migrations/2026-12-29-resource-directory*.sql
+//go:embed migrations/2026-12-29-unified-menu*.sql
+//go:embed migrations/2026-12-29-valid-role-menus*.sql
 var FS embed.FS

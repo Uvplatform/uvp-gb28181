@@ -558,7 +558,7 @@ func (s *SysMenuService) GetAllDescendantIDs(c *gin.Context, menuIDs []uint) ([]
 	return result, nil
 }
 
-// BatchDelete 批量删除菜单及其关联数据，包含了删除api
+// BatchDelete 批量删除菜单及关联，保留独立维护的 API 定义。
 func (s *SysMenuService) BatchDelete(c *gin.Context, menuIDs []uint) error {
 	if len(menuIDs) == 0 {
 		return fmt.Errorf("菜单ID列表不能为空")
@@ -599,54 +599,11 @@ func (s *SysMenuService) BatchDelete(c *gin.Context, menuIDs []uint) error {
 			return fmt.Errorf("删除菜单角色关联失败: %w", err)
 		}
 
-		// 2. 获取所有与菜单关联的API ID
-		var relatedApiIds []uint
-		if err := tx.Model(&models.SysMenuApi{}).
-			Where("menu_id IN ?", allMenuIDs).
-			Distinct("api_id").
-			Pluck("api_id", &relatedApiIds).Error; err != nil {
-			return fmt.Errorf("查询菜单关联的API失败: %w", err)
-		}
-
-		// 3. 在删除菜单API关联之前，先检查这些API是否还有其他菜单关联
-		apiIdsToDelete := make([]uint, 0)
-		if len(relatedApiIds) > 0 {
-			// 查询这些API中，还有其他菜单关联的API ID
-			var apiIdsWithRelations []uint
-			err := tx.Model(&models.SysMenuApi{}).
-				Where("api_id IN ?", relatedApiIds).
-				Where("menu_id NOT IN ?", allMenuIDs).
-				Distinct("api_id").
-				Pluck("api_id", &apiIdsWithRelations).Error
-			if err != nil {
-				return fmt.Errorf("检查API关联失败: %w", err)
-			}
-
-			// 找出没有其他菜单关联的API ID
-			relationsMap := make(map[uint]bool)
-			for _, id := range apiIdsWithRelations {
-				relationsMap[id] = true
-			}
-			for _, apiId := range relatedApiIds {
-				if !relationsMap[apiId] {
-					apiIdsToDelete = append(apiIdsToDelete, apiId)
-				}
-			}
-		}
-		// 开始删除相关数据
-		// 4. 删除菜单与API的关联
+		// 与单删一致，API 的生命周期独立于菜单。解除关联不授予任何新权限。
 		if err := tx.Where("menu_id IN ?", allMenuIDs).Delete(&models.SysMenuApi{}).Error; err != nil {
 			return fmt.Errorf("删除菜单API关联失败: %w", err)
 		}
 
-		// 5. 批量删除没有其他菜单关联的API
-		if len(apiIdsToDelete) > 0 {
-			if err := tx.Unscoped().Where("id IN ?", apiIdsToDelete).Delete(&models.SysApi{}).Error; err != nil {
-				return fmt.Errorf("删除API失败: %w", err)
-			}
-		}
-
-		// 6. 硬删除菜单
 		if err := tx.Unscoped().Where("id IN ?", allMenuIDs).Delete(&models.SysMenu{}).Error; err != nil {
 			return fmt.Errorf("删除菜单失败: %w", err)
 		}

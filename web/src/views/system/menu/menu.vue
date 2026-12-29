@@ -47,7 +47,7 @@
           >
             <template #content>
               <div class="uvp-confirm-title">批量删除菜单？</div>
-              <div class="uvp-confirm-desc">注意：该操作为硬删除且会删除子级数据及关联的API数据，删除后不可恢复。</div>
+              <div class="uvp-confirm-desc">将永久删除所选菜单及其子菜单，并解除 API 关联。API 定义会保留。</div>
             </template>
             <a-button type="outline" status="danger" :disabled="!selectedKeys.length" v-hasPerm="['system:menu:delete']">
               <template #icon><icon-delete /></template>
@@ -459,7 +459,8 @@ const performSearch = () => {
     const result: MenuItem[] = [];
     for (const menu of menus) {
       // 检查当前节点是否符合条件
-      const nameMatch = !nameFilter || (menu.title && menu.title.includes(nameFilter));
+      const nameMatch =
+        !nameFilter || menu.title?.includes(nameFilter) || (menu.title && proxy.$t(`menu.${menu.title}`).includes(nameFilter));
       const pathMatch = !pathFilter || (menu.path && menu.path.includes(pathFilter));
       const disableMatch =
         disableFilter === null ||

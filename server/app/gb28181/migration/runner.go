@@ -459,7 +459,9 @@ func needsBaselineTableUpgrade(name string, probe schemaProbe) (bool, error) {
 
 func needsBaselineUpgrade(name string, probe schemaProbe) (bool, error) {
 	if strings.HasPrefix(name, "2026-12-27-storage-center") ||
-		strings.HasPrefix(name, "2026-12-29-resource-directory") {
+		strings.HasPrefix(name, "2026-12-29-resource-directory") ||
+		strings.HasPrefix(name, "2026-12-29-unified-menu") ||
+		strings.HasPrefix(name, "2026-12-29-valid-role-menus") {
 		return true, nil
 	}
 	// 菜单补全必须在空版本表的快照库上执行，不能因 API 已注册而跳过角色授权。

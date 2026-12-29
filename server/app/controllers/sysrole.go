@@ -54,7 +54,8 @@ func (sc *SysRoleController) GetUserPermission(c *gin.Context) {
 	}
 	sysRoleMenuList := models.NewSysRoleMenuList()
 	err = sysRoleMenuList.Find(c.Request.Context(), func(d *gorm.DB) *gorm.DB {
-		return d.Where("role_id = ?", roleId)
+		// 旧库可能残留已删除菜单的关联，不能将无效 ID 再交给授权表单。
+		return d.Where("role_id = ?", roleId).Where("menu_id IN (?)", d.Session(&gorm.Session{NewDB: true}).Model(&models.SysMenu{}).Select("id"))
 	})
 	if err != nil {
 		sc.FailAndAbort(c, "获取角色菜单权限失败", err)

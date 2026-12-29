@@ -52,7 +52,7 @@ func TestIngressMenuPromoteDownMigrations(t *testing.T) {
 	}
 }
 
-func TestIngressMenuPromoteSeedAndBaselines(t *testing.T) {
+func TestUnifiedMenuIngressSeedAndBaselines(t *testing.T) {
 	seed, err := os.Open(filepath.Join("..", "..", "..", "resource", "database", "baseline", "seeds", "sys_menu.jsonl"))
 	require.NoError(t, err)
 	defer func() { _ = seed.Close() }()
@@ -84,11 +84,11 @@ func TestIngressMenuPromoteSeedAndBaselines(t *testing.T) {
 	require.NoError(t, scanner.Err())
 	require.NotNil(t, ingress, "种子必须保留 /media/ingress 菜单行")
 	require.NotNil(t, media, "种子必须保留 /media 流媒体管理菜单行")
-	require.Zero(t, ingress.ParentID, "推拉流管理必须是顶级菜单")
+	require.Equal(t, media.ID, ingress.ParentID, "推拉流管理归入流媒体管理")
 	require.Equal(t, "推拉流管理", ingress.Title)
 	require.Equal(t, "lucide:ArrowDownUp", ingress.Icon)
-	require.Zero(t, ingress.Hide, "独立成顶级菜单后必须可见")
-	require.Less(t, ingress.Sort, media.Sort, "必须排在流媒体管理上面")
+	require.Zero(t, ingress.Hide, "移入流媒体管理后必须可见")
+	require.Equal(t, 10, ingress.Sort, "推拉流管理是流媒体管理的首项")
 
 	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql", "dameng_converted.sql"} {
 		t.Run(name, func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestIngressMenuPromoteSeedAndBaselines(t *testing.T) {
 			tuple := normalized[from:to]
 			require.Contains(t, tuple, "'推拉流管理'")
 			require.Contains(t, tuple, "'lucide:arrowdownup'")
-			require.Contains(t, tuple, "(140428, 0,", "全量脚本里该菜单的 parent_id 必须是 0")
+			require.Contains(t, tuple, "(140428, 140355,", "全量脚本里推拉流管理应属于流媒体管理")
 		})
 	}
 }
