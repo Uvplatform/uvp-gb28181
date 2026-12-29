@@ -85,8 +85,13 @@ export interface AssignmentResult {
 
 const path = "gb28181/recording-plans";
 
-export const listRecordingPlans = (params: { keyword?: string; status?: string; page: number; pageSize: number }) =>
-  http.request<BaseResult<PageData<RecordingPlanSummary>>>("get", baseUrlApi(path), { params });
+export const listRecordingPlans = (params: {
+  includeChannelTotal?: boolean;
+  keyword?: string;
+  status?: string;
+  page: number;
+  pageSize: number;
+}) => http.request<BaseResult<PageData<RecordingPlanSummary> & { channelTotal?: number }>>("get", baseUrlApi(path), { params });
 export const getRecordingPlan = (id: number) => http.request<BaseResult<RecordingPlanDetail>>("get", baseUrlApi(`${path}/${id}`));
 export const createRecordingPlan = (data: RecordingPlanInput) =>
   http.request<BaseResult<RecordingPlanDetail>>("post", baseUrlApi(path), { data });

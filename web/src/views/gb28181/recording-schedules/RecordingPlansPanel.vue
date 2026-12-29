@@ -18,7 +18,9 @@
             :aria-pressed="activeView === 'status'"
             @click="selectInternalView('status')"
           >
-            <Activity :size="14" />通道执行状态<span>{{ plannedExecutionChannelCount }}</span>
+            <Activity :size="14" />通道执行状态<span v-if="plannedExecutionChannelCount !== null">{{
+              plannedExecutionChannelCount
+            }}</span>
           </button>
         </div>
         <div class="toolbar-actions">
@@ -550,7 +552,7 @@ let generation = 0;
 
 const visibleExecutionPlans = computed(() => executionPlans.value);
 const hasMoreExecutionPlans = computed(() => executionPlans.value.length < executionPlanTotal.value);
-const plannedExecutionChannelCount = computed(() => executionPlans.value.reduce((total, plan) => total + plan.channelCount, 0));
+const plannedExecutionChannelCount = ref<number | null>(null);
 const selectedExecutionPlan = computed(
   () => executionPlans.value.find(plan => plan.id === selectedExecutionPlanId.value) || null
 );
@@ -716,7 +718,7 @@ async function confirmAssignment(payload: {
       ? `已按设备为 ${payload.channelCount} 个通道分配录像计划`
       : `已为 ${payload.targetIds.length} 个通道分配录像计划`
   );
-  await Promise.all([loadPlans(), loadExecutionPlans(false)]);
+  await Promise.all([loadPlans(), loadExecutionPlans(false), loadEnabledPlanTotal()]);
 }
 // ⛔ 2026-11-04 起删除走 a-popconfirm 气泡（确认步骤在模板里），这里只负责执行。
 async function deletePlan(plan: RecordingSchedule) {
@@ -763,8 +765,9 @@ async function loadEnabledPlanTotal() {
   if (!props.active || !canView.value) return;
   const requestGeneration = generation;
   try {
-    const response = await listRecordingPlans({ status: "enabled", page: 1, pageSize: 1 });
+    const response = await listRecordingPlans({ status: "enabled", page: 1, pageSize: 1, includeChannelTotal: true });
     if (requestGeneration !== generation || !props.active) return;
+    plannedExecutionChannelCount.value = response.data.channelTotal ?? null;
     emit("stats", { enabledPlanTotal: response.data.total });
   } catch {
     if (requestGeneration === generation && props.active) emit("stats", { enabledPlanTotal: null });
@@ -961,6 +964,7 @@ watch(
   [() => props.active, canView],
   ([active, allowed]) => {
     generation += 1;
+    plannedExecutionChannelCount.value = null;
     if (!active || !allowed) {
       detailVisible.value = false;
       editorVisible.value = false;

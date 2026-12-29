@@ -267,6 +267,14 @@ describe("CloudRecordings", () => {
     wrapper.unmount();
   });
 
+  it("loads the active count before the active tab opens", async () => {
+    const wrapper = mount(CloudRecordings, { global: { stubs } });
+    await flushPromises();
+    expect(api.listActiveRecordings).toHaveBeenCalledOnce();
+    expect(wrapper.get("[data-testid='active-tab']").text()).toContain("1");
+    wrapper.unmount();
+  });
+
   it("activates tasks without issuing a recording-file query", async () => {
     const wrapper = mount(RecordingWorkspacePanel, {
       props: { active: true, mode: "tasks" },

@@ -337,7 +337,7 @@ func TestStorageOSSMultipart(t *testing.T) {
 	s.transport = server.Client().Transport
 	p, e := s.SavePool(context.Background(), PoolInput{Pool: Pool{Name: "oss", Kind: OSS, Endpoint: server.URL, Bucket: "uvp-test", Region: "cn-hangzhou", Capacity: 1, Threshold: 90}, AccessKey: "testing", Secret: "dummy"}, true)
 	require.NoError(t, e)
-	d, e := s.destination(p)
+	d, e := s.destination(context.Background(), p)
 	require.NoError(t, e)
 	defer d.close()
 	require.NoError(t, d.putOSSParts(context.Background(), "clip.mp4", strings.NewReader("0123456789"), 10, 4))

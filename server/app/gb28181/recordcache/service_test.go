@@ -311,7 +311,7 @@ func (f *fakeRecorder) DownloadFile(_ context.Context, filePath, _ string) (*zlm
 	if data == nil {
 		return &zlm.DownloadResponse{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
 	}
-	return &zlm.DownloadResponse{StatusCode: http.StatusOK, Header: http.Header{},
+	return &zlm.DownloadResponse{StatusCode: http.StatusOK, Header: http.Header{"Content-Length": {strconv.Itoa(len(data))}},
 		Body: io.NopCloser(bytes.NewReader(data))}, nil
 }
 

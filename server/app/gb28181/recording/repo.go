@@ -219,3 +219,10 @@ func (r *GormRepo) InsertFile(ctx context.Context, file *models.GbRecordingFile)
 	created, _, err := r.UpsertCatalogFile(ctx, file)
 	return created, err
 }
+
+func (r *GormRepo) HasRunningCache(ctx context.Context, nodeID int64, event RecordMP4Event) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.GbRecordCacheTask{}).
+		Where("node_id=? AND vhost=? AND app=? AND stream=? AND state=?", nodeID, event.VHost, event.App, event.Stream, models.RecordCacheStateRunning).Count(&count).Error
+	return count > 0, err
+}

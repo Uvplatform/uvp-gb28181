@@ -140,6 +140,16 @@ func (s *Service) Page(ctx context.Context, ownerDeptID uint, keyword string, pa
 	return rows, total, err
 }
 
+// PlannedChannelCount uses the same visibility scope as the per-plan counts,
+// independent of the current page and list filters.
+func (s *Service) PlannedChannelCount(ctx context.Context, ownerDeptID uint) (int64, error) {
+	var total int64
+	err := boundChannels(s.db.WithContext(ctx), ownerDeptID, s.visibleScope).
+		Joins("JOIN gb_recording_plan p ON p.id=b.plan_id AND p.deleted_at IS NULL AND p.owner_dept_id=b.owner_dept_id").
+		Count(&total).Error
+	return total, err
+}
+
 func (s *Service) PageSummaries(ctx context.Context, ownerDeptID uint, keyword string, enabled *bool, page, pageSize int) ([]PlanSummary, int64, error) {
 	page, pageSize = normalizePage(page, pageSize)
 	query := s.db.WithContext(ctx).Model(&models.GbRecordingPlan{}).Where("owner_dept_id = ?", ownerDeptID)

@@ -2,7 +2,14 @@ import { http } from "@/utils/http";
 import { baseUrlApi } from "@/api/utils";
 import type { BaseResult } from "@/api/types";
 
+export interface NFSConfig {
+  version: number;
+  mountPort: number | null;
+  reservedPort: boolean;
+}
 export interface Pool {
+  nfs?: NFSConfig;
+  nfsHealth?: { online: boolean; checkedAt: string };
   id: number;
   name: string;
   type: number;
@@ -60,7 +67,11 @@ export interface Overview {
   queued: number;
   failed: number;
 }
-export const types = ["本地磁盘", "NAS", "S3 兼容", "阿里云 OSS"];
+export const NFS = 4;
+export const types = ["本地磁盘", "NAS", "S3 兼容", "阿里云 OSS", "NFS"];
+export const isObjectStore = (type: number) => type === 2 || type === 3;
+export const isFileStore = (type: number) => type === 0 || type === 1 || type === NFS;
+export const poolLocation = (p: Pool) => (p.type === NFS ? p.endpoint + p.path : isObjectStore(p.type) ? p.bucket : p.path);
 export const modes = ["仅本地", "仅对象存储", "双份保存", "冷热分层"];
 export const states: Record<string, string> = {
   queued: "等待中",
@@ -102,4 +113,4 @@ export const formatBytes = (n: number) => {
   return Number((n / 1000 ** i).toFixed(2)) + " " + ["B", "KB", "MB", "GB", "TB", "PB"][i];
 };
 export const percent = (p: Pool) => (p.cap ? Math.min(1e6, p.used / p.cap / 1e10) : 0);
-export const colors = ["#3478f6", "#14b7ac", "#8365ed", "#f99b45"];
+export const colors = ["#3478f6", "#14b7ac", "#8365ed", "#f99b45", "#1684aa"];

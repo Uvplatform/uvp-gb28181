@@ -247,7 +247,7 @@ type SourceLease interface {
 //
 // 可靠来源是 on_record_mp4 hook（它带 time_len / file_size，平台已准确入库）。
 type SegmentFileIndex interface {
-	IndexedSegments(ctx context.Context, stream string) ([]IndexedSegment, error)
+	IndexedSegments(ctx context.Context, nodeID int64, stream string) ([]IndexedSegment, error)
 }
 
 // IndexedSegment 是一条已入库的录制文件。
@@ -275,17 +275,8 @@ type ContentProxy interface {
 	Stream(ctx context.Context, writer http.ResponseWriter, downloader gbrecording.ContentDownloader, request gbrecording.ContentRequest) error
 }
 
-// SpeedSource 提供设备的下载倍速能力。
-//
-// 实现从平台**已回读过的**设备配置（gb_device_config 的 VideoParamOpt）里取
-// DownloadSpeed 档位并取最大值；没有记录时返回 0，
-// 由调用方回退到 DefaultDownloadSpeed。
-//
-// ⛔ 不在这里主动发 ConfigDownload：配置读取走 PTZ 的异步 operation 通道
-// （需要 device_security 快照、授权 epoch、重试预算），在一次"创建任务"里
-// 同步等一个 SIP 往返会把接口成功率绑在设备应答速度上，
-// 而设备上线时平台本来就不查这项能力。等 VideoParamOpt 纳入设备配置页的
-// 回读范围后，这里自然就能拿到真实档位。
+// SpeedSource 从通道配置、目录和设备配置取最大合法下载档位。
+// 无可用记录时返回 0，由调用方回退到 DefaultDownloadSpeed。
 type SpeedSource interface {
 	MaxDownloadSpeed(ctx context.Context, devicePK int64, targetCode string) int
 }

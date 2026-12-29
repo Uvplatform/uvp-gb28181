@@ -52,8 +52,8 @@ func fullBox(typ string, version byte, payload []byte) []byte {
 
 func mvhd(ts, dur uint32) []byte {
 	p := make([]byte, 96)
-	binary.BigEndian.PutUint32(p[12:16], ts)
-	binary.BigEndian.PutUint32(p[16:20], dur)
+	binary.BigEndian.PutUint32(p[8:12], ts)
+	binary.BigEndian.PutUint32(p[12:16], dur)
 	return fullBox("mvhd", 0, p)
 }
 

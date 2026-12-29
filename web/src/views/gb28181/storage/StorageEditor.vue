@@ -2,8 +2,20 @@
 import { ref, computed, watch } from "vue";
 import SNumberField from "@/components/s-number-field/index.vue";
 import { Message, Modal } from "@arco-design/web-vue";
-import { HardDrive, Server, Database, Cloud, PlugZap } from "@lucide/vue";
-import { types, modes, saveStorage, bindPlans, type Overview, type Pool, type Policy, type Plan } from "./api";
+import { HardDrive, Server, Database, Cloud, Network, PlugZap } from "@lucide/vue";
+import {
+  NFS,
+  isObjectStore,
+  isFileStore,
+  types,
+  modes,
+  saveStorage,
+  bindPlans,
+  type Overview,
+  type Pool,
+  type Policy,
+  type Plan
+} from "./api";
 const props = defineProps<{ data: Overview }>();
 const emit = defineEmits<{ saved: [kind: string, id: number] }>();
 const visible = ref(false),
@@ -13,6 +25,7 @@ const testing = ref(false);
 const kind = ref(""),
   ids = ref<number[]>([]);
 const blankPool = () => ({
+  nfs: { version: 4, mountPort: null as number | null, reservedPort: false },
   id: 0,
   type: 2,
   name: "",
@@ -28,19 +41,20 @@ const blankPool = () => ({
 });
 const pool = ref(blankPool());
 watch(pool, () => (tested.value = false), { deep: true, flush: "sync" });
+const mountPortField = ref<InstanceType<typeof SNumberField>>();
 const capacityField = ref<InstanceType<typeof SNumberField>>();
 const thresholdField = ref<InstanceType<typeof SNumberField>>();
 const localField = ref<InstanceType<typeof SNumberField>>();
 const remoteField = ref<InstanceType<typeof SNumberField>>();
 const delayField = ref<InstanceType<typeof SNumberField>>();
 const numberError = computed(() =>
-  [capacityField, thresholdField, localField, remoteField, delayField].some(field => field.value?.error)
+  [mountPortField, capacityField, thresholdField, localField, remoteField, delayField].some(field => field.value?.error)
 );
 const blankPolicy = (): Policy => ({ id: 0, name: "", mode: 3, local: 0, remote: 0, ld: 3, rd: 30, delay: 1 });
 const policy = ref(blankPolicy());
 const plan = ref<Plan>({ id: 0, name: "", policy: 0, slice: 0 });
-const remote = computed(() => props.data.pools.filter(p => p.type >= 2));
-const local = computed(() => props.data.pools.filter(p => p.type < 2));
+const remote = computed(() => props.data.pools.filter(p => isObjectStore(p.type)));
+const local = computed(() => props.data.pools.filter(p => isFileStore(p.type)));
 const affected = computed(() => props.data.plans.filter(p => p.policy === policy.value.id));
 const title = computed(
   () =>
@@ -57,7 +71,7 @@ function show(k: string) {
   tested.value = false;
 }
 function editPool(p?: Pool) {
-  pool.value = { ...blankPool(), ...p };
+  pool.value = { ...blankPool(), ...p, nfs: p?.nfs ? { ...p.nfs, mountPort: p.nfs.mountPort || null } : blankPool().nfs };
   show("pool");
 }
 function changeType(value: string | number | boolean) {
@@ -70,7 +84,7 @@ function changeType(value: string | number | boolean) {
     name,
     cap,
     limit,
-    path: i < 2 ? "" : "video/",
+    path: isFileStore(i) ? "" : "video/",
     region: i === 3 ? "cn-hangzhou" : "us-east-1",
     endpoint: i === 3 ? "https://oss-cn-hangzhou.aliyuncs.com" : ""
   };
@@ -81,9 +95,9 @@ function editPolicy(p?: Policy, target?: Pool) {
     ? { ...p }
     : {
         ...blankPolicy(),
-        local: target && target.type < 2 ? target.id : 0,
-        remote: target && target.type >= 2 ? target.id : remote.value[0]?.id || 0,
-        mode: (target && target.type < 2) || !remote.value.length ? 0 : 3
+        local: target && isFileStore(target.type) ? target.id : 0,
+        remote: target && isObjectStore(target.type) ? target.id : remote.value[0]?.id || 0,
+        mode: (target && isFileStore(target.type)) || !remote.value.length ? 0 : 3
       };
   if (!policy.value.ld) policy.value.ld = 3;
   if (!policy.value.rd) policy.value.rd = 30;
@@ -109,9 +123,12 @@ async function save(test = false) {
       const p = pool.value;
       const saved = await saveStorage<Pool>(test ? "test" : "pools", {
         ...p,
+        nfs: p.type === NFS ? { ...p.nfs, mountPort: p.nfs.version === 3 ? p.nfs.mountPort || 0 : 0 } : undefined,
+        nfsHealth: undefined,
         name: p.name.trim(),
         endpoint: p.endpoint.trim(),
-        region: p.region.trim(),
+        region: isObjectStore(p.type) ? p.region.trim() : "",
+        address: isObjectStore(p.type) ? p.address : "",
         bucket: p.bucket.trim(),
         path: p.path.trim(),
         accessKey: p.accessKey.trim()
@@ -169,16 +186,55 @@ function confirm() {
     >
       <template v-if="kind === 'pool'">
         <a-form-item label="存储类型">
-          <a-radio-group class="choices" type="button" :model-value="pool.type" :disabled="!!pool.id" @change="changeType">
-            <a-radio v-for="(name, i) in types" :key="i" :value="i">
-              <span class="choice"><component :is="[HardDrive, Server, Database, Cloud][i]" :size="15" />{{ name }}</span>
+          <a-radio-group
+            class="choices pool-types"
+            type="button"
+            :model-value="pool.type"
+            :disabled="!!pool.id"
+            @change="changeType"
+          >
+            <a-radio v-for="i in [0, 1, NFS, 2, 3]" :key="i" :value="i">
+              <span class="choice"
+                ><component :is="[HardDrive, Server, Database, Cloud, Network][i]" :size="15" />{{ types[i] }}</span
+              >
             </a-radio>
           </a-radio-group>
         </a-form-item>
         <a-form-item label="资源名称" required
           ><a-input v-model="pool.name" :max-length="100" allow-clear placeholder="例如：园区录像备份"
         /></a-form-item>
-        <template v-if="pool.type >= 2">
+        <template v-if="pool.type === NFS">
+          <a-form-item label="NFS 服务器" required>
+            <a-input v-model="pool.endpoint" :disabled="!!pool.id" allow-clear placeholder="IP 或域名，默认端口 2049" />
+          </a-form-item>
+          <a-form-item label="共享路径" required>
+            <a-input v-model="pool.path" :disabled="!!pool.id" allow-clear placeholder="例如 /video" />
+            <template #extra>填写服务器导出的路径，UVP 直接连接并写入 uvp-storage 子目录，无需预先挂载。</template>
+          </a-form-item>
+          <div class="two">
+            <a-form-item label="协议版本" required>
+              <a-select v-model="pool.nfs.version" :disabled="!!pool.id">
+                <a-option :value="4">NFSv4（自动协商）</a-option>
+                <a-option :value="3">NFSv3</a-option>
+              </a-select>
+            </a-form-item>
+            <a-form-item v-if="pool.nfs.version === 3" label="mountd 端口">
+              <s-number-field
+                ref="mountPortField"
+                v-model="pool.nfs.mountPort"
+                :min="1"
+                :max="65535"
+                :disabled="busy || !!pool.id"
+                placeholder="由 rpcbind 查询"
+              />
+            </a-form-item>
+          </div>
+          <a-form-item>
+            <a-checkbox v-model="pool.nfs.reservedPort" :disabled="!!pool.id">使用保留源端口（小于 1024）</a-checkbox>
+            <template #extra>请在服务端允许 UVP 主机通过 AUTH_SYS 读写。仅在服务端要求时勾选，需有低端口绑定权限。</template>
+          </a-form-item>
+        </template>
+        <template v-else-if="isObjectStore(pool.type)">
           <a-form-item label="服务地址 Endpoint" required
             ><a-input v-model="pool.endpoint" :disabled="!!pool.id" allow-clear placeholder="https://minio.example.com"
           /></a-form-item>
@@ -252,16 +308,19 @@ function confirm() {
             <a-radio v-for="(name, i) in modes" :key="i" :value="i">{{ name }}</a-radio>
           </a-radio-group>
           <template #extra>{{
-            ["仅保留本地录像", "上传并校验后释放临时文件", "立即上传，本地和远端分别保留", "先保留本地录像，延迟迁移到远端"][
-              policy.mode
-            ]
+            [
+              "保留在原媒体节点、磁盘、NAS 或 NFS",
+              "上传并校验后释放临时文件",
+              "立即上传，本地和远端分别保留",
+              "先保留本地录像，延迟迁移到远端"
+            ][policy.mode]
           }}</template>
         </a-form-item>
         <div v-if="policy.mode !== 1" class="two">
           <a-form-item label="本地存储"
             ><a-select v-model="policy.local" allow-search>
               <a-option :value="0">原媒体节点</a-option
-              ><a-option v-for="p in local" :key="p.id" :value="p.id">{{ p.name }}</a-option>
+              ><a-option v-for="p in local" :key="p.id" :value="p.id">{{ p.name }}{{ p.type === NFS ? "（NFS）" : "" }}</a-option>
             </a-select></a-form-item
           >
           <a-form-item label="本地保留（天）" required
@@ -368,6 +427,14 @@ function confirm() {
   text-align: center;
   white-space: nowrap;
 }
+.pool-types {
+  display: grid;
+  grid-template-columns: 1.15fr 0.8fr 0.8fr 1fr 1.25fr;
+}
+.pool-types :deep(.arco-radio-button) {
+  min-width: 0;
+  padding-inline: 0;
+}
 .choice {
   display: inline-flex;
   gap: 5px;
@@ -410,6 +477,15 @@ small {
   .choices {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pool-types {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .pool-types :deep(.arco-radio-button) {
+    grid-column: span 2;
+  }
+  .pool-types :deep(.arco-radio-button:nth-last-child(-n + 2)) {
+    grid-column: span 3;
   }
   .two {
     grid-template-columns: minmax(0, 1fr);

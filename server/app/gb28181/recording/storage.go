@@ -25,6 +25,7 @@ const (
 	NAS
 	S3
 	OSS
+	NFS
 )
 const (
 	LocalOnly = iota
@@ -33,21 +34,26 @@ const (
 	Tiered
 )
 
+func isObjectStore(kind int) bool { return kind == S3 || kind == OSS }
+func isFileStore(kind int) bool   { return kind == Disk || kind == NAS || kind == NFS }
+
 type Pool struct {
-	ID           uint64  `json:"id"`
-	Name         string  `json:"name" gorm:"size:100;uniqueIndex"`
-	Kind         int     `json:"type"`
-	Path         string  `json:"path"`
-	Endpoint     string  `json:"endpoint"`
-	Region       string  `json:"region"`
-	Bucket       string  `json:"bucket"`
-	Address      string  `json:"address"`
-	Capacity     float64 `json:"cap"`
-	Threshold    int     `json:"limit"`
-	VolumeID     string  `json:"-"`
-	Credentials  string  `json:"-"`
-	Acknowledged int     `json:"acknowledged"`
-	Used         int64   `json:"used" gorm:"-"`
+	NFSConfig    *NFSConfig `json:"nfs,omitempty" gorm:"-"`
+	NFSHealth    *NFSHealth `json:"nfsHealth,omitempty" gorm:"-"`
+	ID           uint64     `json:"id"`
+	Name         string     `json:"name" gorm:"size:100;uniqueIndex"`
+	Kind         int        `json:"type"`
+	Path         string     `json:"path"`
+	Endpoint     string     `json:"endpoint"`
+	Region       string     `json:"region"`
+	Bucket       string     `json:"bucket"`
+	Address      string     `json:"address"`
+	Capacity     float64    `json:"cap"`
+	Threshold    int        `json:"limit"`
+	VolumeID     string     `json:"-"`
+	Credentials  string     `json:"-"`
+	Acknowledged int        `json:"acknowledged"`
+	Used         int64      `json:"used" gorm:"-"`
 }
 
 func (Pool) TableName() string { return "gb_storage_pool" }
@@ -119,6 +125,7 @@ type Storage struct {
 	cancel    context.CancelFunc
 	done      chan struct{}
 	running   sync.Map
+	nfsHealth sync.Map
 	speed     atomic.Int64
 	bytes     atomic.Int64
 }
@@ -146,10 +153,18 @@ func (s *Storage) SavePool(ctx context.Context, in PoolInput, test bool) (Pool, 
 	p.Credentials, p.VolumeID = "", ""
 	p.Name = strings.TrimSpace(p.Name)
 	db := s.db.WithContext(ctx)
-	if p.Name == "" || len([]rune(p.Name)) > 100 || p.Kind < Disk || p.Kind > OSS || p.Capacity <= 0 || p.Capacity > 1000000 || p.Threshold < 1 || p.Threshold > 100 || len(p.Path) > 500 {
+	if p.Name == "" || len([]rune(p.Name)) > 100 || (!isFileStore(p.Kind) && !isObjectStore(p.Kind)) || p.Capacity <= 0 || p.Capacity > 1000000 || p.Threshold < 1 || p.Threshold > 100 || len(p.Path) > 500 {
 		return Pool{}, errors.New("请检查资源名称、类型、路径、配额和阈值")
 	}
-	if p.Kind < S3 {
+	p.NFSHealth = nil
+	if p.Kind != NFS {
+		p.NFSConfig = nil
+	}
+	if p.Kind == NFS {
+		if err := p.configureNFS(); err != nil {
+			return Pool{}, err
+		}
+	} else if isFileStore(p.Kind) {
 		if !filepath.IsAbs(p.Path) || filepath.Clean(p.Path) == filepath.VolumeName(p.Path)+string(filepath.Separator) {
 			return Pool{}, errors.New("请填写 UVP 服务端已挂载的专用录像目录")
 		}
@@ -178,7 +193,7 @@ func (s *Storage) SavePool(ctx context.Context, in PoolInput, test bool) (Pool, 
 		}
 		p.Credentials, p.VolumeID = old.Credentials, old.VolumeID
 	}
-	if p.Kind >= S3 {
+	if isObjectStore(p.Kind) {
 		if s.cipher == nil {
 			return Pool{}, errors.New("存储密钥不可用")
 		}
@@ -197,8 +212,11 @@ func (s *Storage) SavePool(ctx context.Context, in PoolInput, test bool) (Pool, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	dest, err := s.destination(p)
+	dest, err := s.destination(ctx, p)
 	if err != nil {
+		if p.Kind == NFS {
+			return Pool{}, err
+		}
 		return Pool{}, errors.New("初始化存储失败，请检查目录、地址与凭据")
 	}
 	defer dest.close()
@@ -223,7 +241,7 @@ func (s *Storage) SavePool(ctx context.Context, in PoolInput, test bool) (Pool, 
 		return p, nil
 	}
 	if p.ID == 0 {
-		if dest.root != nil {
+		if isFileStore(p.Kind) {
 			p.VolumeID = uuid.NewString()
 			if err = dest.put(ctx, ".volume-"+p.VolumeID, strings.NewReader(p.VolumeID), int64(len(p.VolumeID))); err != nil {
 				return Pool{}, errors.New("无法写入存储目录标识")
@@ -236,6 +254,9 @@ func (s *Storage) SavePool(ctx context.Context, in PoolInput, test bool) (Pool, 
 	}
 	if err != nil {
 		return Pool{}, errors.New("保存资源失败，请检查名称是否重复")
+	}
+	if p.Kind == NFS {
+		s.setNFSHealth(p.ID, true)
 	}
 	return p, nil
 }
@@ -265,13 +286,13 @@ func (s *Storage) SavePolicy(ctx context.Context, p Policy) (Policy, error) {
 	}
 	if p.LocalID > 0 {
 		v, e := loadRow[Pool](db, p.LocalID)
-		if e != nil || v.Kind >= S3 {
+		if e != nil || !isFileStore(v.Kind) {
 			return p, errors.New("请选择有效本地资源")
 		}
 	}
 	if p.Mode != LocalOnly {
 		v, e := loadRow[Pool](db, p.RemoteID)
-		if e != nil || v.Kind < S3 {
+		if e != nil || !isObjectStore(v.Kind) {
 			return p, errors.New("请选择有效对象存储")
 		}
 	}

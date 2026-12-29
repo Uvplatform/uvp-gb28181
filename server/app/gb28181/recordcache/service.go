@@ -155,6 +155,10 @@ func (s *Service) Start(parent context.Context) {
 		return
 	}
 	s.startOnce.Do(func() {
+		if repo, ok := s.repo.(*GormRepo); ok && repo.db != nil {
+			s.wg.Add(1)
+			go s.repairOldCaches(parent, repo)
+		}
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
@@ -689,7 +693,7 @@ func (s *Service) finishSegment(ctx context.Context, task *gbmodels.GbRecordCach
 	s.stopSegment(ctx, task, reason)
 
 	limit := segmentMediaLimit(task.DownloadSpeed)
-	fresh := s.collectSegmentFiles(ctx, task.NodeID, stream, segStart)
+	fresh := s.finalizedFiles(ctx, task.NodeID, stream, segStart)
 	segments := appendSegmentFiles(task.DecodeSegments(), fresh, segStart, limit)
 	if len(fresh) > 0 {
 		last := segments[len(segments)-1]
@@ -709,6 +713,14 @@ func (s *Service) finishSegment(ctx context.Context, task *gbmodels.GbRecordCach
 		task.CachedBytes = uint64(totalSize)
 	}
 	task.FileSize = uint64(totalSize)
+	for _, file := range fresh {
+		if file.Size <= 0 || file.MS <= 0 {
+			expires := s.now().Add(time.Duration(s.retentionDays()) * 24 * time.Hour)
+			task.ExpiresAt = &expires
+			s.fail(ctx, task, "无法确认录像文件的大小或时长，请检查媒体节点后重试")
+			return
+		}
+	}
 
 	// 游标推进的唯一依据是**媒体时长**之和：倍速下载下墙钟与媒体时长差一个倍速，
 	// 按墙钟推进会多算或少算整段录像。
@@ -721,16 +733,13 @@ func (s *Service) finishSegment(ctx context.Context, task *gbmodels.GbRecordCach
 	if next.Before(segStart) {
 		next = segStart
 	}
-	// ⛔ 判据是"**整个任务**一个文件都没有"，不是"本次一行都没采到"：
-	// 收尾阶段会再开一次会话去补最后几十毫秒，设备对这种极短区间常常什么都不推，
-	// 这时按请求区间收尾是正确的（内容已经录到 99.9%）；报成失败等于把已经拿到的
-	// 录像说成"没有录像"。
+	// 只有已有有效文件且仅剩容差内的短尾，才允许空会话收尾。
 	if !next.After(segStart) {
-		if len(segments) == 0 {
+		if len(segments) == 0 || totalSize <= 0 || advanced <= 0 || task.EndTime.Sub(segStart) > s.tailTolerance() {
 			s.fail(ctx, task, "本片未产生任何文件")
 			return
 		}
-		next = segStart.Add(limit)
+		next = task.EndTime
 	}
 	if next.After(task.EndTime) {
 		next = task.EndTime
@@ -961,18 +970,54 @@ func (s *Service) removeFiles(ctx context.Context, task *gbmodels.GbRecordCacheT
 	task.FilePath = ""
 }
 
-// collectSegmentFiles 采集本片已落盘的文件（含**真实**媒体时长与字节数）。
-//
-// 优先读平台已入库的记录（on_record_mp4 hook 带 time_len / file_size）；
-// 只有入库还没追上时才退回 ZLM 的文件列表 —— 那条路能拿到文件名与路径
-// （下载仍然可用），但**时长与大小会是 0**，调用方据此走保守推进并告警。
+// A hook can race stopRecord. Keep the task running during a bounded retry,
+// so that the indexer can still verify its owner after RTP teardown.
+func (s *Service) finalizedFiles(ctx context.Context, nodeID int64, stream string, start time.Time) []gbmodels.RecordCacheSegment {
+	budget, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var best []gbmodels.RecordCacheSegment
+	for _, delay := range []time.Duration{0, 150 * time.Millisecond, 450 * time.Millisecond} {
+		if delay > 0 {
+			select {
+			case <-budget.Done():
+				return best
+			case <-time.After(delay):
+			}
+		}
+		files := s.collectSegmentFiles(budget, nodeID, stream, start)
+		if len(files) == 0 {
+			continue
+		}
+		complete := true
+		for i := range files {
+			f := &files[i]
+			if f.Size > 0 && f.MS > 0 {
+				continue
+			}
+			if client, err := s.recorderFor(nodeID); err == nil {
+				if size, ms, ok := gbrecording.ProbeMP4(budget, client, f.Path); ok {
+					f.Size, f.MS = size, ms
+					continue
+				}
+			}
+			complete = false
+		}
+		if complete {
+			return files
+		}
+		best = files
+	}
+	return best
+}
+
+// 优先用回调索引，缺少索引时从 ZLM 文件列表取得路径。
 func (s *Service) collectSegmentFiles(ctx context.Context, nodeID int64, stream string, segStart time.Time) []gbmodels.RecordCacheSegment {
 	stream = strings.TrimSpace(stream)
 	if stream == "" {
 		return nil
 	}
 	if s.fileIndex != nil {
-		indexed, err := s.fileIndex.IndexedSegments(ctx, stream)
+		indexed, err := s.fileIndex.IndexedSegments(ctx, nodeID, stream)
 		if err == nil && len(indexed) > 0 {
 			out := make([]gbmodels.RecordCacheSegment, 0, len(indexed))
 			for _, file := range indexed {
@@ -1018,24 +1063,31 @@ func (s *Service) collectSegmentFiles(ctx context.Context, nodeID int64, stream 
 			Stream: stream, Name: file.FileName, Path: path, Size: size, MS: ms,
 			Start:  segStart.Format(time.RFC3339),
 			End:    segStart.Add(time.Duration(ms) * time.Millisecond).Format(time.RFC3339),
-			Period: segStart.Format("2006-01-02"),
+			Period: file.period,
 		})
 	}
 	return out
 }
 
+type datedFile struct {
+	zlm.MP4RecordFile
+	period string
+}
+
 // listSegmentFiles 列出某条 stream 在某天落盘的 MP4 文件。
-// ZLM 的 getMP4Record 按「日期」分区查询，所以跨天的分片要查两天再合并。
-func (s *Service) listSegmentFiles(ctx context.Context, recorder Recorder, stream string, segStart time.Time) []zlm.MP4RecordFile {
+// 保留实际目录日期，过期清理要用同一个分区。
+func (s *Service) listSegmentFiles(ctx context.Context, recorder Recorder, stream string, segStart time.Time) []datedFile {
 	seen := make(map[string]struct{})
-	var files []zlm.MP4RecordFile
-	days := []string{segStart.Format("2006-01-02")}
-	// 分片最长 20 分钟媒体时长，但设备倍速下墙钟可能不到 1 分钟，
-	// 因此跨天只可能跨"下一天"，查两天足够。
-	if next := segStart.Add(24 * time.Hour).Format("2006-01-02"); next != days[0] {
-		days = append(days, next)
-	}
+	var files []datedFile
+	// ZLM 按实际落盘日期分区，历史录像的内容日期可能早于下载日期数月。
+	now := s.now()
+	days := []string{now.AddDate(0, 0, -1).Format(time.DateOnly), now.Format(time.DateOnly), segStart.Format(time.DateOnly), segStart.AddDate(0, 0, 1).Format(time.DateOnly)}
+	queried := map[string]bool{}
 	for _, period := range days {
+		if queried[period] {
+			continue
+		}
+		queried[period] = true
 		list, err := recorder.GetMP4RecordFiles(ctx, mediaVHost, mediaApp, stream, period)
 		if err != nil {
 			continue
@@ -1048,7 +1100,7 @@ func (s *Service) listSegmentFiles(ctx context.Context, recorder Recorder, strea
 				continue
 			}
 			seen[file.FileName] = struct{}{}
-			files = append(files, file)
+			files = append(files, datedFile{file, period})
 		}
 	}
 	return files

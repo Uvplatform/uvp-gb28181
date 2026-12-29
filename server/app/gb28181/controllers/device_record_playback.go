@@ -17,6 +17,7 @@ import (
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	gbplayback "uvplatform.com/uvp-gb28181/app/gb28181/playback"
+	"uvplatform.com/uvp-gb28181/app/gb28181/recordcache"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordquery"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/middleware"
@@ -87,7 +88,11 @@ func (dc *DeviceMgmtController) createHistoricalSession(c *gin.Context, mode gbp
 	}
 	if mode == gbplayback.ModeDownload {
 		if body.DownloadSpeed == 0 {
-			body.DownloadSpeed = 4
+			speed := recordcache.NewGormSpeedSource(dc.db()).MaxDownloadSpeed(c.Request.Context(), int64(target.device.ID), target.channel.ChannelID)
+			if speed == 0 {
+				speed = recordcache.DefaultDownloadSpeed
+			}
+			body.DownloadSpeed = uint32(speed)
 		}
 		if body.DownloadSpeed != 1 && body.DownloadSpeed != 2 && body.DownloadSpeed != 4 && body.DownloadSpeed != 8 {
 			writePlaybackFailure(c, http.StatusUnprocessableEntity, playbackInvalid, "下载倍速不合法", "invalid_argument", "invalid_argument")

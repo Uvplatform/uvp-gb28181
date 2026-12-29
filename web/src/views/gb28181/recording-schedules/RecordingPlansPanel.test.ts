@@ -92,6 +92,15 @@ describe("RecordingPlansPanel delete confirmation", () => {
     expect(markup).not.toContain("Modal.warning");
   });
 
+  it("loads the visible channel total on entry without opening the status tab", async () => {
+    api.listRecordingPlans.mockResolvedValue({ data: { list: [], total: 12, channelTotal: 8 } });
+    const wrapper = mountPanel();
+    await wrapper.setProps({ active: true });
+    await flushPromises();
+    expect(api.listRecordingPlans).toHaveBeenCalledWith(expect.objectContaining({ includeChannelTotal: true }));
+    expect(wrapper.findAll(".schedule-view-switch button")[1].text()).toContain("通道执行状态8");
+  });
+
   it("点确认前不会发起删除，也没有任何弹窗", async () => {
     const wrapper = mountPanel();
     // 只有气泡的 @ok 会调到 deletePlan，模板层的入口不会自行触发

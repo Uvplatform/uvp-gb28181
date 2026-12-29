@@ -45,8 +45,8 @@ func (c *RecordingPlanController) Page(ctx *gin.Context) {
 		value := false
 		enabled = &value
 	}
-	rows, total, err := recordingplan.NewService(c.dbFunc()).WithVisibleScope(c.planChannelScope(ctx)).
-		PageSummaries(ctx.Request.Context(), deptID, ctx.Query("keyword"), enabled, page, pageSize)
+	svc := recordingplan.NewService(c.dbFunc()).WithVisibleScope(c.planChannelScope(ctx))
+	rows, total, err := svc.PageSummaries(ctx.Request.Context(), deptID, ctx.Query("keyword"), enabled, page, pageSize)
 	if err != nil {
 		c.respondError(ctx, err)
 		return
@@ -54,7 +54,16 @@ func (c *RecordingPlanController) Page(ctx *gin.Context) {
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	c.success(ctx, gin.H{"list": rows, "total": total, "page": page, "pageSize": pageSize})
+	result := gin.H{"list": rows, "total": total, "page": page, "pageSize": pageSize}
+	if ctx.Query("includeChannelTotal") == "true" {
+		count, err := svc.PlannedChannelCount(ctx.Request.Context(), deptID)
+		if err != nil {
+			c.respondError(ctx, err)
+			return
+		}
+		result["channelTotal"] = count
+	}
+	c.success(ctx, result)
 }
 
 func (c *RecordingPlanController) Create(ctx *gin.Context) {

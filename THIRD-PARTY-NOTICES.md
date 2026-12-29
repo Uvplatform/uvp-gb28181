@@ -40,6 +40,26 @@ GB/T 28181 协议栈、SIP 信令、设备目录与注册管理、媒体调度�
 
 本项目前端使用 EasyPlayer.js 提供浏览器端多协议播放能力，其版权与许可声明见其项目仓库。
 
+## go-nfs
+
+录像存储使用 [go-nfs v1.0.0](https://github.com/PlakarKorp/go-nfs/tree/v1.0.0) 连接 NFSv3 和 NFSv4 共享目录。
+
+```text
+Copyright (c) 2026 Gilles Chehade <gilles@poolp.org>
+
+Permission to use, copy, modify, and distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
 ## 其他依赖
 
 本项目后端 Go 依赖与前端 npm 依赖的许可证信息，分别见 `server/go.mod`（及

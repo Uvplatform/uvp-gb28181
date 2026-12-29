@@ -109,6 +109,12 @@ func TestServicePageSummariesFiltersStatusAndCountsBindings(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.True(t, rows[0].Enabled)
 	require.EqualValues(t, 1, rows[0].ChannelCount)
+	count, err := service.PlannedChannelCount(context.Background(), 1)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	count, err = service.PlannedChannelCount(context.Background(), 2)
+	require.NoError(t, err)
+	require.Zero(t, count)
 }
 
 func intPtr(value int) *int { return &value }

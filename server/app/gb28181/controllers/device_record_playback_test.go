@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	gbplayback "uvplatform.com/uvp-gb28181/app/gb28181/playback"
 	"uvplatform.com/uvp-gb28181/app/gb28181/recordquery"
 )
@@ -118,6 +119,31 @@ func TestDeviceRecordDownloadCreateContract(t *testing.T) {
 	require.Equal(t, uint32(4), service.created.DownloadSpeed)
 	require.Equal(t, service.created.SegmentStart, service.created.PlayFrom)
 	require.Contains(t, result.Body.String(), `"mode":"download"`)
+}
+
+func TestDeviceRecordDownloadSpeedFromCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name, speed, override string
+		want                  uint32
+	}{
+		{"catalog", "1/2/4/8", "", 8},
+		{"explicit", "1/2/4/8", `,"downloadSpeed":2`, 2},
+		{"fallback", "3", "", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture, service, _ := newPlaybackHTTPFixture(t)
+			require.NoError(t, fixture.db.AutoMigrate(&gbmodels.GbDeviceConfig{}))
+			require.NoError(t, fixture.db.Model(fixture.channel).UpdateColumn("download_speed", tc.speed).Error)
+			path := "/channel/" + uintStr(fixture.channel.ID) + "/download-sessions"
+			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"recordKey":"opaque-key","playFrom":"2026-08-04T08:00:00"`+tc.override+`}`))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Idempotency-Key", "download-auto")
+			result := httptest.NewRecorder()
+			fixture.router.ServeHTTP(result, request)
+			require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+			require.Equal(t, tc.want, service.created.DownloadSpeed)
+		})
+	}
 }
 
 func TestDeviceRecordPlaybackCreateAndGetContract(t *testing.T) {

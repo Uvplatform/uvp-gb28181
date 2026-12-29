@@ -7,6 +7,7 @@ import {
   Cloud,
   Server,
   HardDrive,
+  Network,
   Plus,
   Layers,
   RefreshCw,
@@ -34,6 +35,8 @@ import {
   formatBytes,
   percent,
   colors,
+  NFS,
+  poolLocation,
   types,
   states,
   modes,
@@ -81,7 +84,7 @@ const filterOptions = computed(() =>
 const pools = computed(() =>
   data.value.pools.filter(
     p =>
-      (!query.value || [p.name, p.path, p.bucket].join(" ").toLowerCase().includes(query.value.toLowerCase())) &&
+      (!query.value || [p.name, p.path, p.bucket, p.endpoint].join(" ").toLowerCase().includes(query.value.toLowerCase())) &&
       (!filter.value || String(p.type) === filter.value)
   )
 );
@@ -207,6 +210,7 @@ async function load(quiet = false) {
       if (task.value) task.value = list.rows.find(j => j.id === task.value?.id) ?? task.value;
     }
     data.value = result;
+    if (resource.value) resource.value = result.pools.find(p => p.id === resource.value?.id);
     failed.value = false;
     if (current.value > 1 && startIndex.value >= count.value) {
       current.value = Math.max(1, Math.ceil(count.value / pageSize.value));
@@ -250,10 +254,15 @@ function start() {
   applyRoute();
   timer = setInterval(
     () => {
-      if (!document.hidden && !loading.value && !failed.value && (isOverview.value || isJobs.value || isAlerts.value))
+      if (
+        !document.hidden &&
+        !loading.value &&
+        !failed.value &&
+        (isOverview.value || isJobs.value || isAlerts.value || (isPool.value && data.value.pools.some(p => p.type === NFS)))
+      )
         void load(true);
     },
-    isOverview.value ? 15000 : 6000
+    isOverview.value || isPool.value ? 15000 : 6000
   );
 }
 function stop() {
@@ -335,7 +344,7 @@ async function action(id: number | string, op: string) {
               : isPool
                 ? compact
                   ? '资源 / 路径 / 桶'
-                  : '资源名称 / 路径 / Bucket'
+                  : '资源名称 / 地址 / 路径 / 桶'
                 : isAlerts
                   ? '资源名称 / 通道名称'
                   : '通道名称'
@@ -395,22 +404,26 @@ async function action(id: number | string, op: string) {
       <template #empty><a-empty :description="emptyText" /></template>
       <template #pool="{ record }">
         <div class="pool-cell">
-          <component :is="[HardDrive, Server, Database, Cloud][record.type]" :color="colors[record.type]" :size="18" />
+          <component :is="[HardDrive, Server, Database, Cloud, Network][record.type]" :color="colors[record.type]" :size="18" />
           <div class="pool-text">
             <a-link @click="resource = record"
               ><span class="truncate" :title="record.name">{{ record.name }}</span></a-link
             >
-            <small class="truncate" :title="record.type < 2 ? record.path : record.bucket">{{
-              record.type < 2 ? record.path : record.bucket
-            }}</small>
+            <small class="truncate" :title="poolLocation(record)">{{ poolLocation(record) }}</small>
           </div>
         </div>
       </template>
       <template #type="{ record }">{{ types[record.type] }}</template>
       <template #status="{ record }">
         <a-badge
+          v-if="record.type === NFS && !record.nfsHealth?.online"
+          :status="record.nfsHealth ? 'danger' : 'normal'"
+          :text="record.nfsHealth ? '连接异常' : '待检测'"
+        />
+        <a-badge
+          v-else
           :status="percent(record) >= record.limit ? 'warning' : 'success'"
-          :text="percent(record) >= record.limit ? '容量预警' : '已配置'"
+          :text="percent(record) >= record.limit ? '容量预警' : record.type === NFS ? '在线' : '已配置'"
         />
       </template>
       <template #capacity="{ record }">{{ formatBytes(record.used) }} / {{ record.cap }} TB</template>
@@ -563,10 +576,26 @@ async function action(id: number | string, op: string) {
           <a-descriptions-item label="已用 / 配额">{{ formatBytes(resource.used) }} / {{ resource.cap }} TB</a-descriptions-item>
           <a-descriptions-item label="告警阈值">{{ resource.limit }}%</a-descriptions-item>
           <a-descriptions-item v-if="resource.endpoint" label="服务地址">{{ resource.endpoint }}</a-descriptions-item>
+          <template v-if="resource.type === NFS && resource.nfs">
+            <a-descriptions-item label="协议版本">NFSv{{ resource.nfs.version }} / TCP</a-descriptions-item>
+            <a-descriptions-item v-if="resource.nfs.version === 3" label="mountd 端口">{{
+              resource.nfs.mountPort || "自动查询"
+            }}</a-descriptions-item>
+            <a-descriptions-item label="保留源端口">{{ resource.nfs.reservedPort ? "启用" : "关闭" }}</a-descriptions-item>
+            <a-descriptions-item label="最近检测">{{
+              resource.nfsHealth
+                ? (resource.nfsHealth.online ? "在线" : "连接异常") +
+                  " · " +
+                  dayjs(resource.nfsHealth.checkedAt).format("MM-DD HH:mm:ss")
+                : "待检测"
+            }}</a-descriptions-item>
+          </template>
           <a-descriptions-item v-if="resource.region" label="地域">{{ resource.region }}</a-descriptions-item>
           <a-descriptions-item v-if="resource.bucket" label="存储桶">{{ resource.bucket }}</a-descriptions-item>
           <a-descriptions-item label="目录">{{
-            [resource.path.replace(/\/+$/, ""), "uvp-storage"].filter(Boolean).join("/")
+            resource.type === NFS
+              ? resource.path.replace(/\/+$/, "") + "/uvp-storage"
+              : [resource.path.replace(/\/+$/, ""), "uvp-storage"].filter(Boolean).join("/")
           }}</a-descriptions-item>
         </a-descriptions>
         <a-alert>仅统计平台登记的已校验副本，配额不代表物理可用空间。</a-alert>

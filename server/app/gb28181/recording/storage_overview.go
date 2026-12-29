@@ -83,6 +83,12 @@ func (s *Storage) Overview(ctx context.Context, dept uint) (StorageOverview, err
 	}
 	for i, p := range out.Pools {
 		out.Pools[i].Used = sums[p.ID]
+		if p.Kind == NFS {
+			out.Pools[i].NFSConfig, _ = decodeNFS(p.Address)
+			if status, ok := s.nfsHealth.Load(p.ID); ok {
+				out.Pools[i].NFSHealth = status.(*NFSHealth)
+			}
+		}
 	}
 	if e = db.Order("id DESC").Find(&out.Policies).Error; e != nil {
 		return out, e

@@ -31,14 +31,14 @@ func NewGormSegmentFileIndex(db *gorm.DB) *GormSegmentFileIndex {
 	return &GormSegmentFileIndex{db: db}
 }
 
-func (i *GormSegmentFileIndex) IndexedSegments(ctx context.Context, stream string) ([]IndexedSegment, error) {
+func (i *GormSegmentFileIndex) IndexedSegments(ctx context.Context, nodeID int64, stream string) ([]IndexedSegment, error) {
 	stream = strings.TrimSpace(stream)
 	if i == nil || i.db == nil || stream == "" {
 		return nil, nil
 	}
 	var rows []gbmodels.GbRecordingFile
 	if err := i.db.WithContext(ctx).
-		Where("stream = ? AND app = ?", stream, mediaApp).
+		Where("node_id = ? AND vhost = ? AND stream = ? AND app = ? AND channel_id = 0 AND owner_type = ?", nodeID, mediaVHost, stream, mediaApp, gbmodels.RecordingOwnerChannel).
 		Order("id ASC").
 		Find(&rows).Error; err != nil {
 		return nil, err

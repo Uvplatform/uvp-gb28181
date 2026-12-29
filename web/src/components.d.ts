@@ -26,6 +26,7 @@ declare module 'vue' {
     ADoption: typeof import('@arco-design/web-vue')['Doption']
     ADrawer: typeof import('@arco-design/web-vue')['Drawer']
     ADropdown: typeof import('@arco-design/web-vue')['Dropdown']
+    AEllipsis: typeof import('@arco-design/web-vue')['Ellipsis']
     AEmpty: typeof import('@arco-design/web-vue')['Empty']
     AffixSelector: typeof import('./components/upload/affix-selector.vue')['default']
     AForm: typeof import('@arco-design/web-vue')['Form']

@@ -30,6 +30,7 @@ type CatalogNodeLookup interface {
 }
 
 type CatalogReconcileRepo interface {
+	RepairMetadata(context.Context, ContentDownloader, int64, time.Time, time.Time, uint64) (uint64, error)
 	ListReconcileCandidates(context.Context) ([]ReconcileCandidate, error)
 	ApplyReconcileUnit(context.Context, ReconcileCandidate, time.Time, []zlm.MP4RecordFile, time.Time) (ReconcileUnitResult, error)
 	SaveReconcileState(context.Context, *models.GbRecordingReconcileState) error
@@ -47,12 +48,13 @@ type CatalogReconciler struct {
 
 	mu                   sync.Mutex
 	running              map[int64]struct{}
+	metadataCursor       map[int64]uint64
 	periodicLookbackDays int
 	manualLookbackDays   int
 }
 
 func NewCatalogReconciler(repo CatalogReconcileRepo, locations LocationLookup, nodes CatalogNodeLookup, client func(*node.Node) CatalogRecordClient) *CatalogReconciler {
-	return &CatalogReconciler{repo: repo, locations: locations, nodes: nodes, client: client, now: time.Now, running: make(map[int64]struct{}), periodicLookbackDays: 2, manualLookbackDays: 7}
+	return &CatalogReconciler{repo: repo, locations: locations, nodes: nodes, client: client, now: time.Now, running: make(map[int64]struct{}), metadataCursor: make(map[int64]uint64), periodicLookbackDays: 2, manualLookbackDays: 7}
 }
 
 func (r *CatalogReconciler) ConfigureLookbackDays(periodic, manual int) {
@@ -129,6 +131,21 @@ func (r *CatalogReconciler) RunNode(ctx context.Context, nodeID int64, trigger s
 		}
 	}
 
+	// Probe only pending files after the scan. A slow media node must not
+	// hold a catalog write transaction or prevent other units from being listed.
+	if download, ok := client.(ContentDownloader); ok && ctx.Err() == nil {
+		r.mu.Lock()
+		cursor := r.metadataCursor[nodeID]
+		r.mu.Unlock()
+		next, err := r.repo.RepairMetadata(ctx, download, nodeID, effectiveStart, effectiveEnd, cursor)
+		if err != nil {
+			state.FailureCount++
+			scanErrors = append(scanErrors, err)
+		}
+		r.mu.Lock()
+		r.metadataCursor[nodeID] = next
+		r.mu.Unlock()
+	}
 	finished := r.currentTime()
 	state.FinishedAt = &finished
 	state.UpdatedAt = finished

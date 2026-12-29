@@ -245,3 +245,22 @@ func TestCatalogListIncludesPushIngestAndStillHidesCacheSegments(t *testing.T) {
 	require.Len(t, page.Files, 1, "只应出现推流录像，缓存分片必须继续被排除")
 	require.Equal(t, "push-1", page.Files[0].FileKey)
 }
+
+func TestCacheHookAfterLocationRemovalRequiresExactRunningTask(t *testing.T) {
+	db := newRepoTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.GbRecordCacheTask{}))
+	now := time.Now()
+	task := models.GbRecordCacheTask{TaskID: "download", ChannelID: 1, DeviceID: "dev", State: models.RecordCacheStateRunning, NodeID: 2, Stream: "pb-cache", StartTime: now, EndTime: now.Add(time.Minute)}
+	require.NoError(t, db.Create(&task).Error)
+	indexer := NewFileIndexer(NewGormRepo(db), fakeLocationLookup{})
+	event := RecordMP4Event{VHost: models.DefaultRecordingVHost, App: models.DefaultRecordingApp, Stream: task.Stream, FilePath: "/record/part.mp4", StartTime: now, TimeLen: 60, FileSize: 12345}
+	for _, id := range []int64{3, 2} {
+		indexed, err := indexer.IndexRecordMP4(context.Background(), id, event)
+		require.NoError(t, err)
+		require.Equal(t, id == 2, indexed)
+	}
+	require.NoError(t, db.Model(&task).Update("state", models.RecordCacheStateCancelled).Error)
+	indexed, err := indexer.IndexRecordMP4(context.Background(), 2, event)
+	require.NoError(t, err)
+	require.False(t, indexed)
+}

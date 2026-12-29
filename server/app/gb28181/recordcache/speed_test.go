@@ -3,7 +3,11 @@ package recordcache
 import (
 	"testing"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 )
 
 // TestMaxSpeedFromPayload 钉住「设备上报的下载档位怎么取值」。
@@ -50,4 +54,37 @@ func TestDownloadSpeedOptionsAreTheOnlyLegalGears(t *testing.T) {
 		require.False(t, validDownloadSpeed(illegal), "%d 不是合法档位", illegal)
 	}
 	require.True(t, validDownloadSpeed(DefaultDownloadSpeed), "兜底值本身必须是合法档位")
+}
+
+func TestDownloadSpeedUsesChannelConfigThenCatalogThenDevice(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	raw, err := db.DB()
+	require.NoError(t, err)
+	raw.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbDeviceConfig{}))
+	device := gbmodels.GbDevice{DeviceID: "nvr"}
+	require.NoError(t, db.Create(&device).Error)
+	require.NoError(t, db.Create(&[]gbmodels.GbChannel{
+		{DeviceID: "other", ChannelID: "ipc", DownloadSpeed: "8"},
+		{DeviceID: "nvr", ChannelID: "ipc", DownloadSpeed: "1/2/4"},
+		{DeviceID: "nvr", ChannelID: "ipc2", DownloadSpeed: "1/2/4/8"},
+		{DeviceID: "nvr", ChannelID: "invalid", DownloadSpeed: "invalid/3"},
+	}).Error)
+	source := NewGormSpeedSource(db)
+	speed := func(code string) int { return source.MaxDownloadSpeed(t.Context(), int64(device.ID), code) }
+	require.Equal(t, 4, speed("ipc"))
+	require.Equal(t, 8, speed("ipc2"))
+	require.Zero(t, speed("invalid"))
+	require.NoError(t, db.Create(&[]gbmodels.GbDeviceConfig{
+		{DeviceID: device.ID, TargetCode: "nvr", ConfigType: "VideoParamOpt", PayloadJSON: `{"downloadSpeed":"1/2"}`},
+		{DeviceID: device.ID, TargetCode: "ipc", ConfigType: "VideoParamOpt", PayloadJSON: `{"DownloadSpeed":"1"}`},
+		{DeviceID: device.ID, TargetCode: "ipc2", ConfigType: "VideoParamOpt", PayloadJSON: `{"resolution":"3"}`},
+	}).Error)
+	require.Equal(t, 1, speed("ipc"))
+	require.Equal(t, 8, speed("ipc2"))
+	require.Equal(t, 2, speed("invalid"))
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("channel_id = ?", "ipc2").UpdateColumn("catalog_present", false).Error)
+	require.Equal(t, 2, speed("ipc2"))
 }

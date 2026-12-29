@@ -154,7 +154,7 @@ func upsertCatalogFile(tx *gorm.DB, file *models.GbRecordingFile, now time.Time)
 	updates := map[string]any{
 		"last_seen_at": now, "missing_at": nil, "reconcile_miss_count": 0, "updated_at": now,
 	}
-	if file.MetadataState == models.RecordingMetadataComplete {
+	if file.Source == models.RecordingFileSourceHook && file.MetadataState == models.RecordingMetadataComplete {
 		updates["session_id"] = file.SessionID
 		updates["channel_id"] = file.ChannelID
 		updates["owner_type"] = file.OwnerType
@@ -177,9 +177,8 @@ func upsertCatalogFile(tx *gorm.DB, file *models.GbRecordingFile, now time.Time)
 		updates["source"] = models.RecordingFileSourceHook
 		updates["metadata_state"] = models.RecordingMetadataComplete
 		updates["record_date"] = file.RecordDate
-	} else if file.StartTime != nil {
-		// 对账从文件名恢复的开始时间/时长也要回写存量待完善行（时长未知时保留
-		// partial，但如果状态已经是 complete 由上面的分支处理）。
+	} else if existing.MetadataState != models.RecordingMetadataComplete && file.StartTime != nil {
+		// 文件名只补待完善行，不能覆盖回调或 MP4 探测得到的精确时间。
 		updates["start_time"] = file.StartTime
 		if file.TimeLen != nil {
 			updates["time_len"] = file.TimeLen

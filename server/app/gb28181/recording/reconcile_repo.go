@@ -208,3 +208,51 @@ func (r *GormRepo) ApplyReconcileUnit(ctx context.Context, candidate ReconcileCa
 	})
 	return result, err
 }
+
+// RepairMetadata rotates through incomplete rows so one damaged file cannot
+// block the rest of the window. Never change attribution or overwrite a hook
+// that arrived while the media node was serving the range requests.
+func (r *GormRepo) RepairMetadata(ctx context.Context, client ContentDownloader, nodeID int64, start, end time.Time, after uint64) (uint64, error) {
+	const limit = 128
+	var files []models.GbRecordingFile
+	pending := func(tx *gorm.DB) *gorm.DB {
+		return tx.Where("node_id = ? AND source = ? AND metadata_state = ? AND missing_at IS NULL AND reconcile_miss_count = 0 AND start_time IS NOT NULL", nodeID, models.RecordingFileSourceReconcile, models.RecordingMetadataPartial)
+	}
+	q := pending(r.db.WithContext(ctx)).Where("record_date >= ? AND record_date < ?", start, end.AddDate(0, 0, 1))
+	if err := q.Where("id > ?", after).Order("id").Limit(limit).Find(&files).Error; err != nil {
+		return after, err
+	}
+	if len(files) == 0 && after != 0 {
+		return r.RepairMetadata(ctx, client, nodeID, start, end, 0)
+	}
+	budget, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for i := range files {
+		if budget.Err() != nil {
+			return after, ctx.Err()
+		}
+		f := &files[i]
+		after = f.ID
+		size, ms, ok := ProbeMP4(budget, client, f.FilePath)
+		if !ok {
+			continue
+		}
+		seconds, bytes := float64(ms)/1000, uint64(size)
+		f.TimeLen, f.FileSize, f.MetadataState = &seconds, &bytes, models.RecordingMetadataComplete
+		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			result := pending(tx.Model(&models.GbRecordingFile{})).Where("id=? AND file_key=?", f.ID, f.FileKey).
+				Updates(map[string]any{"file_size": bytes, "time_len": seconds, "metadata_state": models.RecordingMetadataComplete})
+			if result.Error != nil || result.RowsAffected == 0 {
+				return result.Error
+			}
+			return r.indexStorage(tx, f, r.currentTime())
+		})
+		if err != nil {
+			return after, err
+		}
+	}
+	if len(files) < limit {
+		return 0, nil
+	}
+	return after, nil
+}

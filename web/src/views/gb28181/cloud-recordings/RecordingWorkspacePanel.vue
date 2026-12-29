@@ -1071,8 +1071,9 @@ function retentionTooltip(record: Pick<RecordingFile, "expiresAt" | "retentionDa
 watch(activeView, view => {
   resetAutoRefreshCountdown();
   if (!props.active || !canView.value) return;
-  if (view === "active") void loadActive();
-  else if (view === "runtime") void nextTick(() => runtimeControl.value?.refresh());
+  if (view === "active") {
+    if (!activeLoading.value) void loadActive();
+  } else if (view === "runtime") void nextTick(() => runtimeControl.value?.refresh());
   // 「按通道」以选通道为起点，切进来不预拉全量表（省一次大查询）。
   else if (view !== "channel") {
     void loadFiles();
@@ -1085,6 +1086,8 @@ watch(
   [() => props.active, () => props.mode, () => props.autoRefresh, contextualNodeId, contextualKeyword, canView],
   ([active, mode, , nodeId, keyword, allowed]) => {
     panelGeneration += 1;
+    activeLoaded.value = false;
+    activeLoading.value = false;
     requestCoordinator.dispose();
     stopAutoRefresh();
     if (!active || !allowed) {
@@ -1103,6 +1106,7 @@ watch(
     else if (mode === "tasks" && activeView.value !== "runtime") activeView.value = "active";
     // 窄面板（不是 all）不提供「按通道」，模式被换掉时不能把视图卡在空壳上。
     else if (mode !== "all" && activeView.value === "channel") activeView.value = "files";
+    if (mode === "all" && activeView.value !== "active") void loadActive();
     if (activeView.value === "files") {
       void loadFiles();
       void loadOptions();

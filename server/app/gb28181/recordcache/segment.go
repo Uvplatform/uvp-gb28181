@@ -107,10 +107,10 @@ func absorbSegmentFiles(
 		parts = append(parts, file.Sources()...)
 	}
 	base.Parts = parts
-	recomputeSegment(&base)
 	if strings.TrimSpace(base.Start) == "" {
 		base.Start = segStart.Format(time.RFC3339)
 	}
+	recomputeSegment(&base)
 	return base
 }
 

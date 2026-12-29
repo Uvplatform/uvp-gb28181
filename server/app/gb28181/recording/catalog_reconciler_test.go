@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/mp4join/mp4fixture"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 )
@@ -258,4 +259,39 @@ func TestCatalogReconcilerBackfillsStartTimeOnExistingPartialRow(t *testing.T) {
 	require.NotNil(t, stored.StartTime)
 	require.True(t, stored.StartTime.Equal(time.Date(2026, 8, 10, 19, 0, 0, 0, time.UTC)), "存量待完善行应回填开始时间：%v", stored.StartTime)
 	require.Equal(t, models.RecordingMetadataPartial, stored.MetadataState)
+}
+
+type probingCatalog struct {
+	*fakeCatalogRecordClient
+	*movieRanges
+}
+
+func TestCatalogRepairsMissingHookAndPreservesCompleteMetadata(t *testing.T) {
+	db := newRepoTestDB(t)
+	repo := NewGormRepo(db)
+	date := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	seedCatalogCandidate(t, db, repo, 1, "stream-repair")
+	name := "2026-08-10-09-00-00-0.mp4"
+	path := "/record/" + name
+	client := &probingCatalog{&fakeCatalogRecordClient{files: map[string][]zlm.MP4RecordFile{"2026-08-10": {{FileName: name, FilePath: path}}}}, &movieRanges{data: []byte("unfinished")}}
+	r := NewCatalogReconciler(repo, fakeLocationLookup{"stream-repair": 1}, fakeCatalogNodes{items: map[int64]*node.Node{1: {ID: 1, State: node.StateActive}}}, func(*node.Node) CatalogRecordClient { return client })
+	run := func() models.GbRecordingFile {
+		_, err := r.RunNode(context.Background(), 1, ReconcileTriggerManual, &date, &date)
+		require.NoError(t, err)
+		var file models.GbRecordingFile
+		require.NoError(t, db.Where("file_key=?", BuildFileKey(1, path)).First(&file).Error)
+		return file
+	}
+	require.Equal(t, models.RecordingMetadataPartial, run().MetadataState)
+	client.data = mp4fixture.Fragment(mp4fixture.Spec{Samples: 1000, Handlers: []string{"vide"}})
+	file := run()
+	require.Equal(t, models.RecordingMetadataComplete, file.MetadataState)
+	require.Equal(t, models.RecordingFileSourceReconcile, file.Source)
+	require.EqualValues(t, len(client.data), *file.FileSize)
+	require.EqualValues(t, 40, *file.TimeLen)
+	hits := client.requests
+	precise := date.Add(9*time.Hour + 312*time.Millisecond)
+	require.NoError(t, db.Model(&file).Updates(map[string]any{"start_time": precise, "source": models.RecordingFileSourceHook}).Error)
+	require.True(t, run().StartTime.Equal(precise))
+	require.Equal(t, hits, client.requests)
 }

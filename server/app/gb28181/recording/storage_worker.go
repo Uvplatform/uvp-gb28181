@@ -49,6 +49,7 @@ func (s *Storage) Start(c *CatalogService) {
 	go func() {
 		defer close(s.done)
 		var wg sync.WaitGroup
+		wg.Go(func() { s.monitorNFS(ctx) })
 		slots := make(chan struct{}, 4)
 		refill := make(chan struct{}, 1)
 		samples := time.NewTicker(time.Hour)

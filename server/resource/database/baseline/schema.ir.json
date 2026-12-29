@@ -6,7 +6,7 @@
     "live_table_count": 121,
     "included_table_count": 118,
     "excluded_table_count": 20,
-    "schema_fingerprint": "363f5ca137a0895b8cad61506081b7c00e7766d817199a924367c7e3813b66be",
+    "schema_fingerprint": "c3d8d9e2b1f15be006ea69d64041938902aaea2994af910ecdc57eb451619a06",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -3324,6 +3324,51 @@
           "extra": "",
           "comment": "",
           "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "address",
+          "type": "varchar(512)",
+          "nullable": true,
+          "default": null,
+          "extra": "",
+          "comment": "目录上报的安装地址",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "download_speed",
+          "type": "varchar(64)",
+          "nullable": true,
+          "default": null,
+          "extra": "",
+          "comment": "目录上报的下载倍速档位",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "register_way",
+          "type": "smallint",
+          "nullable": true,
+          "default": null,
+          "extra": "",
+          "comment": "目录上报的注册方式",
+          "collation": null
+        },
+        {
+          "name": "secrecy",
+          "type": "smallint",
+          "nullable": true,
+          "default": null,
+          "extra": "",
+          "comment": "目录上报的保密属性",
+          "collation": null
+        },
+        {
+          "name": "stream_num",
+          "type": "smallint",
+          "nullable": true,
+          "default": null,
+          "extra": "",
+          "comment": "目录上报的码流数量",
+          "collation": null
         }
       ],
       "primary_key": [

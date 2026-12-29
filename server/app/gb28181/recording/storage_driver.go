@@ -26,6 +26,7 @@ import (
 type target struct {
 	pool Pool
 	root *os.Root
+	nfs  *nfsSession
 	s3   *minio.Core
 	oss  *oss.Bucket
 }
@@ -37,8 +38,19 @@ var objectTransport = func() *http.Transport {
 	return t
 }()
 
-func (s *Storage) destination(p Pool) (*target, error) {
+func (s *Storage) destination(ctx context.Context, p Pool) (*target, error) {
 	d := &target{pool: p}
+	if p.Kind == NFS {
+		session, err := connectNFS(ctx, p)
+		if ctx.Err() == nil && p.ID != 0 {
+			s.setNFSHealth(p.ID, err == nil)
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.nfs = session
+		return d, nil
+	}
 	if p.Kind == Disk || p.Kind == NAS {
 		r, e := os.OpenRoot(p.Path)
 		if e != nil {
@@ -54,6 +66,9 @@ func (s *Storage) destination(p Pool) (*target, error) {
 			}
 		}
 		return d, nil
+	}
+	if !isObjectStore(p.Kind) {
+		return nil, errors.New("未知存储类型")
 	}
 	var env securestore.Envelope
 	var pair [2]string
@@ -85,12 +100,18 @@ func (s *Storage) destination(p Pool) (*target, error) {
 }
 
 func (d *target) close() {
+	if d.nfs != nil {
+		d.nfs.close()
+	}
 	if d.root != nil {
 		_ = d.root.Close()
 	}
 }
 
 func (d *target) key(name string) string {
+	if d.nfs != nil {
+		return path.Join("uvp-storage", name)
+	}
 	if d.root != nil {
 		return filepath.FromSlash(path.Join("uvp-storage", name))
 	}
@@ -100,6 +121,8 @@ func (d *target) key(name string) string {
 func (d *target) put(ctx context.Context, name string, r io.Reader, size int64) error {
 	key := d.key(name)
 	switch {
+	case d.nfs != nil:
+		return d.nfs.put(ctx, key, r, size)
 	case d.s3 != nil:
 		_, err := d.s3.Client.PutObject(ctx, d.pool.Bucket, key, r, size, minio.PutObjectOptions{ContentType: "video/mp4", PartSize: 16 << 20, NumThreads: 1})
 		return err
@@ -174,6 +197,8 @@ func (d *target) get(ctx context.Context, name string, start, size int64, ranged
 	var hdr http.Header
 	var err error
 	switch {
+	case d.nfs != nil:
+		return d.nfs.get(ctx, key, start, size, ranged)
 	case d.s3 != nil:
 		opts := minio.GetObjectOptions{}
 		if ranged {
@@ -211,6 +236,8 @@ func (d *target) get(ctx context.Context, name string, start, size int64, ranged
 func (d *target) remove(ctx context.Context, name string) error {
 	key := d.key(name)
 	switch {
+	case d.nfs != nil:
+		return d.nfs.remove(ctx, key)
 	case d.s3 != nil:
 		return d.s3.RemoveObject(ctx, d.pool.Bucket, key, minio.RemoveObjectOptions{})
 	case d.oss != nil:
@@ -265,10 +292,17 @@ func (r replicaReader) DownloadFile(ctx context.Context, filePath, br string) (*
 			continue
 		}
 		body, e := d.get(ctx, j.ObjectName, start, size, br != "")
-		d.close()
-		if e == nil {
-			return &zlm.DownloadResponse{StatusCode: status, Header: h, Body: body}, nil
+		if e != nil {
+			d.close()
+			continue
 		}
+		if d.nfs != nil {
+			// The session must outlive the downstream HTTP response body.
+			body = &nfsResponseBody{ReadCloser: body, session: d.nfs}
+		} else {
+			d.close()
+		}
+		return &zlm.DownloadResponse{StatusCode: status, Header: h, Body: body}, nil
 	}
 	return nil, ErrContentUpstream
 }
@@ -289,5 +323,5 @@ func (s *Storage) open(ctx context.Context, id uint64) (*target, error) {
 	if e != nil {
 		return nil, e
 	}
-	return s.destination(p)
+	return s.destination(ctx, p)
 }

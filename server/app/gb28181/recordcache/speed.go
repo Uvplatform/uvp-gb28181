@@ -10,17 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// GormSpeedSource 从平台**已回读过的**设备配置里取下载倍速能力。
-//
-// 数据源是 `gb_device_config` 里 `ConfigType='VideoParamOpt'` 的那一行
-// （A.2.1.20 的 VideoParamOptBlock.DownloadSpeed，形如 `1/2/4`）。
-// 没有记录时返回 0，由调用方回退到 DefaultDownloadSpeed。
-//
-// ⚠️ 平台目前不会在设备上线时主动查 VideoParamOpt（订阅项里没有它），
-// 所以**没在设备配置页读过这台设备的用户会拿到兜底倍速**。这是刻意的：
-// 主动发起 ConfigDownload 要走 PTZ 的异步 operation 通道（重试预算、授权 epoch、
-// 对账），把一次"创建缓存任务"绑在一个 SIP 往返上会让接口成功率取决于设备应答速度，
-// 而结果还只是个"建议值"。
+// GormSpeedSource 只读取已保存的配置和目录，不为下载额外发起 SIP 查询。
 type GormSpeedSource struct{ db *gorm.DB }
 
 func NewGormSpeedSource(db *gorm.DB) *GormSpeedSource { return &GormSpeedSource{db: db} }
@@ -30,22 +20,37 @@ func (s *GormSpeedSource) MaxDownloadSpeed(ctx context.Context, devicePK int64, 
 	if s == nil || s.db == nil || devicePK == 0 {
 		return 0
 	}
-	var rows []struct{ PayloadJSON string }
-	query := s.db.WithContext(ctx).Table("gb_device_config").
-		Select("payload_json").
-		Where("device_id = ? AND config_type = ?", devicePK, "VideoParamOpt")
-	if code := strings.TrimSpace(targetCode); code != "" {
-		// target_code 既可能是设备编码也可能是通道编码（标准的 DeviceID 是"查询目标"），
-		// 两个都兜住；设备维度那一行通常 target_code = 设备编码。
-		query = query.Where("target_code = ? OR target_code = ''", code)
+	code := strings.TrimSpace(targetCode)
+	db := s.db.WithContext(ctx)
+	configSpeed := func(targets ...string) int {
+		var row struct{ PayloadJSON string }
+		query := db.Table("gb_device_config").Select("payload_json").
+			Where("device_id = ? AND config_type = ?", devicePK, "VideoParamOpt")
+		if len(targets) > 0 {
+			query = query.Where("target_code IN ?", targets)
+		}
+		if err := query.Order("observed_at DESC").Limit(1).Find(&row).Error; err != nil {
+			return 0
+		}
+		return maxSpeedFromPayload(row.PayloadJSON)
 	}
-	if err := query.Order("observed_at DESC").Limit(1).Find(&rows).Error; err != nil {
-		return 0
+	if code == "" {
+		return configSpeed()
 	}
-	if len(rows) == 0 {
-		return 0
+	// 通道回读优先于目录，设备级配置不能覆盖通道单独声明的能力。
+	if speed := configSpeed(code); speed != 0 {
+		return speed
 	}
-	return maxSpeedFromPayload(rows[0].PayloadJSON)
+	var channel struct{ DeviceCode, DownloadSpeed string }
+	err := db.Table("gb_device d").Select("d.device_id AS device_code, ch.download_speed").
+		Joins("LEFT JOIN gb_channel ch ON ch.device_id = d.device_id AND ch.channel_id = ? AND ch.catalog_present = ? AND ch.deleted_at IS NULL", code, true).
+		Where("d.id = ? AND d.deleted_at IS NULL", devicePK).Limit(1).Find(&channel).Error
+	if err == nil {
+		if speed := maxDownloadSpeedFromCodes(channel.DownloadSpeed); speed != 0 {
+			return speed
+		}
+	}
+	return configSpeed("", channel.DeviceCode)
 }
 
 // maxSpeedFromPayload 从 payload_json 里挑出最大的合法档位。

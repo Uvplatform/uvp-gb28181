@@ -2,6 +2,7 @@ package recording
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
@@ -26,6 +27,7 @@ type FileIndexer struct {
 }
 
 type FileIndexRepository interface {
+	HasRunningCache(context.Context, int64, RecordMP4Event) (bool, error)
 	FindSessionByMedia(context.Context, int64, string, string, string) (*models.GbRecordingSession, error)
 	FindChannelByStream(context.Context, string) (*models.GbChannel, error)
 	// FindPushIngestByMedia 按节点 + app/stream 反查推流接入。
@@ -56,13 +58,8 @@ func NewFileIndexer(repo FileIndexRepository, locations ...LocationLookup) *File
 	return indexer
 }
 
-// 归属解析顺序：录像会话（计划录像）→ 平台流位置表（点播/实况）→ 推流接入。
-// 三条路都走不通（流在平台上、但不属于任何通道，也不是登记的推流接入）时**仍然入库**，
-// 归属置零：这类行是录像缓存任务（设备录像下载）的分片产物 —— recordcache 靠本表拿
-// 时长/大小推进度（见 recordcache/index.go），不能不写。
-// ⛔ 它们不进云端录像列表的职责由列表查询承担（catalog_repo 里按 owner_type 过滤），
-// 不在这里靠"拒写"实现 —— 拒写会让缓存任务退化成按墙钟推进
-// （2026-10-20 定位，老板实测云端录像列表混入下载分片）。
+// 先匹配录像会话和流位置。缓存停录可能先释放流位置，此时只信同节点的在途缓存任务。
+// 缓存分片零归属入库，供任务读取大小和时长，云端录像列表排除零归属文件。
 func (i *FileIndexer) IndexRecordMP4(ctx context.Context, nodeID int64, event RecordMP4Event) (bool, error) {
 	session, err := i.repo.FindSessionByMedia(ctx, nodeID, event.VHost, event.App, event.Stream)
 	if err != nil {
@@ -88,18 +85,24 @@ func (i *FileIndexer) IndexRecordMP4(ctx context.Context, nodeID int64, event Re
 		}
 		// channel == nil：流在平台 RTP 注册表里但查不到通道 —— 缓存/回放流，零归属入库
 	} else {
-		// 流位置表里没有 ⇒ 可能是第三方推进来的。只有登记过且开了录制的才收，
-		// 其余一律不入库（保持「不属于平台的东西不写目录」的原口径）。
-		ingest, findErr := i.repo.FindPushIngestByMedia(ctx, nodeID, event.App, event.Stream)
-		if findErr != nil {
-			return false, findErr
+		if !ok && strings.HasPrefix(event.Stream, "pb-") && event.App == models.DefaultRecordingApp && event.VHost == models.DefaultRecordingVHost {
+			running, err := i.repo.HasRunningCache(ctx, nodeID, event)
+			if err != nil {
+				return false, err
+			}
+			if running {
+				attribution = RecordingFileAttribution{NodeID: nodeID, OwnerType: models.RecordingOwnerChannel}
+			}
 		}
-		if ingest == nil || !ingest.RecordEnabled {
-			return false, nil
-		}
-		attribution = RecordingFileAttribution{
-			NodeID: nodeID, OwnerType: models.RecordingOwnerPushIngest, OwnerID: ingest.ID,
-			DisplayName: ingest.Name,
+		if attribution.NodeID == 0 {
+			ingest, err := i.repo.FindPushIngestByMedia(ctx, nodeID, event.App, event.Stream)
+			if err != nil {
+				return false, err
+			}
+			if ingest == nil || !ingest.RecordEnabled {
+				return false, nil
+			}
+			attribution = RecordingFileAttribution{NodeID: nodeID, OwnerType: models.RecordingOwnerPushIngest, OwnerID: ingest.ID, DisplayName: ingest.Name}
 		}
 	}
 	if err := i.repo.UpsertCompleteFile(ctx, attribution, event); err != nil {

@@ -73,7 +73,7 @@ func newFakeFileIndex() *fakeFileIndex {
 	return &fakeFileIndex{rows: map[string][]IndexedSegment{}}
 }
 
-func (f *fakeFileIndex) IndexedSegments(_ context.Context, stream string) ([]IndexedSegment, error) {
+func (f *fakeFileIndex) IndexedSegments(_ context.Context, _ int64, stream string) ([]IndexedSegment, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.rows[stream], nil
@@ -188,8 +188,7 @@ func TestCollectSegmentFilesPrefersIndexedMetadata(t *testing.T) {
 		"游标必须按**真实**媒体时长推进，否则会把 84 秒当成 20 分钟")
 }
 
-// 入库还没追上时（hook 延迟）退回 ZLM 的文件列表：文件仍然可下载，
-// 但没有时长 —— 此时按请求区间保守推进，任务状态不会被误判成"已完成"。
+// 无法确认时长时保留文件清单以供清理，不将请求区间当成实际录制时长。
 func TestCollectSegmentFilesFallsBackToZLMList(t *testing.T) {
 	h := newHarness(t, 4, 60*time.Minute)
 	task := h.create(t, 0)
@@ -206,4 +205,6 @@ func TestCollectSegmentFilesFallsBackToZLMList(t *testing.T) {
 	require.Equal(t, "seg-1.mp4", segments[0].Name, "兜底路径至少要保住文件名，下载才可用")
 	require.Equal(t, int64(1024), segments[0].Size)
 	require.Equal(t, int64(0), segments[0].MS)
+	require.Equal(t, gbmodels.RecordCacheStateFailed, row.State)
+	require.NotNil(t, row.ExpiresAt)
 }

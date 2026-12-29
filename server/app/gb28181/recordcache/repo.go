@@ -189,14 +189,14 @@ func (r *GormRepo) ListExpired(ctx context.Context, now time.Time, limit int) ([
 		limit = 20
 	}
 	var rows []gbmodels.GbRecordCacheTask
-	// 只有 succeeded / cancelled 才有文件要清；queued / running 的 expires_at 是空的。
+	// 元数据探测失败也可能保留待清理的文件；queued / running 的 expires_at 是空的。
 	//
 	// ⛔ 收藏的（favorite=1）**永不自动清理**：保留期只是"没人在意就删掉"的默认策略，
 	// 用户显式收藏就是"我在意"。把这条过滤放在 SQL 里而不是在 Go 循环里跳过，
 	// 是因为 ListExpired 每轮只取 limit 条 —— 在循环里跳过会让一批收藏任务
 	// 反复占满名额，把真正该清的排在后面永远清不到。
 	err := r.db.WithContext(ctx).Model(&gbmodels.GbRecordCacheTask{}).
-		Where("state IN ?", []string{gbmodels.RecordCacheStateSucceeded, gbmodels.RecordCacheStateCancelled}).
+		Where("state IN ?", []string{gbmodels.RecordCacheStateSucceeded, gbmodels.RecordCacheStateCancelled, gbmodels.RecordCacheStateFailed}).
 		Where("favorite = ?", false).
 		Where("expires_at IS NOT NULL AND expires_at <= ?", now).
 		Order("id ASC").Limit(limit).Find(&rows).Error
