@@ -76,16 +76,16 @@
 [Docker Hub 上的 `uvplatform/uvp-gb28181`](https://hub.docker.com/r/uvplatform/uvp-gb28181) 支持 Linux AMD64 和 ARM64，一个容器即可运行整套平台。首次部署时，请确保宿主机的 `/opt/uvp` 为空或尚未创建。
 
 ```bash
-docker pull uvplatform/uvp-gb28181:1.3.0 &&
+docker pull uvplatform/uvp-gb28181:1.4.0 &&
 docker run -d --name uvp-gb28181 \
   --network host \
   --restart unless-stopped \
   --stop-timeout 45 \
   -v /opt/uvp:/data \
-  uvplatform/uvp-gb28181:1.3.0
+  uvplatform/uvp-gb28181:1.4.0
 ```
 
-示例固定使用 `1.3.0`。如需最新发布版，将两处镜像名都换成 `uvplatform/uvp-gb28181:latest`。配置、密钥、数据库和默认录像保存在宿主机的 `/opt/uvp/uvp/` 下。请保留 `--network host`，让设备能向服务器回传媒体流。
+示例固定使用 `1.4.0`。如需最新发布版，将两处镜像名都换成 `uvplatform/uvp-gb28181:latest`。配置、密钥、数据库和默认录像保存在宿主机的 `/opt/uvp/uvp/` 下。请保留 `--network host`，让设备能向服务器回传媒体流。
 
 首次启动会自动建库。用下面的命令查看健康状态和最近的日志，显示 `healthy` 后进入第 2 步。
 
