@@ -43,6 +43,14 @@ test('产物齐全时一条都不报错', () => {
   assert.deepEqual(checks.filter((check) => check.level !== 'OK'), []);
 });
 
+test('Linux 侧 sidecar 用 <stem>.sha256 命名也认，不误报缺校验值', () => {
+  const files = complete.map((name) => name
+    .replace(`uvp-gb28181-linux-amd64-${VERSION}.tar.gz.sha256`, `uvp-gb28181-linux-amd64-${VERSION}.sha256`)
+    .replace(`uvp-gb28181-linux-arm64-${VERSION}.tar.gz.sha256`, `uvp-gb28181-linux-arm64-${VERSION}.sha256`));
+  const { checks } = checkArtifacts(asFiles(files), VERSION);
+  assert.deepEqual(checks.filter((check) => check.level !== 'OK'), []);
+});
+
 test('规则①：docker 只出了 amd64、漏了 arm64 必须 BLOCK', () => {
   const files = complete.filter((name) => !name.includes('docker-linux-arm64'));
   const { checks } = checkArtifacts(asFiles(files), VERSION);

@@ -120,7 +120,9 @@ export function checkArtifacts(files, version) {
             + '`gzip -dc 包 > /tmp/u.tar && gzip -9 -n -c /tmp/u.tar > 新包`，再重算 .sha256 并重签对应离线升级包'
         });
       }
-      if (!names.has(`${name}.sha256`)) {
+      // build-standalone.sh 输出 <stem>.sha256（不带 .tar.gz），Windows 侧输出 <zip>.sha256，两种都认
+      const sidecars = [`${name}.sha256`, `${name.replace(/\.(tar\.gz|zip)$/, '')}.sha256`];
+      if (!sidecars.some((candidate) => names.has(candidate))) {
         checks.push({ level: 'WARN', title: '绿色包校验值', detail: `缺 ${name}.sha256（发布时会重算，但现场核对就没得比了）` });
       }
     } else {
@@ -238,13 +240,19 @@ export function checkNginxVersion({
   for (const template of GREEN_PACKAGES) {
     const name = template.replace('{v}', version);
     const file = files.find((item) => item.name === name);
-    if (!file || !file.path) continue;
+    // 直传模式本机没有绿色包：nginx 版本由打包机读包后随元数据回传（file.nginxVersion）
+    const metaVersion = typeof file?.nginxVersion === 'string' ? file.nginxVersion : null;
+    if (!file || (!file.path && metaVersion === null)) continue;
     let actual = '';
-    try {
-      actual = readVersionOf(file.path, name);
-    } catch (error) {
-      checks.push({ level: 'WARN', title: 'nginx 版本', detail: `${name} 读不出内嵌 nginx 版本（${error.message}）` });
-      continue;
+    if (metaVersion !== null) {
+      actual = metaVersion;
+    } else {
+      try {
+        actual = readVersionOf(file.path, name);
+      } catch (error) {
+        checks.push({ level: 'WARN', title: 'nginx 版本', detail: `${name} 读不出内嵌 nginx 版本（${error.message}）` });
+        continue;
+      }
     }
     if (!actual) {
       checks.push({ level: 'WARN', title: 'nginx 版本', detail: `${name} 里没找到 nginx 版本串（格式变了？请人工确认）` });
@@ -482,11 +490,12 @@ export function checkSchemaBaseline({
 }
 
 function parseArgs(argv) {
-  const options = { version: '', dir: '', offline: false, head: '' };
+  const options = { version: '', dir: '', meta: '', offline: false, head: '' };
   for (let i = 0; i < argv.length; i += 1) {
     switch (argv[i]) {
       case '--version': options.version = argv[++i] || ''; break;
       case '--dir': options.dir = argv[++i] || ''; break;
+      case '--meta': options.meta = argv[++i] || ''; break;
       case '--offline': options.offline = true; break;
       case '--zlm-head': options.head = argv[++i] || ''; break;
       case '-h':
@@ -499,6 +508,32 @@ function parseArgs(argv) {
 
 const ICON = { OK: '✅', WARN: '⚠️ ', BLOCK: '⛔' };
 
+/**
+ * 直传模式的产物元数据（打包机回传的 size/sha256/nginxVersion），
+ * 让预检不依赖本机是否真的有那几百 MB 的包。
+ * 格式：{ "files": [{ "name": "...", "bytes": 123, "nginxVersion": "1.30.9" }] }
+ */
+export function filesFromMeta(metaPath, version) {
+  const raw = JSON.parse(readFileSync(metaPath, 'utf8'));
+  const list = Array.isArray(raw) ? raw : raw?.files;
+  if (!Array.isArray(list)) throw new Error('元数据缺少 files 数组');
+  return list.map((item, index) => {
+    if (!item || typeof item.name !== 'string' || !item.name) throw new Error(`files[${index}] 缺少 name`);
+    const bytes = Number(item.bytes);
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error(`files[${index}] 的 bytes 无效`);
+    if (item.version !== undefined && String(item.version) !== version) {
+      throw new Error(`files[${index}] 的版本 ${item.version} 与目标版本 ${version} 不一致`);
+    }
+    return {
+      path: '',
+      rel: item.name,
+      name: item.name,
+      bytes,
+      ...(typeof item.nginxVersion === 'string' ? { nginxVersion: item.nginxVersion } : {})
+    };
+  });
+}
+
 function main() {
   let options;
   try {
@@ -508,13 +543,25 @@ function main() {
     return 2;
   }
   if (options.help) {
-    console.log('用法: node scripts/release-preflight.mjs [--version X] [--dir DIR] [--offline] [--zlm-head SHA]');
+    console.log('用法: node scripts/release-preflight.mjs [--version X] [--dir DIR] [--meta META] [--offline] [--zlm-head SHA]');
     return 0;
   }
 
   const version = readVersion(options.version);
   const dir = options.dir ? resolve(options.dir) : join(REPO_ROOT, 'release-output', version);
-  const files = collectFiles(dir);
+  let files;
+  let sourceLabel = dir;
+  if (options.meta) {
+    try {
+      files = filesFromMeta(options.meta, version);
+      sourceLabel = resolve(options.meta);
+    } catch (error) {
+      console.error(`读取产物元数据失败：${error.message}`);
+      return 2;
+    }
+  } else {
+    files = collectFiles(dir);
+  }
   const checks = [
     ...checkZlmFreshness({ offline: options.offline, head: options.head }),
     ...checkSchemaBaseline(),
@@ -523,7 +570,7 @@ function main() {
     ...checkNginxVersion({ files, version })
   ];
 
-  console.log(`发版预检 · 版本 ${version} · 产物目录 ${dir}`);
+  console.log(`发版预检 · 版本 ${version} · 产物来源 ${sourceLabel}`);
   console.log('');
   for (const check of checks) {
     console.log(`${ICON[check.level]} ${check.title}：${check.detail}`);

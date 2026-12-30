@@ -32,7 +32,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const OUTPUT_DIR = path.join(REPO_ROOT, 'release-output');
 const CREDENTIAL_FILE = path.join(os.homedir(), '.workbuddy', 'uvp-release.env');
 
-function loadCredentials() {
+export function loadCredentials() {
   if (!existsSync(CREDENTIAL_FILE)) return;
   const text = readFileSync(CREDENTIAL_FILE, 'utf8');
   for (const line of text.split('\n')) {
@@ -44,7 +44,7 @@ function loadCredentials() {
   }
 }
 
-const PLATFORMS = [
+export const PLATFORMS = [
   { key: 'linux-amd64', channel: 'Linux amd64 独立部署包', platform: 'Linux amd64', ext: 'tar.gz' },
   { key: 'linux-arm64', channel: 'Linux arm64 独立部署包', platform: 'Linux arm64', ext: 'tar.gz' },
   { key: 'windows-amd64', channel: 'Windows amd64 独立部署包', platform: 'Windows amd64', ext: 'zip' },
@@ -58,7 +58,7 @@ const DEFAULT_SITE_REPO = '/Users/menglulu/code/uvp/uvplatform-website';
 //   /upgrades/downloads/  →  <站点根>/shared/upgrades/
 // 历史上这两个入口全靠手工摆文件 + 手工加数据，所以 1.1.22 之后就断了（docker 停在 1.1.21、
 // 升级包停在 1.1.15、增量包停在 1.1.24）。这里固化成发布流程的一步，缺件默认中止。
-const HOSTED_EXTRAS = [
+export const HOSTED_EXTRAS = [
   // ⛔ platform 必须带 `· Docker` 后缀：官网数据校验要求「同一 platform 在同一 kind 下只能有一个渠道名」，
   //    容器版若也叫 `Linux amd64`，会和独立部署包撞车被判成数据错误（1.1.15/1.1.19/1.1.21 都是带后缀的）。
   { key: 'docker-linux-amd64', channel: 'Linux amd64 容器版部署包', platform: 'Linux amd64 · Docker', subdir: 'packages', urlPath: '/downloads/packages', filename: (v) => `uvp-gb28181-docker-linux-amd64-${v}.tar.gz` },
@@ -79,10 +79,10 @@ const HOSTED_EXTRAS = [
 // 官网服务器（uvplatform.com 就托管在这台）上的站点根。大件上传走原生 scp：
 // ssh 技能封装在本机链路会把几十 MB 的文件传一半就返回成功（实测 143MB 只落地 14MB），
 // 原生 scp 同样链路约 2MB/s，稳定可用。
-const SITE_SERVER = process.env.UVP_SITE_SERVER || 'ubuntu@62.234.152.39';
-const SITE_SSH_KEY = process.env.UVP_SITE_SSH_KEY || path.join(os.homedir(), '.ssh', 'id_ed25519_home_relay');
-const SITE_ROOT = process.env.UVP_SITE_ROOT || '/srv/uvplatform-site';
-const SITE_PUBLIC_BASE = process.env.UVP_SITE_PUBLIC_BASE || 'https://uvplatform.com';
+export const SITE_SERVER = process.env.UVP_SITE_SERVER || 'ubuntu@62.234.152.39';
+export const SITE_SSH_KEY = process.env.UVP_SITE_SSH_KEY || path.join(os.homedir(), '.ssh', 'id_ed25519_home_relay');
+export const SITE_ROOT = process.env.UVP_SITE_ROOT || '/srv/uvplatform-site';
+export const SITE_PUBLIC_BASE = process.env.UVP_SITE_PUBLIC_BASE || 'https://uvplatform.com';
 
 // Gitee 仓库的「附件」总配额只有 1 GB，而一个版本三平台包 ≈263 MB ⇒ 攒到第四个版本
 // 就再也传不上去了（2026-12-04 实测：983.3 MB 直接用满，1.1.34 的 amd64 被 400 拒绝）。
@@ -155,7 +155,7 @@ function readVersion() {
   return readFileSync(versionFile, 'utf8').trim();
 }
 
-function resolveRemote(remoteName) {
+export function resolveRemote(remoteName) {
   try {
     const url = execFileSync('git', ['-C', REPO_ROOT, 'remote', 'get-url', remoteName], { encoding: 'utf8' }).trim();
     const match = url.match(/[:/]([^/:]+)\/([^/]+?)(?:\.git)?$/);
@@ -255,7 +255,7 @@ function uploadToGitee({ token, owner, repo, releaseId, asset }) {
   });
 }
 
-async function giteeRequest(url, { json, form, method } = {}) {
+export async function giteeRequest(url, { json, form, method } = {}) {
   const options = { method: method || (form || json ? 'POST' : 'GET') };
   if (json) {
     options.headers = { 'Content-Type': 'application/json;charset=UTF-8' };
@@ -272,7 +272,7 @@ async function giteeRequest(url, { json, form, method } = {}) {
 }
 
 // DELETE 可能返回 204 空体，不能直接 res.json()
-async function giteeDelete(url) {
+export async function giteeDelete(url) {
   const res = await fetch(url, { method: 'DELETE' });
   if (!res.ok) {
     const detail = await res.text();
@@ -293,7 +293,7 @@ function compareVersionDesc(left, right) {
 
 // 按版本号从新到旧只留 keep 个版本，其余版本的附件逐个删掉。
 // 只删附件（attach_files），Release 正文与 Gitee 自动生成的源码包不动。
-async function pruneGiteeAttachments({ token, base, keep, dryRun }) {
+export async function pruneGiteeAttachments({ token, base, keep, dryRun }) {
   if (!token) {
     console.log('  配额清理：没有 Gitee 令牌，跳过');
     return [];
@@ -550,7 +550,7 @@ async function publishHostedExtras({ targets, dryRun, concurrency }) {
   });
 }
 
-function updateSiteData({ siteRepo, version, host, targets, urls, hosted, noteBullets, dryRun, repointVersions = [], githubRepo = null }) {
+export function updateSiteData({ siteRepo, version, host, targets, urls, hosted, noteBullets, dryRun, repointVersions = [], githubRepo = null }) {
   const dataFile = path.join(siteRepo, 'data/releases.json');
   if (!existsSync(dataFile)) throw new Error(`官网数据文件不存在：${dataFile}`);
   const releases = JSON.parse(readFileSync(dataFile, 'utf8'));

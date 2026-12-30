@@ -17,6 +17,8 @@
  *   --release-id <id>        默认等于版本号，发布后不可变
  *   --channel stable|beta    默认 stable
  *   --artifact-dir <dir>     默认 release-output/<version>
+ *   --meta <file>            直传模式：读 release-direct.mjs 写出的 remote-artifacts.json
+ *                            （本机没有安装包文件时用，不再从本地文件哈希）
  *   --download-base <url>    默认 Gitee 该 tag 的下载前缀
  *   --base-url <url>         默认 https://uvplatform.com/upgrades
  *   --expires-days <n>       通道指针有效期，默认 90 天
@@ -33,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildSignedChannel,
   buildSignedManifest,
+  buildSignedManifestFromArtifacts,
   hashFile,
   loadEd25519PrivateKey
 } from "./sign-upgrade-manifest.mjs";
@@ -246,57 +249,104 @@ export async function runCli(argv, { log = console.log } = {}) {
   const version = values.get("--version") ?? (await readFile(join(REPO_ROOT, "VERSION"), "utf8")).trim();
   if (!VERSION_PATTERN.test(version)) fail(`版本号格式不正确：${version}`);
   const releaseID = values.get("--release-id") ?? version;
-  const artifactDir = resolve(values.get("--artifact-dir") ?? join(REPO_ROOT, "release-output", version));
   const downloadBase = normalizeBaseURL(
     values.get("--download-base") ?? `${DEFAULT_DOWNLOAD_BASE}/v${version}`,
     "--download-base"
   );
 
-  const { linux, windows, ignored } = await discoverArtifacts(artifactDir, {
-    includeWindows: flags.has("--include-windows")
-  });
-
+  const metaPath = values.get("--meta");
+  const usingMeta = Boolean(metaPath);
   const localVersions = new Set();
   const artifactSpecs = [];
   const planned = [];
   const deployments = values.has("--deployments")
     ? values.get("--deployments").split(",").map(item => item.trim()).filter(Boolean)
     : DEFAULT_LINUX_DEPLOYMENTS;
+  let metaArtifacts = [];
+  let buildID = values.get("--build-id");
+  let ignored = 0;
 
-  const addPackage = async (filename, os, arch, deploymentList, { readVersion = true } = {}) => {
-    const filePath = join(artifactDir, filename);
-    const info = await stat(filePath);
-    if (readVersion) {
-      const versionJSON = readPackageVersionJSON(filePath);
-      if (versionJSON.version !== version) {
-        fail(`${filename} 内版本为 ${versionJSON.version}，与清单版本 ${version} 不一致`);
+  if (usingMeta) {
+    // 直传模式：产物的字节数与 sha256 由打包机算好回传，本机只负责签名
+    const meta = JSON.parse(await readFile(resolve(metaPath), "utf8"));
+    if (String(meta.version) !== version) {
+      fail(`元数据版本 ${meta.version} 与目标版本 ${version} 不一致`);
+    }
+    const green = Array.isArray(meta.artifacts?.green) ? meta.artifacts.green : [];
+    if (!green.length) fail(`元数据里没有绿色包记录：${metaPath}`);
+    const includeWindows = flags.has("--include-windows");
+    for (const item of green) {
+      if (!item || typeof item.filename !== "string") fail("元数据绿色包记录无效");
+      const match = /^uvp-gb28181-(linux|windows)-(amd64|arm64)-/.exec(item.filename);
+      if (!match) fail(`无法从文件名判断平台：${item.filename}`);
+      const [, os, arch] = match;
+      if (os === "windows" && !includeWindows) continue;
+      if (!Number.isSafeInteger(Number(item.bytes)) || Number(item.bytes) < 0) fail(`${item.filename} 字节数无效`);
+      if (!/^[a-f0-9]{64}$/.test(String(item.sha256))) fail(`${item.filename} sha256 无效`);
+      if (item.version !== undefined && String(item.version) !== version) {
+        fail(`${item.filename} 内版本为 ${item.version}，与清单版本 ${version} 不一致`);
       }
-      localVersions.add(versionJSON.buildID);
+      if (item.build_id) localVersions.add(item.build_id);
+      const url = joinURL(downloadBase, item.filename);
+      const deploymentList = os === "linux" ? deployments : ["standalone"];
+      for (const deployment of deploymentList) {
+        metaArtifacts.push({
+          deployment, os, arch, filename: item.filename, url, size: Number(item.bytes), sha256: item.sha256
+        });
+      }
+      planned.push({ filename: item.filename, size: Number(item.bytes), url });
     }
-    const url = joinURL(downloadBase, filename);
-    for (const deployment of deploymentList) {
-      artifactSpecs.push(`${deployment}/${os}/${arch}|${filePath}|${url}`);
+    if (!metaArtifacts.length) fail("元数据里没有可发布的绿色包（Windows 需 --include-windows）");
+    const metaBuildId = meta.build_id || (localVersions.size === 1 ? [...localVersions][0] : "");
+    if (!metaBuildId) fail("元数据缺少 build_id，无法生成清单");
+    if (localVersions.size > 1) fail(`元数据绿色包 build_id 不一致：${[...localVersions].join(", ")}`);
+    if (values.has("--build-id") && values.get("--build-id") !== metaBuildId) {
+      fail(`--build-id ${values.get("--build-id")} 与元数据的构建号 ${metaBuildId} 不一致`);
     }
-    planned.push({ filename, size: info.size, url });
-  };
+    buildID = metaBuildId;
+  } else {
+    const artifactDir = resolve(values.get("--artifact-dir") ?? join(REPO_ROOT, "release-output", version));
+    const discovered = await discoverArtifacts(artifactDir, {
+      includeWindows: flags.has("--include-windows")
+    });
+    const { linux, windows } = discovered;
+    ignored = discovered.ignored;
 
-  for (const filename of linux) {
-    const match = /^uvp-gb28181-linux-(amd64|arm64)-/.exec(filename);
-    await addPackage(filename, "linux", match[1], deployments);
-  }
-  // Windows 包是 zip，读不了 tar 内的 version.json；构建号由 Linux 包提供。
-  for (const filename of windows) {
-    const match = /^uvp-gb28181-windows-(amd64|arm64)-/.exec(filename);
-    if (!filename.includes(`-${version}.`)) fail(`${filename} 的文件名与版本 ${version} 不一致`);
-    await addPackage(filename, "windows", match[1], ["standalone"], { readVersion: false });
-  }
+    const addPackage = async (filename, os, arch, deploymentList, { readVersion = true } = {}) => {
+      const filePath = join(artifactDir, filename);
+      const info = await stat(filePath);
+      if (readVersion) {
+        const versionJSON = readPackageVersionJSON(filePath);
+        if (versionJSON.version !== version) {
+          fail(`${filename} 内版本为 ${versionJSON.version}，与清单版本 ${version} 不一致`);
+        }
+        localVersions.add(versionJSON.buildID);
+      }
+      const url = joinURL(downloadBase, filename);
+      for (const deployment of deploymentList) {
+        artifactSpecs.push(`${deployment}/${os}/${arch}|${filePath}|${url}`);
+      }
+      planned.push({ filename, size: info.size, url });
+    };
 
-  if (localVersions.size !== 1) {
-    fail(`各平台安装包的 build_id 不一致：${[...localVersions].join(", ")}`);
-  }
-  const buildID = values.get("--build-id") ?? [...localVersions][0];
-  if (!localVersions.has(buildID)) {
-    fail(`--build-id ${buildID} 与安装包内的构建号不一致（包内为 ${[...localVersions][0]}）`);
+    for (const filename of linux) {
+      const match = /^uvp-gb28181-linux-(amd64|arm64)-/.exec(filename);
+      await addPackage(filename, "linux", match[1], deployments);
+    }
+    // Windows 包是 zip，读不了 tar 内的 version.json；构建号由 Linux 包提供。
+    for (const filename of windows) {
+      const match = /^uvp-gb28181-windows-(amd64|arm64)-/.exec(filename);
+      if (!filename.includes(`-${version}.`)) fail(`${filename} 的文件名与版本 ${version} 不一致`);
+      await addPackage(filename, "windows", match[1], ["standalone"], { readVersion: false });
+    }
+
+    if (localVersions.size !== 1) {
+      fail(`各平台安装包的 build_id 不一致：${[...localVersions].join(", ")}`);
+    }
+    buildID = values.get("--build-id") ?? [...localVersions][0];
+    if (!localVersions.has(buildID)) {
+      fail(`--build-id ${buildID} 与安装包内的构建号不一致（包内为 ${[...localVersions][0]}）`);
+    }
   }
 
   const releaseNotes = await readReleaseNotes({ values, version });
@@ -317,7 +367,9 @@ export async function runCli(argv, { log = console.log } = {}) {
     payload.min_version = minVersion;
   }
 
-  const signed = await buildSignedManifest({ payload, artifactSpecs, privateKey, keyId });
+  const signed = usingMeta
+    ? buildSignedManifestFromArtifacts({ payload, artifacts: metaArtifacts, privateKey, keyId })
+    : await buildSignedManifest({ payload, artifactSpecs, privateKey, keyId });
   const releaseDir = join(siteDir, "releases", releaseID);
   const releaseManifestPath = join(releaseDir, "manifest.json");
   const manifestSHA256 = createHash("sha256").update(signed.envelopeBytes).digest("hex");

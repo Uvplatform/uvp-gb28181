@@ -502,6 +502,37 @@ export async function buildSignedManifest({ payload, artifactSpecs, privateKey, 
   return { payload: signedPayload, ...signPayload(signedPayload, privateKey, keyId), artifacts };
 }
 
+/**
+ * 用“已经算好的制品元数据”签发布清单（不读本地文件）。
+ * 直传发布流程里，绿色包留在打包机上（size/sha256 由打包机算完回传），
+ * 本机只持有签名私钥，不需要也没有必要把上百 MB 的包拉回来重新哈希。
+ */
+export function buildSignedManifestFromArtifacts({ payload, artifacts, privateKey, keyId }) {
+  validatePayload(payload);
+  if (typeof keyId !== "string" || !KEY_ID.test(keyId)) throw new Error("key_id 无效");
+  assertEd25519PrivateKey(privateKey);
+  if (!Array.isArray(artifacts) || artifacts.length === 0) throw new Error("至少需要一个制品");
+  const signedPayload = {
+    ...payload,
+    artifacts: artifacts.map((artifact) => {
+      if (!isRecord(artifact)) throw new Error("制品元数据无效");
+      const entry = {
+        deployment: artifact.deployment,
+        os: artifact.os,
+        arch: artifact.arch,
+        filename: artifact.filename,
+        url: artifact.url,
+        size: artifact.size,
+        sha256: artifact.sha256
+      };
+      if (artifact.images !== undefined) entry.images = artifact.images;
+      return entry;
+    })
+  };
+  validateSignedReleasePayload(signedPayload);
+  return { payload: signedPayload, ...signPayload(signedPayload, privateKey, keyId) };
+}
+
 export function buildSignedChannel({
   release,
   manifestURL,
