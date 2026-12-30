@@ -40,7 +40,6 @@ docker exec -u 10001 "$name" bash -ec '
   test -s data/uvp.db && test -s data/secrets/zlm-ssl.pem
   test ! -e updater/uvp-updater && test ! -e bin/uvp-firewall-agent
   test -x host-tools/uvp-firewall-agent && test -x host-tools/uvp-firewall.sh
-  tr "\0" "\n" </proc/$(cat run/backend.pid)/environ | grep -qx UVP_GB28181_FIREWALL_SOCKET=/run/uvp-sip-firewall/firewall-agent.sock
   test "$(stat -c %u /proc/$(cat run/backend.pid))" = 10001
   curl -fsS http://127.0.0.1:51000/ | grep -qi "<html"
   curl -fsS http://127.0.0.1:51000/api/config/get | grep -q "code"
@@ -48,6 +47,12 @@ docker exec -u 10001 "$name" bash -ec '
   vendor/redis/redis-cli -p 51003 set uvp:smoke survived | grep -q OK
   touch resource/public/uploads/test-state resource/public/gb-channel-snapshot/test-state
   test -d data/zlm-recordings && touch data/zlm-recordings/test-state
+'
+# 读 /proc/<pid>/environ 需要 ptrace 权限：容器内后端降权后 dumpable=0，
+# 普通 docker exec（包括 uid=10001 与 root）在 yama ptrace_scope 下都会被拒读；
+# 这里单独用 --privileged 取 CAP_SYS_PTRACE 只做环境变量核验，不改变被测容器运行参数。
+docker exec --privileged "$name" bash -ec '
+  tr "\0" "\n" </proc/$(cat run/backend.pid)/environ | grep -qx UVP_GB28181_FIREWALL_SOCKET=/run/uvp-sip-firewall/firewall-agent.sock
 '
 before=$(fingerprint "$name")
 if docker run --pull=never --network none --name "$name-peer" -v "$volume:/data" "$image"; then
