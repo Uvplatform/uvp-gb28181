@@ -616,6 +616,7 @@ func startControlPlane(cfg gbconfig.Config, authority *processauthority.Authorit
 		zlmNodeService = nodeSvc
 		zlmRestartCoordinator = restartCoordinator
 		nodeSvc.SetRestartCoordinator(restartCoordinator)
+		configureBuiltinRestart(nodeSvc, cfg.ZLM)
 		nodeSvc.SetLogger(app.ZapLog)
 
 		// 节点退役：删掉一个 media node 之后，对端 ZLM 不会知道，它会继续回调平台
@@ -2267,6 +2268,11 @@ func setupZLMRegistry(cfg gbconfig.Config) {
 				zap.Int("rtp_port_start", seeded.RTPPortStart),
 				zap.Int("rtp_port_end", seeded.RTPPortEnd),
 				zap.String("source", seeded.RangeSource))
+		}
+	}
+	if windowsStandaloneRoot() != "" {
+		if err := reconcileBuiltinZLM(ctx, reg, cfg.ZLM, defaultZLMConfigRead); err != nil {
+			app.ZapLog.Warn("内置 ZLM 端口同步失败，保留原节点登记", zap.String("event", "zlm.node.builtin_sync_failed"), zap.Error(err))
 		}
 	}
 	zlmRegistry = reg

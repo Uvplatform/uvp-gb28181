@@ -820,7 +820,7 @@ function Stop-Component {
     $killed = $false
     $failed = @()
     if ($pidValue -gt 0) {
-        if (Test-PidAlive -ProcessId $pidValue) {
+        if ((Test-PidAlive -ProcessId $pidValue) -and (@(Get-PidByExe -ExePath $ExePath) -contains $pidValue)) {
             if (Stop-ProcessTree -ProcessId $pidValue -ExePath $ExePath) { $killed = $true } else { $failed += $pidValue }
         }
         Remove-Item -LiteralPath $PidPath -Force -ErrorAction SilentlyContinue
@@ -1581,6 +1581,26 @@ function Test-ZlmIniReadFailure {
     }
 }
 
+# Only replace the instance inside this package. Never use a stale PID or
+# the global MediaServer.exe image name to choose a target.
+function Invoke-RestartZlm {
+    $config = Get-Config
+    if (-not (Test-Path -LiteralPath $ZlmIni -PathType Leaf)) { Fail '内置 ZLM 持久配置不存在，请重启整套服务' }
+    $targets = @(Get-PidByExe -ExePath $ZlmExe)
+    if ($targets.Count -gt 1) { Fail '本目录存在多个 ZLM 进程，无法确认重启目标' }
+    if ($targets.Count -eq 1) {
+        $proc = Get-Process -Id $targets[0] -ErrorAction Stop
+        # Retain a handle across path validation and termination to prevent PID reuse.
+        $null = $proc.Handle
+        if ($proc.Path -ine $ZlmExe) { Fail 'ZLM 进程路径不匹配' }
+        $proc.Kill()
+        if (-not $proc.WaitForExit(8000)) { Fail 'ZLM 停止超时' }
+    }
+    Remove-Item -LiteralPath $ZlmPidFile -Force -ErrorAction SilentlyContinue
+    if (Test-TcpPort -Port $config.Ports.ZLM_HTTP) { Fail 'ZLM HTTP 端口被其他进程占用' }
+    Start-Zlm -Ports $config.Ports
+}
+
 function Start-Zlm {
     param([hashtable]$Ports)
     $log = Join-Path $LogsDir 'zlm.log'
@@ -2120,8 +2140,8 @@ switch ($Action.ToLower()) {
     'stop'           { Invoke-Stop; if ($script:StopFailures -gt 0) { exit 1 } }
     'stop-for-upgrade' { Invoke-Stop -ForUpgrade; if ($script:StopFailures -gt 0) { exit 1 } }
     'stop-frontend'  { $script:StopFailures = 0; Invoke-StopFrontend; if ($script:StopFailures -gt 0) { exit 1 } }
-    'restart'        { Invoke-Stop; Invoke-Start }
-    'restart-zlm'    { $config = Get-Config; Stop-Component -Label 'ZLM' -PidPath $ZlmPidFile -ExePath $ZlmExe; Start-Zlm -Ports $config.Ports }
+    'restart'        { Invoke-Stop; if ($script:StopFailures -gt 0) { exit 1 }; Invoke-Start }
+    'restart-zlm'    { Invoke-RestartZlm }
     'status'         { Invoke-Status; Invoke-UpdaterStatus }
     'reset-password' { Invoke-ResetPassword }
     # 仅供升级助手调用（停服之后、替换程序之前），客户不需要手工执行。

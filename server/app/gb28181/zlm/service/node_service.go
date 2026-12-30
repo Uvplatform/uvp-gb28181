@@ -250,10 +250,11 @@ type NodeService struct {
 	referenceCleaner NodeReferenceCleaner
 	// retired 处理"删掉一个节点之后，对端还在回调"这件事：留凭据 + 异步撤销对端 hook
 	// + 收到残留回调时退避自愈（见 retired_node.go）。未装配时退回"只删不撤"的老行为。
-	retiredMu sync.RWMutex
-	retired   *RetiredNodeCoordinator
-	logger    *zap.Logger
-	restart   *RestartCoordinator
+	retiredMu      sync.RWMutex
+	retired        *RetiredNodeCoordinator
+	logger         *zap.Logger
+	restart        *RestartCoordinator
+	managedRestart ManagedRestartResolver
 
 	playbackCompatibility NodePlaybackCompatibility
 }
@@ -1310,9 +1311,22 @@ func (s *NodeService) KickAllSessions(ctx context.Context, id int64) (int, error
 	return s.probe.KickSessions(ctx, cur)
 }
 
+// ManagedRestartResolver selects a deployment-owned restart command. A nil
+// command preserves the remote ZLM protocol. A validation error must never
+// fall back to the remote API, which on Windows kills by image name.
+type ManagedRestartResolver func(*node.Node) (func(context.Context) error, error)
+
+// SetManagedRestart is called once during bootstrap, before serving requests.
+func (s *NodeService) SetManagedRestart(resolve ManagedRestartResolver) { s.managedRestart = resolve }
+
 // RestartAccepted starts a restart operation and returns only command
 // acceptance. ZLM code=0 is not treated as lifecycle completion.
 func (s *NodeService) RestartAccepted(ctx context.Context, id int64, graceMS int) (*RestartAcceptedResponse, error) {
+	// A managed restart holds the node lock while replacing the process.
+	// Reject duplicate clicks without waiting for that restart to finish.
+	if s.RestartPending(id) {
+		return nil, ErrRestartPending
+	}
 	lock := s.nodeLock(id)
 	lock.Lock()
 	defer lock.Unlock()
@@ -1324,11 +1338,44 @@ func (s *NodeService) RestartAccepted(ctx context.Context, id int64, graceMS int
 		s.restart = NewRestartCoordinator(s.registry)
 		s.restart.SetConverger(s.ConvergeNodeConfig)
 	}
-	op, err := s.restart.Begin(id)
+	var command func(context.Context) error
+	if s.managedRestart != nil {
+		var err error
+		command, err = s.managedRestart(cur)
+		if err != nil {
+			return nil, redactNodeError(err, cur)
+		}
+	}
+	op, err := s.restart.begin(id, command != nil)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.probe.RestartServer(ctx, cur, graceMS); err != nil {
+	if command != nil {
+		err = s.restart.runManaged(op, func(ctx context.Context) error {
+			lock.Lock()
+			defer lock.Unlock()
+			latest, ok := s.registry.Get(id)
+			if !ok || latest.Revision != cur.Revision {
+				return node.ErrRevisionConflict
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := command(ctx); err != nil {
+				return err
+			}
+			// The controller has verified the new process and its API identity.
+			// Old readiness must not short-circuit config apply/readback.
+			s.registry.SetAutoOnDemandReady(id, false)
+			if current, ok := s.registry.Get(id); ok && current.State == node.StateOffline && current.IsEnabled() {
+				return s.registry.MarkActive(ctx, id)
+			}
+			return nil
+		})
+	} else {
+		err = s.probe.RestartServer(ctx, cur, graceMS)
+	}
+	if err != nil {
 		s.restart.FailGeneration(id, op.Generation, redactNodeError(err, cur))
 		return nil, redactNodeError(err, cur)
 	}

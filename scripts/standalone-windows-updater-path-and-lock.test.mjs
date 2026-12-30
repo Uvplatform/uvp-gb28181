@@ -172,13 +172,13 @@ test('反向契约：不许删锁文件救急（会换新 domainID ⇒ database_
 //    222 现场就是把它反馈成「点退出没反应 / 退不掉」。
 
 const trayGo = readFileSync(url('../server/cmd/uvp-tray/main.go'), 'utf8');
+const controlGo = readFileSync(url('../server/cmd/uvp-tray/control_windows.go'), 'utf8');
 const startCmd = readFileSync(url('../deploy/standalone-windows/start.cmd'), 'utf8');
 const stopCmd = readFileSync(url('../deploy/standalone-windows/stop.cmd'), 'utf8');
 
 test('托盘窗口标题必须与脚本里的 title 一致（改名会让托盘找不到窗口、只能空等超时）', () => {
   for (const [goConst, cmdText, cmdName] of [
     ['startWindowTitle', startCmd, 'start.cmd'],
-    ['stopWindowTitle', stopCmd, 'stop.cmd'],
   ]) {
     const want = trayGo.match(new RegExp(`const ${goConst} = "([^"]+)"`))?.[1];
     assert.ok(want, `main.go 里找不到常量 ${goConst}`);
@@ -205,11 +205,32 @@ test('停止必须走可见窗口，托盘不许再静默跑 stop', () => {
   assert.match(trayGo, /go handleStop\(false\)/, '菜单「停止服务」要开窗口');
   assert.match(trayGo, /handleStop\(true\)/, '「退出」要先在窗口里停完再退托盘');
 
-  const spawn = trayGo.match(/func spawnStopWindow\(marker string\) error \{[\s\S]*?\n\}/)?.[0];
-  assert.ok(spawn, 'main.go 里找不到 spawnStopWindow');
-  // ⛔ 不能自己 exec cmd /c stop.cmd：os/exec 在 Stdout/Stderr 为 nil 时把子进程
-  //    输出接到 NUL，窗口会是一片空白（启动窗口同样踩过这个坑）。
-  assert.match(spawn, /"\/c", "start", ""/, '必须让 cmd 的 start 去建控制台');
+  assert.match(trayGo, /runControlWindow\("stop"/);
+  assert.match(controlGo, /"\/c", "start", "", "\/wait"/);
+  assert.ok(controlGo.includes('.\\stop.cmd'));
+  assert.doesNotMatch(controlGo, /windowAlive\(/);
+});
+
+test('重启复用可见控制窗口，在 pause 前回报，不能等待服务继承的管道', () => {
+  assert.match(trayGo, /go handleRestart\(\)/);
+  assert.doesNotMatch(trayGo, /runAction\("restart"/);
+  assert.match(controlGo, /runControlWindow\("restart"/);
+  assert.ok(controlGo.includes('.\\start.cmd'));
+  assert.ok(controlGo.includes('UVP_RESTART_MARKER'));
+  assert.doesNotMatch(controlGo, /cmd\.(Stdout|Stderr)\s*=/);
+  const marker = startCmd.indexOf('%UVP_RESTART_MARKER%');
+  assert.ok(marker >= 0 && marker < startCmd.search(/^pause/m));
+  assert.match(ctl, /'restart'\s+\{ Invoke-Stop; if \(\$script:StopFailures -gt 0\) \{ exit 1 \}; Invoke-Start/);
+});
+
+test('本机 ZLM 仅重启当前安装目录的实例，并保留受管配置和证书', () => {
+  const restart = psFunction('Invoke-RestartZlm');
+  assert.match(restart, /Get-PidByExe -ExePath \$ZlmExe/);
+  assert.ok(restart.indexOf('$proc.Path -ine $ZlmExe') >= 0);
+  assert.ok(restart.indexOf('$proc.Kill()') > restart.indexOf('$proc.Path -ine $ZlmExe'));
+  assert.match(restart, /Start-Zlm -Ports/);
+  assert.doesNotMatch(restart, /taskkill|restartServer/i);
+  assert.match(psFunction('Start-Zlm'), /Resolve-ZlmIniArg[\s\S]*'-c'[\s\S]*'-s'/);
 });
 
 test('服务就绪后要自动打开管理页面（别让人再去托盘菜单里翻）', () => {

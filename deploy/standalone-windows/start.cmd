@@ -12,13 +12,19 @@ rem  (useful when calling this from another script / scheduler).
 rem ============================================================
 setlocal
 title UVP-GB28181 - Startup
+set "ACTION=start"
+if /i "%~1"=="restart" (
+    set "ACTION=restart"
+    title UVP-GB28181 - Restarting
+    echo Restarting UVP-GB28181 services - please keep this window open.
+)
 set "CTL=%~dp0uvp-gb28181-ctl.ps1"
 set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if not exist "%PS%" set "PS=powershell.exe"
 
 if not exist "%CTL%" goto :missing
 
-"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%CTL%" start
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%CTL%" %ACTION%
 set "RC=%ERRORLEVEL%"
 goto :done
 
@@ -31,6 +37,7 @@ echo.
 set "RC=1"
 
 :done
+if "%ACTION%"=="restart" if defined UVP_RESTART_MARKER >"%UVP_RESTART_MARKER%" echo %RC%
 if defined UVP_NO_PAUSE exit /b %RC%
 rem ---------------------------------------------------------------
 rem  Tray launcher also runs this file in its own console window, so

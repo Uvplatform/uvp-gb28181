@@ -89,10 +89,6 @@ func wantQuiet(args []string) bool {
 // 托盘要靠它找到那个窗口（窗口是 cmd 的 start 开的，我们拿不到它的 PID）。
 const startWindowTitle = "UVP-GB28181 - Startup"
 
-// stopWindowTitle 是停止窗口的标题，必须和 stop.cmd 里那行 title 完全一致，
-// 用途同 startWindowTitle（判断窗口是否还在、是不是被用户提前关掉了）。
-const stopWindowTitle = "UVP-GB28181 - Stopping"
-
 // stopMarkerEnv 是交给 stop.cmd 的环境变量名：脚本跑完（pause 之前）把
 // 退出码写进这个文件。窗口是 cmd 的 start 开的，我们既拿不到它的进程号也
 // 拿不到退出码，这个文件是唯一的回报通道；没有它，托盘就只能靠猜端口。
@@ -237,7 +233,7 @@ func onReady() {
 				// 重启前先收掉「启动过程」窗口：它显示的是上一次启动的旧内容，
 				// 留着会让人以为现在这轮也跑完了。
 				closeStartConsole()
-				go runAction("restart", true, false)
+				go handleRestart()
 			case <-mStop.ClickedCh:
 				closeStartConsole()
 				go handleStop(false)
@@ -385,7 +381,7 @@ func handleStop(quitTray bool) {
 		return
 	}
 	if res.skipped {
-		// 已经有一个停止/重启在跑，窗口本来就在那儿，连点直接忽略。
+		msgBox("UVP-GB28181 · 停止服务", res.summary())
 		return
 	}
 	if res.ok() {
@@ -410,80 +406,16 @@ func runStopInWindow(wait bool) actionResult {
 	}
 	defer actionMu.Unlock()
 
-	// 回报文件放在 logs 下：那是托盘和脚本都确知可写的地方，且随包走、不污染 %TEMP%。
-	marker := filepath.Join(rootDir, "logs", "uvp-stop-"+strconv.Itoa(os.Getpid())+".result")
-	start := time.Now()
-	if err := spawnStopWindow(marker); err != nil {
-		logf("打开停止窗口失败: %v", err)
-		msgBox("无法停止服务",
-			"没能打开停止窗口："+err.Error()+
-				"\n\n请直接双击安装目录下的 stop.cmd 手动停止。")
-		res.code = -1
-		res.elapsed = time.Since(start)
-		return res
+	res, err := runControlWindow("stop", actionTimeout("stop"))
+	if errors.Is(err, errWindowClosed) {
+		// 用户提前关窗时补停，不能仅凭窗口标题消失就并发运行第二份脚本。
+		logf("停止窗口已提前关闭，改静默补跑一次 stop")
+		res.stdout, res.stderr, res.code, res.elapsed, res.timedOut = callCtl("stop")
+		logf("兜底 stop 结束 耗时=%s 退出码=%d 超时=%v", res.elapsed.Round(time.Millisecond), res.code, res.timedOut)
+	} else if err != nil {
+		msgBox("无法停止服务", err.Error()+"\n\n请检查运行状态，必要时双击安装目录下的 stop.cmd。")
 	}
-	logf("已请求打开停止窗口（标题 %q）", stopWindowTitle)
-
-	deadline := start.Add(actionTimeout("stop"))
-	gone := 0
-	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(marker); err == nil {
-			_ = os.Remove(marker)
-			res.code, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-			res.elapsed = time.Since(start)
-			logf("stop 结束（窗口回报）耗时=%s 退出码=%d", res.elapsed.Round(time.Millisecond), res.code)
-			return res
-		}
-		// 窗口没了又没回报：用户把停止窗口叉掉了（脚本连带被杀，停到一半）。
-		// 前 3 秒不算，那时窗口可能还没建出来；发现消失后多给 1.2 秒，
-		// 避开「刚写完回报文件、窗口正好被关」的竞态。
-		if windowAlive(stopWindowTitle) {
-			gone = 0
-		} else if time.Since(start) > 3*time.Second {
-			gone++
-			if gone >= 4 {
-				// ⛔ 别就这么走人：叉窗把 ctl.ps1 一起杀了，服务很可能停到一半，
-				//   托盘再退出就成了「图标没了、进程还在」。用户已经表示不想看窗口，
-				//   这里静默补跑一次（不弹第二个窗），把停止做完为止。
-				logf("停止窗口已被关闭，改静默补跑一次 stop")
-				out, errOut, code, el, to := callCtl("stop")
-				res.stdout, res.stderr = out, errOut
-				res.code, res.timedOut, res.elapsed = code, to, el
-				if s := tailText(strings.TrimSpace(out+"\n"+errOut), 300); s != "" {
-					logf("兜底 stop 输出: %s", s)
-				}
-				logf("兜底 stop 结束 耗时=%s 退出码=%d 超时=%v", el.Round(time.Millisecond), code, to)
-				return res
-			}
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-	res.code = -1
-	res.timedOut = true
-	res.elapsed = time.Since(start)
-	logf("等待停止窗口回报超时（%s）", actionTimeout("stop"))
 	return res
-}
-
-// spawnStopWindow 用 cmd 的 start 开一个独立控制台窗口跑 stop.cmd。
-//
-// ⛔ 和启动窗口同一个道理：不能自己 exec cmd /c stop.cmd —— os/exec 在
-// Stdout/Stderr 为 nil 时把子进程输出接到 NUL，窗口会是一片空白。
-func spawnStopWindow(marker string) error {
-	stopCmd := filepath.Join(rootDir, "stop.cmd")
-	if _, err := os.Stat(stopCmd); err != nil {
-		return errors.New("安装目录下缺少 stop.cmd")
-	}
-	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
-		return err
-	}
-	_ = os.Remove(marker) // 清掉上一轮的旧回报，否则会误判成立刻就停完了
-
-	cmd := exec.Command("cmd.exe", "/c", "start", "", stopCmd)
-	cmd.Dir = rootDir
-	cmd.Env = append(os.Environ(), stopMarkerEnv+"="+marker)
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
-	return cmd.Run()
 }
 
 // watchStartup 等服务真的起来，把 tooltip 从「正在启动」改成「运行中」，
@@ -651,6 +583,7 @@ func callCtl(action string) (stdout, stderr string, code int, elapsed time.Durat
 		CreationFlags: windows.CREATE_NO_WINDOW,
 	}
 	var outBuf, errBuf strings.Builder
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	start := time.Now()

@@ -28,6 +28,7 @@ const (
 
 // RestartOperation is a safe, secret-free snapshot returned to API callers.
 type RestartOperation struct {
+	managed     bool          // only the local controller can confirm process replacement
 	OperationID string        `json:"operationId"`
 	NodeID      int64         `json:"nodeId"`
 	Generation  uint64        `json:"generation"`
@@ -153,6 +154,10 @@ func (c *RestartCoordinator) SetClock(now func() time.Time) {
 // call ZLM; the caller must invoke the restart command and then call
 // AdvanceToWaitingOffline only after ZLM acknowledges that command.
 func (c *RestartCoordinator) Begin(nodeID int64) (RestartOperation, error) {
+	return c.begin(nodeID, false)
+}
+
+func (c *RestartCoordinator) begin(nodeID int64, managed bool) (RestartOperation, error) {
 	if c.registry == nil {
 		return RestartOperation{}, ErrNodeNotFound
 	}
@@ -172,6 +177,7 @@ func (c *RestartCoordinator) Begin(nodeID int64) (RestartOperation, error) {
 	c.generations[nodeID] = generation
 	now := c.now()
 	op := &RestartOperation{
+		managed:     managed,
 		OperationID: uuid.NewString(),
 		NodeID:      nodeID,
 		Generation:  generation,
@@ -189,6 +195,43 @@ func (c *RestartCoordinator) Begin(nodeID int64) (RestartOperation, error) {
 		c.FailGeneration(nodeID, gen, errors.New("restart timeout"))
 	})
 	return cloneRestartOperation(*op), nil
+}
+
+// runManaged outlives the HTTP request, but is cancelled and drained on shutdown.
+// A late keepalive (including one from the old process) cannot complete it.
+func (c *RestartCoordinator) runManaged(op RestartOperation, command func(context.Context) error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrRestartCoordinatorClosed
+	}
+	current := c.operations[op.NodeID]
+	if current == nil || current.Generation != op.Generation || !isRestartPending(current.Status) {
+		return errors.New("restart expired")
+	}
+	converge := c.converge
+	if converge == nil {
+		return errors.New("restart convergence unavailable")
+	}
+	c.convergenceWG.Add(1)
+	go func() {
+		defer c.convergenceWG.Done()
+		ctx, cancel := context.WithTimeout(c.lifecycleCtx, c.timeout)
+		defer cancel()
+		if err := command(ctx); err != nil {
+			c.FailGeneration(op.NodeID, op.Generation, err)
+			return
+		}
+		c.mu.Lock()
+		if c.closed || c.operations[op.NodeID] != current || !isRestartPending(current.Status) {
+			c.mu.Unlock()
+			return
+		}
+		c.setStatusLocked(current, RestartStatusConverging, "")
+		c.mu.Unlock()
+		c.runConvergence(op.NodeID, op.Generation, converge)
+	}()
+	return nil
 }
 
 // AdvanceToWaitingOffline transitions an accepted operation after the ZLM
@@ -302,6 +345,9 @@ func (c *RestartCoordinator) MarkHeartbeat(nodeID int64) { c.OnNodeHeartbeat(nod
 // restartServer, so a keepalive arriving after the grace period can only come
 // from a process that came back up.
 func (c *RestartCoordinator) heartbeatClaimsNewProcessLocked(op *RestartOperation) bool {
+	if op.managed {
+		return false
+	}
 	switch op.Status {
 	case RestartStatusWaitingHeartbeat:
 		return true
